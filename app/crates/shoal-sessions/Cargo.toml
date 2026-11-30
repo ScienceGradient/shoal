@@ -1,0 +1,31 @@
+[package]
+name = "shoal-sessions"
+description = "The sessions each client keeps on disk: listing them, reading one, and the ones at work outside the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+shoal-base.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+rusqlite.workspace = true
+zstd.workspace = true
+url.workspace = true
+base64.workspace = true
+regex.workspace = true
+toml_edit.workspace = true
+json5.workspace = true
+# The stand-in agent folders that tests here and in the crates above put in place of Pi's and Oh My Pi's
+tempfile.workspace = true
+
+[dev-dependencies]
+serial_test.workspace = true

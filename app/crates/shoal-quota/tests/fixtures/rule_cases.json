@@ -1,0 +1,37 @@
+{
+  "now": 1796083200000,
+  "windows": [
+    {"name": "five_hour", "used": 30, "resetsInMinutes": 60, "keep": 20, "left": 70, "low": false, "runsOutInMinutes": null, "unused": 63, "spare": 43, "aboutToReset": true},
+    {"name": "five_hour", "used": 30, "resetsInMinutes": 61, "keep": 20, "left": 70, "low": false, "runsOutInMinutes": null, "unused": 62, "spare": 42, "aboutToReset": false},
+    {"name": "five_hour", "used": 2, "resetsInMinutes": 290, "keep": 20, "left": 98, "low": false, "runsOutInMinutes": null, "unused": null, "spare": 0, "aboutToReset": false},
+    {"name": "five_hour", "used": 90, "resetsInMinutes": 150, "keep": 20, "left": 10, "low": true, "runsOutInMinutes": 16, "unused": null, "spare": 0, "aboutToReset": false},
+    {"name": "five_hour", "used": 100, "resetsInMinutes": 30, "keep": 20, "left": 0, "low": true, "runsOutInMinutes": null, "unused": null, "spare": 0, "aboutToReset": true},
+    {"name": "seven_day", "used": 44, "resetsInMinutes": 1200, "keep": 20, "left": 56, "low": false, "runsOutInMinutes": null, "unused": 50, "spare": 30, "aboutToReset": true},
+    {"name": "seven_day", "used": 5, "resetsInMinutes": 5760, "keep": 20, "left": 95, "low": false, "runsOutInMinutes": null, "unused": 88, "spare": 0, "aboutToReset": false},
+    {"name": "seven_day_fable", "used": 84.6, "resetsInMinutes": 600, "keep": 20, "left": 15, "low": true, "runsOutInMinutes": null, "unused": 10, "spare": 0, "aboutToReset": true},
+    {"name": "3_day", "used": 10, "resetsInMinutes": 600, "keep": 0, "left": 90, "low": false, "runsOutInMinutes": null, "unused": 88, "spare": 88, "aboutToReset": true},
+    {"name": "credits", "used": 90, "resetsInMinutes": 600, "keep": 20, "left": 10, "low": true, "runsOutInMinutes": null, "unused": null, "spare": 0, "aboutToReset": false},
+    {"name": "five_hour", "used": 50, "resetsInMinutes": null, "keep": 20, "left": 50, "low": false, "runsOutInMinutes": null, "unused": null, "spare": 0, "aboutToReset": false},
+    {"name": "gemini_pro", "used": 20, "resetsInMinutes": 2000, "keep": 20, "left": 80, "low": false, "runsOutInMinutes": null, "unused": null, "spare": 0, "aboutToReset": false},
+    {"name": "five_hour", "used": 0, "resetsInMinutes": 30, "keep": 20, "left": 100, "low": false, "runsOutInMinutes": null, "unused": 100, "spare": 80, "aboutToReset": true},
+    {"name": "five_hour", "used": 30, "resetsInMinutes": 60, "keep": 50, "left": 70, "low": false, "runsOutInMinutes": null, "unused": 63, "spare": 13, "aboutToReset": true},
+    {"name": "five_hour", "used": 30, "resetsInMinutes": 60, "keep": 55, "left": 70, "low": false, "runsOutInMinutes": null, "unused": 63, "spare": 0, "aboutToReset": true},
+    {"name": "seven_day", "used": 84.4, "resetsInMinutes": 4000, "keep": 20, "left": 16, "low": false, "runsOutInMinutes": 1158, "unused": null, "spare": 0, "aboutToReset": false},
+    {"name": "14_day", "used": 40, "resetsInMinutes": 1440, "keep": 20, "left": 60, "low": false, "runsOutInMinutes": null, "unused": 57, "spare": 37, "aboutToReset": true}
+  ],
+  "names": [
+    {"name": "five_hour", "command": "5h", "en": "5-hour", "zh": "5 小时", "hours": 5},
+    {"name": "seven_day", "command": "week", "en": "Weekly", "zh": "每周", "hours": 168},
+    {"name": "seven_day_fable", "command": "week Fable", "en": "Weekly Fable", "zh": "每周 Fable", "hours": 168},
+    {"name": "seven_day_opus", "command": "week Opus", "en": "Weekly Opus", "zh": "每周 Opus", "hours": 168},
+    {"name": "seven_day_sonnet", "command": "week Sonnet", "en": "Weekly Sonnet", "zh": "每周 Sonnet", "hours": 168},
+    {"name": "30_day", "command": "720h", "en": "30-day", "zh": "30 天", "hours": 720},
+    {"name": "3_hour", "command": "3h", "en": "3-hour", "zh": "3 小时", "hours": 3},
+    {"name": "14_day", "command": "336h", "en": "14-day", "zh": "14 天", "hours": 336},
+    {"name": "weekly_limit", "command": null, "en": "Weekly", "zh": "每周", "hours": 168},
+    {"name": "agy_gemini_weekly", "command": null, "en": "Gemini weekly", "zh": "Gemini 每周", "hours": 168},
+    {"name": "credits", "command": null, "en": "Credits", "zh": "额度", "hours": null},
+    {"name": "nonsense", "command": null, "en": null, "zh": null, "hours": null},
+    {"name": "0_day", "command": null, "en": null, "zh": null, "hours": null}
+  ]
+}

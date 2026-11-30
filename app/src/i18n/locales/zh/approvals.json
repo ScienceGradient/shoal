@@ -1,0 +1,17 @@
+{
+  "shoal": {
+    "approvals": {
+      "allow": "允许",
+      "deny": "拒绝"
+    },
+    "errors": {
+      "noQuestion": "这个问题已经不在这里等了：已经回答过，或者现在由会话的终端来问。"
+    }
+  },
+  "settings": {
+    "general": {
+      "answerOutsideTerminal": "在“现在”和托盘里允许或拒绝",
+      "answerOutsideTerminalHelp": "工作台终端里的 Claude Code 要你批准一次操作、而你没在看那个会话时，它问的是什么会出现在“现在”、侧栏、托盘和系统通知里，“允许”和“拒绝”只回答这一次。你打开那个会话，就照旧由终端来问。关掉后，只在终端里问。"
+    }
+  }
+}

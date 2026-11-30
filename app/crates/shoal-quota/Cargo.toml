@@ -1,0 +1,28 @@
+[package]
+name = "shoal-quota"
+description = "How much of each plan is used, as the client itself reports it, and the balance behind a key"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+shoal-base.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+url.workspace = true
+# Volcengine Ark signs its usage query (Signature V4)
+hmac = "0.12"
+
+[dev-dependencies]
+tempfile.workspace = true
+serial_test.workspace = true

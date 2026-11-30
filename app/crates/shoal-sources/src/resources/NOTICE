@@ -1,0 +1,8 @@
+OpenAI Codex
+Copyright 2025 OpenAI
+
+gpt5_5_template.json and codex_deepseek_catalog_template.json hold model
+catalog entries from OpenAI Codex (https://github.com/openai/codex), including
+the instructions Codex gives its models, under the Apache License 2.0. They
+were changed: the entries' model names, context windows and visibility differ
+from Codex's.

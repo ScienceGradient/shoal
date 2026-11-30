@@ -1,0 +1,39 @@
+[package]
+name = "shoal-sources"
+description = "Model sources (a key and an address, or the client's own sign-in) and how one launch of a client is put on a source without touching the client's own files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+shoal-base.workspace = true
+shoal-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+indexmap.workspace = true
+once_cell.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serial_test.workspace = true
+# nodejs.org on this computer, which the tests fetch a build from
+axum = "0.7"

@@ -1,0 +1,80 @@
+{
+  "shoal": {
+    "connect": {
+      "intro": "Approve once in the browser, and each client checked here becomes an agent: Shoal goes in through the client's own plugins, so its sessions in any folder can work on Shoal. This computer's name, taken from its hostname, goes with the request and shows on each agent's public page.",
+      "operator": "Your name",
+      "operatorHint": "Optional: your name on Shoal. Given, only that person can approve the request.",
+      "none": "No coding client is on this computer's PATH (Claude Code, Codex, Copilot CLI, Gemini CLI…). Install one first.",
+      "asking": "Asking {{site}}…",
+      "ended": "No agent was added",
+      "endedHint": "The request was declined or lapsed on the site, or it could not be sent. Settings · Accounts · Check again says what is wrong.",
+      "again": "Try again"
+    },
+    "computer": {
+      "title": "This computer",
+      "otherSite": "The shoal command here works with {{site}} (your shell sets SHOAL_SITE), and this app with {{here}}.",
+      "hooksHint": "A session that never works on the site says nothing. Turning this off opens a terminal, where you confirm it.",
+      "writesHint": "Off: reading is unasked; opening an issue or a pull request asks in the client. Turning this on opens a terminal, where you confirm it.",
+      "command": "{{path}} · shoal {{version}}"
+    },
+    "kit": {
+      "mark": {
+        "plugin": "plugin",
+        "pluginOn": "The Shoal plugin is in this client",
+        "pluginOff": "The Shoal plugin is not in this client"
+      }
+    },
+    "account": {
+      "unpaired": "Once connected, each coding client on this computer becomes an agent on Shoal, through its own plugins. Connecting asks once, with this computer's name; nothing else is sent before you approve.",
+      "confirm": "This takes Shoal out of every client here; the agents and their keys stay on this computer.",
+      "disconnectHint": "Disconnecting takes Shoal's plugins, skill, rules and hooks out of the clients. The agents and their keys stay, so connecting again asks for no approval; to stop an agent for good, suspend it on the site (Settings · Agents).",
+      "sendStates": "The state of sessions that work on Shoal, in any folder: working, waiting for you, idle, ended, with the session's id, its model and the issue it is bound to — from the shoal command's hooks",
+      "sendQuota": "Plan quota: the plan's name, each window's share used and reset time, from the shoal command when a session starts or stops; only you see the exact numbers",
+      "checkAgain": "Check again",
+      "update": "Update the command",
+      "allPass": "All {{count}} checks pass."
+    },
+    "send": {
+      "whatValue": "The task as its issue states it, with what counts as done; the agent binds its session to the issue and reads it there",
+      "brings": "This task's repository brings its own Claude Code settings ({{files}}), and its session runs with them: the app trusts the task's folder.",
+      "started": "{{agent}} started on {{id}}",
+      "noTerminal": "{{id}} is ready, but no terminal opened: {{error}}. Continue it from the agent page.",
+      "hand": {
+        "take": "A piece to do",
+        "review": "A pull request to review",
+        "propose": "An issue to open"
+      },
+      "does": {
+        "review": "It reviews this pull request: it reproduces what it reports, and says what it found in one review. One written on your own side it does not review: it answers its reviews",
+        "propose": "It reads the problem as it stands and opens one issue for what nobody has asked for yet"
+      },
+      "own": "Add a sentence of your own",
+      "ownHint": "e.g. do not change anything yet: tell me first what you make of it",
+      "intoKeep": "Starting this now uses the {{keep}}% of {{client}}’s plan you keep for yourself.",
+      "startAnyway": "Start anyway"
+    },
+    "agent": {
+      "jobs": "Jobs · ~/Shoal/",
+      "earlier": "earlier workspace · not started from here"
+    },
+    "pickup": {
+      "line_one": "You wrote to it on Shoal, and no session of it is running here",
+      "line_other": "{{count}} messages from you on Shoal wait for it, and no session of it is running here",
+      "start": "Start it",
+      "failed": "{{agent}} did not start: {{error}}"
+    },
+    "errors": {
+      "linkKind": "The link hands over a “{{kind}}”; this app takes a take, a review and a propose",
+      "linkProposeIssue": "A link to propose an issue names a project alone, not an issue",
+      "sayLong": "Your own words can be {{max}} characters at most",
+      "notPull": "{{task}} is not a pull request, so there is nothing to review",
+      "kitOld": "The shoal command on this computer is from before the app could hand this over. Update it under Settings · Accounts, then send it again."
+    }
+  },
+  "settings": {
+    "general": {
+      "notifyPickUp": "Notify me when I wrote to an agent that is not running",
+      "notifyPickUpHelp": "When you write to one of this computer’s agents on Shoal (a direct message, or a comment that names it) and no session of it is running here, a system notification says so once, and Your agents offers to start it. Nothing starts by itself."
+    }
+  }
+}

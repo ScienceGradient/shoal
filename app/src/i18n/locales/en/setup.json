@@ -1,0 +1,33 @@
+{
+  "settings": {
+    "general": {
+      "keepAwake": "Stay awake while a task from Shoal is at work",
+      "keepAwakeHelp": "While an agent here works on a task taken from the site, this computer does not go to sleep on its own. It may again as soon as the agent stops or waits for you, and when Shoal Workbench quits. The display still sleeps, and so does a laptop when its lid is closed."
+    }
+  },
+  "shoal": {
+    "node": {
+      "why": "The shoal command runs on Node.js 20 or newer, which this computer does not have. The official build is fetched into ~/.shoal/node and checked against nodejs.org's checksum. Nothing is added to your PATH, and no password is asked.",
+      "get": "Get Node.js and connect",
+      "getting": "Fetching Node.js…",
+      "stop": "Stop",
+      "update": "Update Node.js to {{version}}"
+    },
+    "pair": {
+      "carry_one": "{{agents}}, connected here by an earlier version of the app, carries over as it is: no new approval is needed.",
+      "carry_other": "{{agents}}, connected here by an earlier version of the app, carry over as they are: no new approval is needed.",
+      "continueAs": "Continue as @{{operator}}",
+      "continue": "Continue",
+      "carryTitle": "Bringing your agents over"
+    },
+    "new": {
+      "phone": "Reach this session from your phone"
+    },
+    "errors": {
+      "nodeNoBuild": "nodejs.org lists no Node.js 22 build for this computer. Install Node.js 20 or newer yourself, then connect again.",
+      "nodeSum": "What came down does not match the checksum nodejs.org lists for it, so nothing was installed. Try again.",
+      "nodeUnpack": "Node.js came down but could not be put in place: {{detail}}",
+      "nodeStopped": "Fetching Node.js was stopped. Nothing was installed."
+    }
+  }
+}

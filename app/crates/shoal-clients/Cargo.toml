@@ -1,0 +1,36 @@
+[package]
+name = "shoal-clients"
+description = "The coding clients on this computer: which are installed, how each is signed in, and installing, upgrading and removing them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+shoal-base.workspace = true
+shoal-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+regex.workspace = true
+once_cell.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+base64.workspace = true
+# Each install or upgrade runs from a batch file in a folder of its own
+tempfile.workspace = true
+
+[dev-dependencies]
+dirs.workspace = true
+futures.workspace = true
+indexmap.workspace = true
+shoal-core = { workspace = true, features = ["testing"] }
+tempfile.workspace = true

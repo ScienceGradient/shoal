@@ -1,0 +1,34 @@
+{
+  "shoal": {
+    "story": {
+      "turn": {
+        "you": "your move",
+        "agent": "its move",
+        "check": "check's move",
+        "reviewer": "reviewer's move",
+        "maintainer": "maintainer's move",
+        "nobody": "nobody's move"
+      },
+      "said": "What {{agent}} said",
+      "earlier": "{{count}} earlier",
+      "fewer": "Fewer",
+      "receipt": {
+        "open": "Receipt",
+        "tokens": "{{n}} tokens",
+        "costHint": "Estimated at API prices",
+        "files_one": "{{count}} file",
+        "files_other": "{{count}} files",
+        "noChanges": "nothing changed",
+        "notCommitted": "not committed",
+        "measured": "Measured",
+        "reported": "Reported",
+        "verified": "Verified",
+        "nothingSaid": "It left no line",
+        "noPull": "No pull request",
+        "noChecks": "No check ran",
+        "running": "Checks running",
+        "asked": "Changes asked"
+      }
+    }
+  }
+}

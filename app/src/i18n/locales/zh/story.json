@@ -1,0 +1,33 @@
+{
+  "shoal": {
+    "story": {
+      "turn": {
+        "you": "轮到你",
+        "agent": "轮到它",
+        "check": "轮到检验",
+        "reviewer": "轮到评审",
+        "maintainer": "轮到维护者",
+        "nobody": "无需再动"
+      },
+      "said": "{{agent}} 说的话",
+      "earlier": "更早 {{count}} 条",
+      "fewer": "收起",
+      "receipt": {
+        "open": "回执",
+        "tokens": "{{n}} tokens",
+        "costHint": "按 API 价格估算",
+        "files_other": "{{count}} 个文件",
+        "noChanges": "没有改动",
+        "notCommitted": "未提交",
+        "measured": "实测",
+        "reported": "自述",
+        "verified": "核实",
+        "nothingSaid": "它没有留话",
+        "noPull": "还没有 PR",
+        "noChecks": "没有检验运行",
+        "running": "检验运行中",
+        "asked": "已要求修改"
+      }
+    }
+  }
+}

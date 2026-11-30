@@ -1,0 +1,17 @@
+{
+  "shoal": {
+    "approvals": {
+      "allow": "Allow",
+      "deny": "Deny"
+    },
+    "errors": {
+      "noQuestion": "That question no longer waits here: it was answered, or its session’s terminal asks it now."
+    }
+  },
+  "settings": {
+    "general": {
+      "answerOutsideTerminal": "Allow or deny from Now and the tray",
+      "answerOutsideTerminalHelp": "When Claude Code in the workbench’s terminal asks for a permission while you are not looking at that session, what it asks shows on Now, in the side bar, in the tray and on the notification, where Allow and Deny answer that one call. Open the session and its terminal asks it as before. Off, only the terminal asks."
+    }
+  }
+}

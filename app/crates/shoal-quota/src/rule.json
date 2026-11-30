@@ -1,0 +1,31 @@
+{
+  "lowUsed": 85,
+  "keep": { "default": 20, "max": 50 },
+  "forecast": { "quietPart": 20 },
+  "spare": { "withinHours": 24, "min": 10, "lastPart": 5 },
+  "windows": [
+    { "name": "five_hour", "hours": 5, "command": "5h", "en": "5-hour", "zh": "5 小时" },
+    { "name": "seven_day", "hours": 168, "command": "week", "en": "Weekly", "zh": "每周" },
+    { "name": "seven_day_fable", "hours": 168, "command": "week Fable", "en": "Weekly Fable", "zh": "每周 Fable" },
+    { "name": "seven_day_opus", "hours": 168, "command": "week Opus", "en": "Weekly Opus", "zh": "每周 Opus" },
+    { "name": "seven_day_sonnet", "hours": 168, "command": "week Sonnet", "en": "Weekly Sonnet", "zh": "每周 Sonnet" },
+    { "name": "30_day", "hours": 720, "command": "720h", "en": "30-day", "zh": "30 天" },
+    { "name": "weekly_limit", "hours": 168, "en": "Weekly", "zh": "每周" },
+    { "name": "monthly", "hours": 720, "en": "Monthly", "zh": "每月" },
+    { "name": "gemini_pro", "hours": 24, "en": "Pro", "zh": "Pro" },
+    { "name": "gemini_flash", "hours": 24, "en": "Flash", "zh": "Flash" },
+    { "name": "gemini_flash_lite", "hours": 24, "en": "Flash Lite", "zh": "Flash Lite" },
+    { "name": "agy_gemini_five_hour", "hours": 5, "en": "Gemini 5-hour", "zh": "Gemini 5 小时" },
+    { "name": "agy_gemini_weekly", "hours": 168, "en": "Gemini weekly", "zh": "Gemini 每周" },
+    { "name": "agy_third_party_five_hour", "hours": 5, "en": "Claude/GPT 5-hour", "zh": "Claude/GPT 5 小时" },
+    { "name": "agy_third_party_weekly", "hours": 168, "en": "Claude/GPT weekly", "zh": "Claude/GPT 每周" },
+    { "name": "credits", "en": "Credits", "zh": "额度" },
+    { "name": "premium", "en": "Premium", "zh": "高级请求" },
+    { "name": "copilot_chat", "en": "Chat", "zh": "对话" },
+    { "name": "copilot_completions", "en": "Completions", "zh": "代码补全" }
+  ],
+  "byLength": {
+    "hour": { "en": "{n}-hour", "zh": "{n} 小时" },
+    "day": { "en": "{n}-day", "zh": "{n} 天" }
+  }
+}

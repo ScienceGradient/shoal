@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85.0"
+license = "MIT"
+repository = "https://github.com/ScienceGradient/shoal"
+
+# One version of each shared crate; a crate that needs something else names it in its own manifest.
+[workspace.dependencies]
+shoal-core = { path = "crates/shoal-core" }
+shoal-base = { path = "crates/shoal-base" }
+shoal-clients = { path = "crates/shoal-clients" }
+shoal-sources = { path = "crates/shoal-sources" }
+shoal-sessions = { path = "crates/shoal-sessions" }
+shoal-usage = { path = "crates/shoal-usage" }
+shoal-quota = { path = "crates/shoal-quota" }
+shoal-link = { path = "crates/shoal-link" }
+shoal-mas = { path = "crates/shoal-mas" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+log = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process", "io-util", "fs"] }
+# As the old app had it: the system's TLS and trust store by default (a company's own root certificate keeps working)
+reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks"] }
+rusqlite = { version = "0.31", features = ["bundled", "backup", "hooks"] }
+toml = "0.8"
+toml_edit = "0.22"
+regex = "1.10"
+thiserror = "2.0"
+anyhow = "1.0"
+url = "2.5"
+once_cell = "1.21"
+indexmap = { version = "2", features = ["serde"] }
+base64 = "0.22"
+uuid = { version = "1.11", features = ["v4"] }
+sha2 = "0.10"
+futures = "0.3"
+zstd = "0.13"
+serde_yaml = "0.9"
+json5 = "0.4"
+rust_decimal = "1.33"
+tempfile = "3"
+serial_test = "3"
+libc = "0.2"
+
+# Debug information and the incremental cache are most of a debug build's size; without them the build folder stays
+# small. Set `debug` back to 1 or 2 locally to step through the code in a debugger.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+codegen-units = 16
+lto = "thin"
+opt-level = "s"
+panic = "unwind"
+strip = "symbols"

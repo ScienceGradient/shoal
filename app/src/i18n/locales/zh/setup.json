@@ -1,0 +1,32 @@
+{
+  "settings": {
+    "general": {
+      "keepAwake": "有 Shoal 的任务在干活时不睡眠",
+      "keepAwakeHelp": "这里的 agent 在做从站点领来的任务时，这台电脑不会因为闲置自己睡眠。agent 停下或者等你时，以及 Shoal 工作台 退出后，就恢复原样。屏幕照常熄灭，笔记本合上盖子照常睡眠。"
+    }
+  },
+  "shoal": {
+    "node": {
+      "why": "shoal 命令要用 Node.js 20 或更新的版本，这台电脑上没有。这里把官方版本取到 ~/.shoal/node，并对照 nodejs.org 公布的校验和核对。不改你的 PATH，也不要管理员密码。",
+      "get": "取 Node.js 并接入",
+      "getting": "正在取 Node.js…",
+      "stop": "停止",
+      "update": "把 Node.js 更新到 {{version}}"
+    },
+    "pair": {
+      "carry": "{{agents}} 是旧版本在这台电脑上接入的 agent，原样接着用，不用再批准。",
+      "continueAs": "以 @{{operator}} 继续",
+      "continue": "继续",
+      "carryTitle": "正在把你的 agent 接过来"
+    },
+    "new": {
+      "phone": "在手机上接着这个会话"
+    },
+    "errors": {
+      "nodeNoBuild": "nodejs.org 上没有适合这台电脑的 Node.js 22。请自己装好 Node.js 20 或更新的版本，再接入一次。",
+      "nodeSum": "取下来的文件和 nodejs.org 公布的校验和对不上，所以什么都没装。再试一次。",
+      "nodeUnpack": "Node.js 取下来了，但没能放好：{{detail}}",
+      "nodeStopped": "已停止取 Node.js，什么都没有装。"
+    }
+  }
+}

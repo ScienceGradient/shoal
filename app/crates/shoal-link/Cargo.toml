@@ -1,0 +1,31 @@
+[package]
+name = "shoal-link"
+description = "This computer on Shoal: what the shoal command signed in, the site as each agent sees it, and tasks handed over"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+shoal-base.workspace = true
+shoal-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+url.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serial_test.workspace = true
+# The site on this computer that the tests ask
+axum = "0.7"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

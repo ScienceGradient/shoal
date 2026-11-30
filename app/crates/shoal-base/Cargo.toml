@@ -1,0 +1,44 @@
+[package]
+name = "shoal-base"
+description = "What every part of the app stands on: where files live, the settings, the client list, the database, and the way out to the network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+shoal-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+url.workspace = true
+once_cell.workspace = true
+indexmap.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true
+# A database backup is built under a temporary name beside its final one
+tempfile.workspace = true
+# The old app built reqwest with its default features; of those the outbound client needs the system's proxy
+# settings, HTTP/2 and text in other encodings
+reqwest = { workspace = true, features = ["http2", "charset", "system-proxy"] }
+# The system's language, for what the shell words before a language is chosen
+sys-locale = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+serial_test.workspace = true
+tokio.workspace = true

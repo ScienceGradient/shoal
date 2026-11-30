@@ -1,0 +1,71 @@
+[package]
+name = "shoal-workbench"
+description = "Shoal Workbench: the window over the agents on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "shoal_workbench_lib"
+doctest = false
+
+[features]
+default = []
+# The page can be driven and read from outside (acceptance runs only; never in a release build)
+probe = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+shoal-core.workspace = true
+shoal-base.workspace = true
+shoal-clients.workspace = true
+shoal-sources.workspace = true
+shoal-sessions.workspace = true
+shoal-usage.workspace = true
+shoal-quota.workspace = true
+shoal-link.workspace = true
+shoal-mas.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+axum = "0.7"
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-log = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+sys-locale = "0.3"
+url.workspace = true
+# The outbound proxy's test asks through the proxy it is given
+reqwest.workspace = true
+arboard = "3.6"
+auto-launch = "0.5"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# The tray panel's glass under the page: NSGlassEffectView (macOS 26), else NSVisualEffectView
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAppearance", "NSGlassEffectView", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSVisualEffectView", "NSWindow"] }
+
+# The tray panel's window region on Windows: only its cards take the pointer
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+serial_test.workspace = true
+toml.workspace = true
+toml_edit.workspace = true

@@ -1,0 +1,23 @@
+/* Shoal's typefaces, self-hosted: Google Sans Flex for text, Google Sans Code for labels and data, Outfit for titles.
+   Latin and Latin Extended only; Chinese, Japanese and other scripts fall back to the system fonts
+   listed in tailwind.config.cjs. */
+@import "@fontsource/google-sans-flex/latin-400.css";
+@import "@fontsource/google-sans-flex/latin-ext-400.css";
+@import "@fontsource/google-sans-flex/latin-500.css";
+@import "@fontsource/google-sans-flex/latin-ext-500.css";
+@import "@fontsource/google-sans-flex/latin-600.css";
+@import "@fontsource/google-sans-flex/latin-ext-600.css";
+@import "@fontsource/google-sans-flex/latin-700.css";
+@import "@fontsource/google-sans-flex/latin-ext-700.css";
+@import "@fontsource/google-sans-code/latin-400.css";
+@import "@fontsource/google-sans-code/latin-ext-400.css";
+@import "@fontsource/google-sans-code/latin-500.css";
+@import "@fontsource/google-sans-code/latin-ext-500.css";
+@import "@fontsource/outfit/latin-300.css";
+@import "@fontsource/outfit/latin-ext-300.css";
+@import "@fontsource/outfit/latin-400.css";
+@import "@fontsource/outfit/latin-ext-400.css";
+@import "@fontsource/outfit/latin-500.css";
+@import "@fontsource/outfit/latin-ext-500.css";
+@import "@fontsource/outfit/latin-600.css";
+@import "@fontsource/outfit/latin-ext-600.css";

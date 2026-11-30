@@ -1,0 +1,1229 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* shadcn 组件用的 HSL token（可以带 /50 这类透明度），取值对齐 v7 设计稿的 tokens.css */
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 5.9% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 5.9% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 5.9% 10%;
+
+    /* v7：主操作色和 --action-bg 一致（黑白），不再是蓝色 */
+    --primary: 240 5.9% 10%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 240 10.3% 94.3%;
+    --secondary-foreground: 240 5.9% 10%;
+
+    --muted: 240 10.3% 94.3%;
+    --muted-foreground: 240 4.3% 41.4%;
+    --accent: 240 10.3% 94.3%;
+    --accent-foreground: 240 5.9% 10%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 240 10.2% 90.4%;
+    --input: 240 10.2% 90.4%;
+    /* 焦点环 = Shoal 的泻湖色 #03586F */
+    --ring: 192.8 94.7% 22.4%;
+
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 240 3.4% 11.4%;
+    /* 文字色与下方 --text-1 一致（#e4e4e7）：纯白主文字铺满整屏时刺眼 */
+    --foreground: 240 5.9% 90%;
+    --card: 240 5.2% 19%;
+    --card-foreground: 240 5.9% 90%;
+    --popover: 240 5.2% 19%;
+    --popover-foreground: 240 5.9% 90%;
+
+    --primary: 240 4.8% 95.9%;
+    --primary-foreground: 240 5.9% 10%;
+
+    --secondary: 240 5% 15.7%;
+    --secondary-foreground: 240 5.9% 90%;
+
+    --muted: 240 5% 15.7%;
+    --muted-foreground: 240 5.4% 68.6%;
+    --accent: 240 5% 15.7%;
+    --accent-foreground: 240 5.9% 90%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 240 5.3% 25.7%;
+    --input: 240 5.3% 25.7%;
+    /* 深色下焦点用浅一档的泻湖色 #6fb9c9，深泻湖色描边在深底上看不清 */
+    --ring: 190.7 45.5% 61.2%;
+  }
+
+  /* The design's tokens. --border / --ring keep the HSL versions above; the rest use the design's names. --action-*
+     is only for the one main action of a page (the solid button); Shoal's lagoon #03586F covers just that group,
+     --ring and the mark (--brand-ink). Switches that
+     are on, checkboxes and selected segments use the neutral --control-on (the text colour): the brand colour never
+     marks state. */
+  :root {
+    --bg-app: #ffffff;
+    --bg-sidebar: #f6f7f5;
+    --bg-subtle: #efeff2;
+    --bg-selected: #e4e4ea;
+    --bg-card: #ffffff;
+    --border-strong: #cfcfd6;
+    --text-1: #18181b;
+    --text-2: #52525b;
+    --text-3: #65656e;
+    --action-bg: #03586f;
+    --action-fg: #f5f7f2;
+    --action-hover: #024a5e;
+    --action-text: #03586f;
+    --action-soft: #e8f1f3;
+    --brand-ink: #03586f;
+    /* 沙色：闲时、需要你注意的地方，只做点缀 */
+    --sand: #f7f0e2;
+    --sand-text: #8a5a14;
+    --sand-glint: rgba(237, 214, 168, 0.55);
+    /* an agent waiting for you: the dot, and the wash of its row */
+    /* Waiting for you is the brand's sand, not a traffic-light amber */
+    --waiting: var(--data-sand);
+    --waiting-wash: var(--sand);
+    --waiting-text: var(--sand-text);
+    --inverse-bg: #18181b;
+    --inverse-fg: #ffffff;
+    --inverse-hover: #2e2e33;
+    --overlay: rgba(9, 9, 11, 0.36);
+    --control-off: #888890;
+    --control-on: var(--text-1);
+    --control-on-fg: #ffffff;
+    /* Data colours (brand book v2, checked with the palette validator): teal = used, kept, results lit; sand = left unused at a reset */
+    --data-teal: #007e9c;
+    --data-sand: #b38236;
+    /* What a window will leave: a two-tone light sand hatch (the brand book's sand #EDD6A8 mixed into the page), quieter than the used teal */
+    --data-hatch: #edd6a8;
+    /* The selected navigation row: a faint haze over white (sand → shallows → water), the brand book's "a little haze" */
+    --nav-wash: linear-gradient(
+      100deg,
+      rgba(237, 214, 168, 0.42),
+      rgba(194, 210, 190, 0.26) 70%,
+      rgba(168, 196, 214, 0.12)
+    );
+    --nav-on-shadow: 0 1px 2px rgba(14, 44, 51, 0.08);
+    /* The school in the first-run haze: near fish in lagoon, far ones paler */
+    --fish-near: #03586f;
+    --fish-far: #7fa6af;
+
+    /* 模式色：直连蓝、路由青绿、聚合紫。--*-border 是当前卡片的边框，等于各自的 fill */
+    /* Shoal：直连用泻湖色的浅调，不用上游的亮蓝 */
+    --direct-fill: #2f7f93;
+    --direct-text: #03586f;
+    --direct-soft: #eaf2f4;
+    --direct-solid: #03586f;
+    --direct-on: #f5f7f2;
+    --direct-border: var(--direct-fill);
+
+    --route-fill: #0d9488;
+    --route-text: #06726b;
+    --route-soft: #e7f6f4;
+    --route-solid: #0f766e;
+    --route-on: #ffffff;
+    --route-border: var(--route-fill);
+
+    --stack-fill: #7c3aed;
+    --stack-text: #6d28d9;
+    --stack-soft: #f2ecfe;
+    --stack-solid: #6d28d9;
+    --stack-on: #ffffff;
+    --stack-border: var(--stack-fill);
+
+    --success: #16a34a;
+    --success-text: #007634;
+    --success-soft: #e8f7ee;
+    --warning: #d97706;
+    --warning-text: #a64a00;
+    --warning-soft: #fef3c7;
+    --danger: #dc2626;
+    --danger-text: #b91c1c;
+    --danger-soft: #fee2e2;
+    --chart-1: #0891b2;
+    /* 用量页的趋势图和热力图。暂时沿用 chart-1（深色下跟着 chart-1 变）；
+       单独留一个变量，以后换用量图配色不牵动额度条等其他用 chart-1 的地方 */
+    --chart-usage: var(--chart-1);
+    /* 热力图 1–4 档：前三档用 chart-usage 保住饱和度，最深档换同色相深一级的 #0e7490。
+       chart-usage 是中等亮度，只按浓度混的话最深档不够深，整张图偏淡 */
+    --heat-1: color-mix(in srgb, var(--chart-usage) 32%, transparent);
+    --heat-2: color-mix(in srgb, var(--chart-usage) 62%, transparent);
+    --heat-3: var(--chart-usage);
+    --heat-4: #0e7490;
+    --chart-2: #db2777;
+    --chart-grid: #ececf0;
+
+    /* 会话阅读页的 Agent 主题色：只用于提问竖条和助手 glyph，
+       正文保持中性（决策 D4）。作文字用时对 --bg-app / --bg-subtle 对比度 ≥ 4.5:1 */
+    --agent-claude: #c2613f;
+    --agent-codex: #3f3f46;
+    --agent-gemini: #3367d6;
+    --agent-opencode: #0f766e;
+    --agent-pi: #7c3aed;
+    --agent-generic: var(--text-2);
+    --diff-add-bg: var(--success-soft);
+    --diff-del-bg: var(--danger-soft);
+
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+    --shadow-md:
+      0 4px 12px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.06);
+    --shadow-lg:
+      0 20px 40px rgba(16, 24, 40, 0.16), 0 4px 12px rgba(16, 24, 40, 0.08);
+  }
+
+  .dark {
+    --bg-app: #1c1c1e;
+    --bg-sidebar: #161618;
+    --bg-subtle: #26262a;
+    --bg-selected: #313136;
+    --bg-card: #2e2e33;
+    --border-strong: #4a4a52;
+    /* 三档文字都比纯白压低一截并拉开明度差：太亮时三档都贴近白色，整屏显得刺眼、层次压平。
+       次级、三级对卡片底、选中底（--bg-card / --bg-selected）都 ≥ 4.5:1 */
+    --text-1: #e4e4e7;
+    --text-2: #ababb3;
+    --text-3: #9a9aa2;
+    /* 深色模式：实心块用深泻湖色 + 浅字；文字和焦点用浅一档的 #6fb9c9；标志用正文色 */
+    --action-bg: #0e5466;
+    --action-fg: #e8eaed;
+    --action-hover: #136a80;
+    --action-text: #6fb9c9;
+    --action-soft: rgba(111, 185, 201, 0.12);
+    --brand-ink: var(--text-1);
+    --sand: rgba(237, 214, 168, 0.08);
+    --sand-text: #e0c48f;
+    --sand-glint: rgba(237, 214, 168, 0.16);
+    /* on the dark page the paler sand, so the dot shows */
+    --waiting: var(--sand-text);
+    --waiting-wash: var(--sand);
+    --waiting-text: var(--sand-text);
+    --inverse-bg: #f4f4f5;
+    --inverse-fg: #18181b;
+    --inverse-hover: #e4e4e7;
+    --overlay: rgba(0, 0, 0, 0.55);
+    --control-off: #6f6f77;
+    --control-on: var(--text-1);
+    --control-on-fg: #1c1c1e;
+    --data-teal: #1a9fbb;
+    --data-sand: #bc8a36;
+    --data-hatch: #c9a867;
+    --nav-wash: linear-gradient(
+      100deg,
+      rgba(111, 185, 201, 0.16),
+      rgba(237, 214, 168, 0.05) 75%,
+      transparent
+    );
+    --nav-on-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --fish-near: #dce6e2;
+    --fish-far: #5f8b95;
+
+    /* 深色模式的模式色压低亮度和饱和度：原来的亮蓝 / 青绿 / 亮紫在深底上太刺眼。
+       浅底用半透明叠加，当前卡片边框用半透明的 fill */
+    --direct-fill: #5aa6b8;
+    --direct-text: #8fc6d3;
+    --direct-soft: rgba(111, 185, 201, 0.12);
+    --direct-solid: #0e5466;
+    --direct-on: #e8eaed;
+    --direct-border: color-mix(in srgb, var(--direct-fill) 50%, transparent);
+
+    --route-fill: #2a9d8f;
+    --route-text: #7cc4ba;
+    --route-soft: rgba(42, 157, 143, 0.12);
+    --route-solid: #1f7d72;
+    --route-on: #ffffff;
+    --route-border: color-mix(in srgb, var(--route-fill) 50%, transparent);
+
+    --stack-fill: #8b74d6;
+    --stack-text: #b5a6e3;
+    --stack-soft: rgba(139, 116, 214, 0.12);
+    --stack-solid: #6a52bf;
+    --stack-on: #ffffff;
+    --stack-border: color-mix(in srgb, var(--stack-fill) 50%, transparent);
+
+    --success: #4ade80;
+    --success-text: #4ade80;
+    --success-soft: #0f2b1a;
+    --warning: #fbbf24;
+    --warning-text: #fcd34d;
+    --warning-soft: #33260a;
+    --danger: #f87171;
+    --danger-text: #fca5a5;
+    --danger-soft: #3a1414;
+    --chart-1: #38bdf8;
+    /* 深色底上越亮越多，chart-usage 本身就是最亮档 */
+    --heat-1: color-mix(in srgb, var(--chart-usage) 30%, transparent);
+    --heat-2: color-mix(in srgb, var(--chart-usage) 50%, transparent);
+    --heat-3: color-mix(in srgb, var(--chart-usage) 75%, transparent);
+    --heat-4: var(--chart-usage);
+    --chart-2: #f472b6;
+    --chart-grid: #2c2c31;
+
+    --agent-claude: #e08a6a;
+    --agent-codex: #d4d4d8;
+    --agent-gemini: #8ab4f8;
+    --agent-opencode: #5eead4;
+    --agent-pi: #c4b5fd;
+    --agent-generic: var(--text-2);
+    --diff-add-bg: var(--success-soft);
+    --diff-del-bg: var(--danger-soft);
+
+    --shadow-sm:
+      0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 40px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+}
+
+/* 勾选框 / 单选框（docs/design-system.html「开关 · 勾选」）：不用系统原生外观（各处边框、圆角、深色模式都不一样），
+   统一画成 16px、1.5px border-strong 描边；选中 = 中性的 --control-on 底 + 反色勾（单选 = 粗圈）。
+   原生 <input type="checkbox|radio"> 加 ui-checkbox / ui-radio 即可，Checkbox 组件已经带上。 */
+@layer components {
+  .ui-checkbox,
+  .ui-radio {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    border: 1.5px solid var(--border-strong);
+    background-color: var(--bg-card);
+    cursor: pointer;
+    transition:
+      background-color 150ms,
+      border-color 150ms;
+  }
+  .ui-checkbox {
+    border-radius: 4px;
+  }
+  .ui-radio {
+    border-radius: 9999px;
+  }
+  .ui-checkbox::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    background-color: var(--control-on-fg);
+    transform: scale(0);
+    transition: transform 120ms ease-out;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .ui-checkbox:indeterminate::before {
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .ui-checkbox:checked,
+  .ui-checkbox:indeterminate {
+    background-color: var(--control-on);
+    border-color: var(--control-on);
+  }
+  .ui-checkbox:checked::before,
+  .ui-checkbox:indeterminate::before {
+    transform: scale(1);
+  }
+  .ui-radio:checked {
+    border: 5px solid var(--control-on);
+  }
+  .ui-checkbox:hover:not(:disabled):not(:checked):not(:indeterminate),
+  .ui-radio:hover:not(:disabled):not(:checked) {
+    border-color: var(--text-3);
+  }
+  .ui-checkbox:focus-visible,
+  .ui-radio:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  .ui-checkbox:disabled,
+  .ui-radio:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+}
+
+/* 切换明暗期间暂停所有过渡（theme-provider 加上 theme-switching，两帧后移除） */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+.glass {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.dark .glass {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.dark .glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(255, 255, 255, 0.01) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+}
+
+.glass-card-active {
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.4);
+}
+
+.dark .glass-card-active {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.glass-header {
+  background: hsl(var(--background));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  border-top: 2px solid hsl(var(--border));
+}
+
+.dark .glass-header {
+  background: hsl(var(--background));
+  border: none;
+  border-top: 2px solid hsl(var(--border));
+}
+
+/* Windows 使用 Tauri 的事件拖拽。原生拖拽 CSS 会触发 WebView2 的
+   UpdateDraggableRegions，可能导致高 CPU 或挂起 */
+.is-mac [data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+
+[data-tauri-no-drag],
+[data-tauri-drag-region] .no-drag {
+  -webkit-app-region: no-drag;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  @apply font-sans antialiased;
+  line-height: 1.5;
+  color-scheme: light;
+  overscroll-behavior: none;
+}
+
+body {
+  @apply m-0 p-0 text-sm;
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+.status-heartbeat {
+  opacity: 1;
+  transition-property: color, opacity;
+  transition-duration: 150ms, 300ms;
+  transition-timing-function: ease, ease-out;
+}
+
+html[data-window-active="true"][data-status-heartbeat="true"]
+  .status-heartbeat {
+  opacity: 0.5;
+}
+
+html[data-window-active="false"] .status-heartbeat {
+  opacity: 1;
+  transition-duration: 0s;
+}
+
+@keyframes pi-thinking-popover-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(22px, 0, 0) scale(0.94);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(-2px, 0, 0) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pi-thinking-popover-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0) scale(0.97);
+  }
+}
+
+.pi-thinking-popover {
+  transform-origin: var(--radix-popover-content-transform-origin);
+  will-change: transform, opacity;
+}
+
+.pi-thinking-popover[data-state="open"] {
+  animation: pi-thinking-popover-in 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pi-thinking-popover[data-state="closed"] {
+  animation: pi-thinking-popover-out 150ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-heartbeat {
+    opacity: 1;
+    transition-property: color;
+  }
+
+  html[data-window-active="true"][data-status-heartbeat="true"]
+    .status-heartbeat {
+    opacity: 1;
+  }
+
+  .pi-thinking-popover[data-state] {
+    animation: none;
+  }
+}
+
+/* 细滚动条常显：不设 scrollbar-width / scrollbar-color，
+   否则 Chromium（WebView2）会忽略下面的 ::-webkit-scrollbar 样式 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+  background-color: var(--border-strong);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-3);
+}
+
+*:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+/* 焦点框只给键盘用户（src/lib/inputModality.ts 在按导航键时给 <html> 加 data-keyboard）。
+   鼠标点过的按钮、页签不画主题色描边，也关掉 Tailwind 的 focus-visible:ring-*。
+   输入框 / 文本域聚焦时的主题色光晕不在这条规则里（它们点进去也算 :focus-visible），照常显示。 */
+html:not([data-keyboard])
+  :is(*:not(input, textarea, select, [contenteditable="true"])):focus-visible,
+html:not([data-keyboard]) button:focus,
+html:not([data-keyboard]) [role="tab"]:focus,
+html:not([data-keyboard]) [tabindex]:focus {
+  outline: none;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 滚动条常显且占 8px：主滚动区、大列表先把这条槽留出来，
+     内容高度跨过能否滚动的临界时整列不会左右横跳。
+     不用 scrollbar-gutter: stable：WKWebView（macOS）对自定义 ::-webkit-scrollbar 不留槽；
+     overflow-y: scroll 两边都留，轨道透明、不能滚时不画滑块，看起来和留槽一样。
+     这条排在 overflow-*-auto 之后，同权重时它生效。 */
+  .scroll-stable {
+    overflow-y: scroll;
+  }
+
+  .border-default {
+    border-width: 1px;
+    border-color: hsl(var(--border));
+  }
+
+  .border-active {
+    border-width: 2px;
+  }
+
+  .border-border-default {
+    border-color: hsl(var(--border));
+  }
+
+  .border-border-active {
+    border-color: hsl(var(--primary));
+  }
+
+  .border-border-hover {
+    border-color: hsl(var(--primary) / 0.4);
+  }
+
+  .border-border-dragging {
+    border-color: hsl(var(--primary) / 0.6);
+  }
+}
+
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
+
+/*
+ * Usage date-range picker popover.
+ *
+ * The two-column layout (date fields | calendar) must depend on how much
+ * width the popover itself actually has — not on the viewport. The popover is
+ * clamped to `100vw - 2rem` and anchored to its trigger, so a viewport-based
+ * breakpoint (e.g. Tailwind `sm:`) could enable the wide layout while the
+ * popover only had room for one column, pushing the calendar off-screen.
+ *
+ * A container query keys the layout to the popover's own inline size. The base
+ * (stacked) layout is the safe fallback when container queries are
+ * unsupported, keeping the calendar fully visible at any width.
+ */
+.usage-range-popover {
+  container-type: inline-size;
+}
+
+@container (min-width: 500px) {
+  .usage-range-layout {
+    flex-direction: row;
+  }
+
+  .usage-range-fields {
+    width: 250px;
+    flex: none;
+  }
+
+  .usage-range-calendar {
+    min-width: 0;
+    flex: 1 1 0%;
+  }
+}
+
+/*
+ * Auth center quota column (AccountQuotaColumn): fixed width so every
+ * account's bars start at the same x and have the same length. It widens only
+ * when the group card itself has room — a viewport breakpoint would also fire
+ * with the sidebar open at the 900px minimum window width and squeeze the
+ * account name. Cells: label 112 + bar + value 64 + countdown 52 + 3 × 8 gap.
+ */
+.auth-group {
+  container-type: inline-size;
+}
+
+.auth-quota-col {
+  width: 332px;
+}
+
+@container (min-width: 800px) {
+  .auth-quota-col {
+    width: 368px;
+  }
+}
+
+/* Shoal: page and section titles use the display face */
+.text-page,
+.text-title {
+  font-family: theme("fontFamily.display");
+}
+
+/* ── Shoal 的动效与点缀 ───────────────────────────────────────────────
+   只用 --shoal-ease 和三档时长；进入的方向是左下到右上，和鱼群游的方向一致。 */
+:root {
+  --shoal-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --shoal-fast: 120ms;
+  --shoal-panel: 240ms;
+  --shoal-scene: 480ms;
+}
+
+@keyframes shoal-enter {
+  from {
+    opacity: 0;
+    transform: translate(-6px, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.shoal-enter {
+  animation: shoal-enter var(--shoal-scene) var(--shoal-ease) both;
+}
+
+.shoal-enter-stagger > * {
+  animation: shoal-enter var(--shoal-scene) var(--shoal-ease) both;
+}
+.shoal-enter-stagger > *:nth-child(2) {
+  animation-delay: 50ms;
+}
+.shoal-enter-stagger > *:nth-child(3) {
+  animation-delay: 100ms;
+}
+.shoal-enter-stagger > *:nth-child(4) {
+  animation-delay: 150ms;
+}
+.shoal-enter-stagger > *:nth-child(5) {
+  animation-delay: 200ms;
+}
+.shoal-enter-stagger > *:nth-child(6) {
+  animation-delay: 250ms;
+}
+.shoal-enter-stagger > *:nth-child(7) {
+  animation-delay: 300ms;
+}
+.shoal-enter-stagger > *:nth-child(n + 8) {
+  animation-delay: 350ms;
+}
+
+/* The working dot: a ripple spreading out, once every three beats (a beat is --shoal-scene) */
+@keyframes shoal-ripple {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--data-teal) 45%, transparent);
+  }
+  33%,
+  100% {
+    box-shadow: 0 0 0 5px transparent;
+  }
+}
+.shoal-ripple {
+  animation: shoal-ripple calc(var(--shoal-scene) * 3) var(--shoal-ease)
+    infinite;
+}
+
+/* A fish at work sways, as the site's school does (public/app.css .ag-swim): a few degrees and a pixel each way */
+@keyframes shoal-swim {
+  from {
+    transform: rotate(-2.5deg) translateX(-1.2px);
+  }
+  to {
+    transform: rotate(2.5deg) translateX(1.2px);
+  }
+}
+.shoal-swim {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shoal-swim 4.4s ease-in-out infinite alternate;
+}
+
+/* Waiting for you: the dot breathes, three scenes a breath; still, it is a ring */
+@keyframes shoal-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+.shoal-breathe {
+  animation: shoal-breathe calc(var(--shoal-scene) * 3) var(--shoal-ease)
+    infinite;
+}
+
+/* 主操作：泻湖色里带一点沙光；悬停时光从左下滑到右上 */
+@property --gx {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 12%;
+}
+@property --gy {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 115%;
+}
+.shoal-glint {
+  --gx: 12%;
+  --gy: 115%;
+  background: radial-gradient(
+      90% 150% at var(--gx) var(--gy),
+      var(--sand-glint),
+      transparent 62%
+    )
+    var(--action-bg);
+  transition:
+    --gx var(--shoal-scene) var(--shoal-ease),
+    --gy var(--shoal-scene) var(--shoal-ease);
+}
+.shoal-glint:hover {
+  --gx: 86%;
+  --gy: -15%;
+}
+
+/* Wide windows (a full screen): a page's scroll area is a size container (.shoal-wide), and pages made of groups use
+   the room instead of leaving half the window empty, while every row keeps a readable length. Settings set their
+   groups in two columns (row by row, so nothing jumps when a group grows); spare time moves what fits now and the
+   past windows into a column on the right. */
+.shoal-wide {
+  container-type: inline-size;
+}
+.shoal-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.75rem 3.5rem;
+  max-width: 800px;
+}
+@container (min-width: 1180px) {
+  .shoal-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 1480px;
+  }
+}
+.shoal-spare {
+  display: flex;
+  flex-direction: column;
+  max-width: 920px;
+}
+/* In one column the side's sections are rows of the page: what fits now stays ahead of the quota bars, the past
+   windows go after them, and each enters as a row does. */
+.shoal-spare-side {
+  display: contents;
+}
+.shoal-enter-stagger > .shoal-spare-side > * {
+  animation: inherit;
+}
+.shoal-spare-past {
+  order: 1;
+}
+@container (min-width: 1240px) {
+  .shoal-spare {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+    align-items: start;
+    column-gap: 3.5rem;
+    max-width: 1480px;
+  }
+  .shoal-spare > * {
+    grid-column: 1;
+  }
+  .shoal-spare > .shoal-spare-side {
+    display: block;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .shoal-enter-stagger > .shoal-spare-side > * {
+    animation: none;
+  }
+  .shoal-spare-side > :first-child {
+    margin-top: 0;
+  }
+}
+
+/* A session grows out of its screen on the panel and goes back into it (shoal/motion.ts zoom): the screen moves in
+   the brand's ease and middle duration, the rest of the page crosses over quickly */
+::view-transition-group(*) {
+  animation-duration: var(--shoal-panel);
+  animation-timing-function: var(--shoal-ease);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--shoal-fast);
+}
+
+/* Now, the control panel: its screens part with a line of the border colour, as panes do. How many columns, and so
+   how many lines, follows how many sessions there are and the room (NowPage) */
+.shoal-wall {
+  display: grid;
+  gap: 1px;
+  background: hsl(var(--border));
+  border: 1px solid hsl(var(--border));
+}
+
+/* The sessions to pick up stand under the table; in a wide window, beside it, so no row is stretched */
+.shoal-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px 40px;
+  max-width: 1480px;
+}
+@container (min-width: 1180px) {
+  .shoal-new:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+}
+/* New session: the windows of the harness picked, one dense row each in shared columns: the window, its past
+   windows, this window's bar, the figure, when it resets and what this pace comes to */
+.shoal-windows {
+  display: grid;
+  grid-template-columns: 5.5rem auto minmax(5rem, 1fr) max-content max-content;
+  column-gap: 16px;
+  row-gap: 2px;
+  max-width: 54rem;
+}
+/* A harness's settings under its row: its groups side by side as far as the row is wide */
+.shoal-setup {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 16px 32px;
+}
+
+/* The spare-time band rises from the bottom once */
+@keyframes shoal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.shoal-rise {
+  animation: shoal-rise var(--shoal-scene) var(--shoal-ease) both;
+}
+
+/* The part of a quota window this pace will leave: a two-tone light sand hatch */
+.shoal-hatch {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--data-hatch) 70%, var(--bg-app)) 0 3px,
+    color-mix(in srgb, var(--data-hatch) 35%, var(--bg-app)) 3px 6px
+  );
+}
+
+/* The same sand, striped over a quota's teal level: what this pace leaves unused at the reset, the level still reading
+   through it */
+.shoal-hatch-over {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--data-hatch) 85%, var(--bg-app)) 0 2.5px,
+    transparent 2.5px 5px
+  );
+}
+
+/* The frame a hosted task's terminal sits in: the site's lit panel, paper with a fine ring and a soft lift */
+.shoal-panel {
+  background:
+    radial-gradient(
+      120% 70% at 50% 0%,
+      color-mix(in srgb, var(--bg-app) 85%, transparent),
+      transparent 62%
+    ),
+    var(--bg-subtle);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--text-1) 8%, transparent),
+    0 1px 1px color-mix(in srgb, var(--text-1) 6%, transparent),
+    0 10px 18px -10px color-mix(in srgb, var(--text-1) 14%, transparent);
+}
+
+/* The same haze without the lift, over a row or a cell of a page: the one that waits for you */
+.shoal-haze {
+  background: var(--nav-wash);
+}
+
+/* The selected navigation row: the haze over white with a fine shadow; hover keeps it */
+.shoal-nav-on,
+.shoal-nav-on:hover {
+  background: var(--nav-wash), var(--bg-app);
+  box-shadow: var(--nav-on-shadow);
+}
+
+/* The "keep for me" line: a native range over the right half of the bar, its thumb drawn as a 2px line (keys work too) */
+.shoal-keep {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  background: transparent;
+  cursor: ew-resize;
+}
+.shoal-keep::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+.shoal-keep::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 22px;
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 5px,
+    var(--text-1) 5px 7px,
+    transparent 7px
+  );
+}
+.shoal-keep:focus-visible {
+  outline: none;
+}
+.shoal-keep:focus-visible::-webkit-slider-thumb {
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px hsl(var(--ring));
+}
+
+/* The sand button: only for what is due now (use spare time) */
+.shoal-sand-button {
+  background-color: var(--sand);
+  border-color: color-mix(in srgb, var(--sand-text) 28%, transparent);
+  color: var(--sand-text);
+}
+.shoal-sand-button:hover {
+  background-color: color-mix(in srgb, var(--sand-text) 12%, var(--sand));
+}
+
+/* 闲时的横幅：沙色晕染从左边淡进来 */
+.shoal-sand-band {
+  background:
+    radial-gradient(60% 140% at 0% 100%, var(--sand-glint), transparent 70%),
+    linear-gradient(90deg, var(--sand), transparent);
+}
+
+/* ── story: a task's receipt and what stands with it (src/shoal/TaskStory.tsx, StoryMarks.tsx) ──────────────
+   What was measured, in two groups parted by a short hairline as the site parts two stats (public/app.css
+   .stat-values): what it cost, what it changed. Each group carries its hairline at its start and the row cuts off the
+   first one of a line, so a group that wraps to a line of its own starts clean. */
+.story-figures {
+  margin-inline-start: -21px;
+}
+.story-figures > span {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 18px;
+  padding-inline-start: 21px;
+  margin-inline-end: 20px;
+}
+.story-figures > span::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 5px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.story-unit {
+  margin-inline: 1px;
+}
+/* What an agent said reads as a voice: its words between quotation marks in the quiet ink, as the site quotes a
+   line (public/app.css .progress-note). */
+.story-voice::before {
+  content: "“";
+  color: var(--text-3);
+}
+.story-voice::after {
+  content: "”";
+  color: var(--text-3);
+}
+/* The earlier lines hang from the latest on a thread, as stops do on a track: a hairline down the marks' column and
+   a ring where each line was said; the thread ends at the first one said */
+.story-thread {
+  position: relative;
+  align-self: stretch;
+}
+.story-thread-head::after,
+.story-knot::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 8px;
+  top: 0;
+  bottom: -6px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.story-thread-head::after {
+  top: 17px;
+}
+.story-knot.story-thread-end::after {
+  bottom: auto;
+  height: 7px;
+}
+.story-knot::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: 5px;
+  top: 6.5px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+  background: var(--bg-app);
+}
+/* A line that arrives while the page is open comes in from the lower left as the page's parts do, under the haze
+   of the selected row, which then clears; its fish darts forward once */
+@keyframes story-clear {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes story-dart {
+  0% {
+    transform: translateX(-7px) rotate(-5deg);
+  }
+  60% {
+    transform: translateX(1.5px) rotate(2.5deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+.story-arrive {
+  position: relative;
+  isolation: isolate;
+  animation: shoal-enter var(--shoal-scene) var(--shoal-ease) both;
+}
+.story-arrive::before {
+  content: "";
+  position: absolute;
+  inset: -5px -8px;
+  z-index: -1;
+  border-radius: 6px;
+  background: var(--nav-wash);
+  pointer-events: none;
+  animation: story-clear 2.4s var(--shoal-ease) 0.9s both;
+}
+.story-arrive svg {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: story-dart calc(var(--shoal-scene) * 1.5) var(--shoal-ease) both;
+}
+/* Checks still running: the dashed ring turns, slowly */
+@keyframes story-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.story-turning {
+  animation: story-turn 8s linear infinite;
+}
+/* Whose move it is hangs from the state's dot above it by a hairline elbow: one statement on two lines */
+.story-elbow {
+  position: relative;
+  padding-inline-start: 16px;
+}
+.story-elbow::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 3.5px;
+  top: -5px;
+  width: 8px;
+  height: 14px;
+  border-inline-start: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  border-end-start-radius: 5px;
+}
+/* The send sheet's own-words box: the person's sentence stands in the same quotation marks as an agent's */
+.story-own {
+  position: relative;
+}
+.story-own::before {
+  content: "“";
+  position: absolute;
+  inset-inline-start: 10px;
+  top: 7px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .story-arrive,
+  .story-arrive svg,
+  .story-turning {
+    animation: none;
+  }
+  .story-arrive::before {
+    display: none;
+  }
+}
+html:is([data-motion="reduce"], [data-motion="off"])
+  :is(.story-arrive, .story-arrive svg, .story-turning) {
+  animation: none;
+}
+html:is([data-motion="reduce"], [data-motion="off"]) .story-arrive::before {
+  display: none;
+}
+
+/* Motion: "Reduce" in Settings works like the system's reduced motion and keeps only state changes (data-motion,
+   see src/shoal/prefs.ts); "Off" stops everything. Every motion has a still form: entries just appear, a breath is
+   a ring, the ripple stands as a solid dot. */
+@media (prefers-reduced-motion: reduce) {
+  .shoal-enter,
+  .shoal-enter-stagger > *,
+  .shoal-rise,
+  .shoal-ripple,
+  .shoal-swim {
+    animation: none;
+  }
+  .shoal-breathe {
+    animation: none;
+    background: transparent;
+    border: 1.5px solid var(--waiting);
+  }
+  .shoal-glint {
+    transition: none;
+  }
+}
+html:is([data-motion="reduce"], [data-motion="off"])
+  :is(
+    .shoal-enter,
+    .shoal-enter-stagger > *,
+    .shoal-rise,
+    .shoal-ripple,
+    .shoal-swim
+  ) {
+  animation: none;
+}
+html:is([data-motion="reduce"], [data-motion="off"]) .shoal-glint {
+  transition: none;
+}
+html:is([data-motion="reduce"], [data-motion="off"]) .shoal-breathe {
+  animation: none;
+  background: transparent;
+  border: 1.5px solid var(--waiting);
+}
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}

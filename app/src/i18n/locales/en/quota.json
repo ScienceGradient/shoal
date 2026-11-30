@@ -1,0 +1,16 @@
+{
+  "quota": {
+    "window": {
+      "hours": "{{count}}-hour",
+      "days": "{{count}}-day"
+    }
+  },
+  "settings": {
+    "general": {
+      "notifyQuotaLow": "Notify me when a plan is almost out",
+      "notifyQuotaLowHelp": "When a window of a plan is almost out, a system notification says which one and when it resets, once per window. Plans are read in the background, also while the window is closed to the tray.",
+      "notifySpare": "Notify me of quota about to go unused",
+      "notifySpareHelp": "When a window is about to reset and, at this pace, more will go unused than you keep for yourself, a system notification says so once; coming back to the workbench then opens Spare time. This is the choice about spare time you made when connecting: switched off, Spare time lists no tasks either."
+    }
+  }
+}
