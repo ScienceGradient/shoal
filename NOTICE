@@ -1,0 +1,31 @@
+Shoal
+Copyright (c) 2026 Shoal contributors
+
+Licensed under the MIT License; see LICENSE. This repository also contains
+material from the projects below, under their own licenses.
+
+CC Switch - https://github.com/farion1231/cc-switch
+Copyright (c) 2025 Jason Young. MIT License; its notice is in LICENSE.
+Much of the desktop app comes from it: most of app/src and app/tests and
+of the crates shoal-sessions, shoal-usage, shoal-base and shoal-clients.
+
+Lobe Icons - https://github.com/lobehub/lobe-icons
+Copyright (c) 2023 LobeHub. MIT License.
+Most of the client icons in app/src/icons/extracted.
+
+OpenAI Codex - https://github.com/openai/codex
+Copyright 2025 OpenAI. Apache License 2.0; a copy is in
+app/crates/shoal-sources/src/resources/LICENSE-APACHE.
+The model catalog entries gpt5_5_template.json and
+codex_deepseek_catalog_template.json in that folder, changed as the NOTICE
+there says.
+
+The fonts and libraries built into the desktop app are listed with their
+licenses in app/THIRD-PARTY-NOTICES.txt, which every release of the app
+carries.
+
+The names and logos of the coding clients and model providers that the app
+shows belong to their owners and are used only to name them. The Shoal name
+and logo are not licensed under the MIT License: use them to refer to this
+project, but give a modified version another name and do not suggest that
+Shoal endorses it.

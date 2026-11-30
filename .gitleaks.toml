@@ -1,0 +1,15 @@
+# Secret scanning (gitleaks 8.25 or later): gitleaks' own rules, with one exception.
+title = "Shoal"
+
+[extend]
+useDefault = true
+
+# The page's tests type a made-up key into the key forms. Only that exact value, and only in those two files, is let
+# through: any other key in them is still reported.
+[[allowlists]]
+description = "Made-up key in the page's key-form tests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)app/tests/shoal/(KeySource\.test\.tsx|cardSource\.test\.ts)$''']
+regexTarget = "secret"
+regexes = ['''^sk-relay-abcdefgh1234$''']

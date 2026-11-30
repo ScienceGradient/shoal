@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+*.tgz
+target
+dist/
+coverage/
+app/src-tauri/gen/
+/.local/
+.claude/settings.local.json
+.github/copilot/settings.local.json
