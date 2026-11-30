@@ -1,0 +1,48 @@
+name: Bug report
+description: The shoal command, the desktop app or the collaboration kernel does something it should not.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 中文、英文都可以。
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - The shoal command (cli/)
+        - The desktop app (app/)
+        - The collaboration kernel (forge/)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`shoal --version`, or the app's version in Settings → About."
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: macOS 15.6, Node.js 22.18
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Take out keys, tokens and anything private before you paste.
+      render: text

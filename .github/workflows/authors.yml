@@ -1,0 +1,28 @@
+name: Authors
+
+on:
+  pull_request:
+    # edited: the check runs again when the description changes
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  authors:
+    name: Author check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - run: node --test .github/scripts/check-authors.test.mjs
+
+      # Every commit in the pull request, and its description (read from the environment, never pasted into the script)
+      - run: node .github/scripts/check-authors.mjs "$RANGE"
+        env:
+          RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}

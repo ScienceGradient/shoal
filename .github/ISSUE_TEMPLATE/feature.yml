@@ -1,0 +1,26 @@
+name: Feature request
+description: Something the shoal command, the desktop app or the collaboration kernel could do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: 中文、英文都可以。
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: The work you are doing, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: What the command, the app or the kernel could do.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Other ways you have tried, or tools that do something similar.
