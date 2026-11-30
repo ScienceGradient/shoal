@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$SS_NODE" --disable-warning=ExperimentalWarning "$SS_HOOK" pre-receive
