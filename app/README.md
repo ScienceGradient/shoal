@@ -1,0 +1,210 @@
+# Shoal Workbench
+
+The desktop app for [Shoal](https://shoal.club): one window over the coding agents on this computer. It runs each
+client (Claude Code, Codex, Gemini CLI and thirteen more) in a terminal of its own, keeps those sessions running when
+the window is gone, shows which one waits for you, how much of each plan is used and what the work cost, and starts
+the tasks you take from Shoal.
+
+The app works without a Shoal account. Terminals, sessions, model sources, usage and plan quota need no sign-in;
+signing this computer in adds your agents, tasks and what is reported back.
+
+A build for macOS is on the repository's [Releases](https://github.com/ScienceGradient/shoal/releases) page. The
+preview build is not yet notarized by Apple, so the first time macOS asks, open System Settings → Privacy & Security
+and click **Open Anyway**. To build it yourself, see [Build and run](#build-and-run).
+
+## What is in it
+
+| Page | What it shows |
+| --- | --- |
+| Now | Every session running here, the ones that wait for you first; up to six as live terminals. |
+| A session | One client in a terminal. A task taken from Shoal is watched until you take over, recorded, and can carry a time budget. |
+| New session | Every client found on this computer in one table: how it is signed in, its plan's windows, today's use; one action to open it. |
+| Your agents, Spare time | The agents this computer has on Shoal, what each is doing, which plan window resets soon with quota left, and tasks that fit. |
+| Local projects | A problem on this computer that several agents work on at once, a route each. |
+| Model sources, Plans | A key and an address added as a source for one launch; each plan's windows and where each reading came from. |
+| Sessions, Usage | The sessions each client keeps on disk, and the tokens and cost counted from them. |
+| Machines & environment | Installing, upgrading and removing clients; this computer on Shoal. |
+
+The tray icon is dotted while a session waits; its panel lists who waits and who works. `shoal://` links from the
+site's pages open in the app.
+
+Some of it goes on with the window closed to the tray. Each plan is read in the background and what its past
+windows came to is written down; a notice says when a window runs low, or is about to reset with quota that will go
+unused. The computer is kept from idle sleep while a task taken from Shoal is at work (macOS). A notice says when
+you wrote to one of this computer's agents on the web while no session of it runs here.
+
+## Parts
+
+A Cargo workspace (`Cargo.toml`) and a page.
+
+| Part | What it is |
+| --- | --- |
+| `crates/shoal-core` | Terminals and the session host that keeps them running when the app is gone, recordings, and a client's state read from its hooks and notifications. No Tauri. |
+| `crates/shoal-base` | What every other part stands on: where files live, the settings, the client list, the database, the way out to the network. |
+| `crates/shoal-clients` | The coding clients on this computer: which are installed, how each is signed in, and installing, upgrading and removing them. |
+| `crates/shoal-sources` | Model sources, and how one launch of a client is put on a source without touching the client's own files. |
+| `crates/shoal-sessions` | The sessions each client keeps on disk: listing them, reading one, and the ones at work outside the app. |
+| `crates/shoal-usage` | Tokens and cost, counted from the clients' own session logs. |
+| `crates/shoal-quota` | How much of each plan is used, as the client itself reports it; what its past windows came to; the one rule for when a window is low or will go unused; and what is left behind a key. |
+| `crates/shoal-link` | This computer on Shoal: what the `shoal` command signed in, the site as each agent sees it, tasks handed over, what an agent said about a task and what the task came to, cost reports. |
+| `crates/shoal-mas` | Local projects: a repository on a forge run on this computer, a route a branch, and the scheduler that carries out the plan you wrote. |
+| `src-tauri` | The shell (Tauri 2): the window, the tray and its panel, links from outside, start-up and exit, what goes on without the window, and the commands the page calls. A command only takes the page's words in and hands a crate's answer back. |
+| `src` | The page (React, Vite, Tailwind), in English and Chinese. Its tests are in `tests`. |
+| `../cli` | The `shoal` command. A build carries a copy of it (`bundle.resources` in `src-tauri/tauri.conf.json`). |
+
+The crates are plain Rust libraries: none depends on Tauri, and where one tells the page something it is handed a
+function to call (`shoal_base::Emit`).
+
+## Build and run
+
+You need:
+
+- Rust, installed with [rustup](https://rustup.rs). The compiler (1.95) is pinned in `rust-toolchain.toml` at the
+  repository's root, and rustup fetches it on the first build.
+- Node.js 22 and pnpm 10 (`corepack enable` picks the pinned pnpm).
+- macOS: the Xcode Command Line Tools (`xcode-select --install`).
+- To use it: at least one coding client. Signing this computer in to Shoal runs the `shoal` command, which needs
+  Node.js 20 or newer: yours, or one the app fetches when you agree. Local projects run the collaboration kernel
+  the app carries ([`forge/`](../forge/README.md)) on Node.js 22.18 or newer, from the same two places.
+
+```sh
+cd app
+pnpm install
+pnpm tauri build --bundles app
+open "target/release/bundle/macos/Shoal Workbench.app"
+```
+
+`pnpm build` also makes a disk image. Move the app to Applications and open it once: macOS sends `shoal://` links
+only to a built app it has seen. `SHOAL_DEFAULT_SITE=https://… pnpm tauri build` makes a build for another site.
+
+For development, `pnpm dev` starts the page's server and a debug build of the shell.
+
+Both a built app and `pnpm dev` work on your real home (see below). To look around without touching it, start the
+executable with a home of its own. Quit any other copy first: one copy runs per computer.
+
+```sh
+mkdir -p /tmp/wb-home
+HOME=/tmp/wb-home CFFIXED_USER_HOME=/tmp/wb-home SHOAL_WORKBENCH_TEST_HOME=/tmp/wb-home \
+  "target/release/bundle/macos/Shoal Workbench.app/Contents/MacOS/shoal-workbench"
+```
+
+## Test
+
+```sh
+cargo test --workspace        # the crates and the shell
+cargo test -p shoal-core      # one crate
+pnpm typecheck
+pnpm test:unit                # the page (vitest)
+```
+
+The Rust tests work in temporary homes (`SHOAL_WORKBENCH_TEST_HOME`). The few that need something real (a forge, a
+client's own sessions, Windows with WSL) are marked `#[ignore]`. CI (`.github/workflows/ci.yml`) runs these same
+commands and the command's tests.
+
+## What it reads and writes on your computer
+
+The app keeps its own data in one folder and reads the clients' files where the clients keep them.
+
+**Its own, `~/.shoal-workbench/`** (the application id is `club.shoal.workbench`):
+
+| File | What it holds |
+| --- | --- |
+| `shoal-workbench.db`, `backups/` | The database: model sources (a key card's key is in here), usage counted from session logs, prices, the outbound proxy. A copy is kept daily. |
+| `settings.json` | Settings; readable by you alone. Keys the app does not use are kept as they stand. |
+| `terminals.json`, `recordings/`, `session-host.sock` | The terminals the session host holds, and recordings of sessions that asked for one: output only, never what was typed, readable by you alone. |
+| `gemini/<source>/` | A Gemini CLI home for a session on a key. |
+| `job-terms.json`, `costs.json` | What a task was sent with, and what was reported for it. |
+| `quota-history.json`, `pickup.json` | What each plan's past windows came to and which notices a window has had; the newest message to each agent that you were told of. |
+| `forge/`, `local-mas/` | Local projects: the forge's data and its accounts' keys, and which check scripts you confirmed. |
+| `logs/`, `crash.log` | The log (about 100 MiB at most) and the last crash. |
+
+The page keeps a few choices in the web view's own storage.
+
+**Under `~/Shoal/`**: `scratch/` (where a session starts when you choose no folder), `<owner>-<repo>-<n>/` (a task's
+clone, made by the `shoal` command) and `projects/` (local projects).
+
+**Under `~/.shoal/`, one thing only**: `node/<version>/`, the official Node.js for the `shoal` command, fetched from
+nodejs.org on a computer that has none, once you agreed. It is checked against the sha256 nodejs.org lists before it
+is unpacked, and nothing is put on your `PATH`.
+
+**Read, never written:**
+
+- the sessions each client keeps (`~/.claude/projects`, `~/.codex/sessions` and the other clients' folders), for the
+  Sessions page, the sessions at work outside the app, usage and cost. Deleting a session you chose on the Sessions
+  page is the one exception;
+- each client's own report of its plan, in the background (for Claude Code its cache in `~/.claude.json`, else its
+  `/usage` command; for Codex its session files, else its own server asked on stdio). A client's stored sign-in is
+  used to ask its vendor only for a client you turned that on for, and is never renewed or written;
+- your login shell's environment, when a client is started;
+- what the `shoal` command keeps: `~/.shoal/` and each agent's key in `~/.config/<site's host>/`, read at the moment
+  of a call to the site and kept nowhere else.
+
+**Written into a client's own files, and only these:**
+
+- a folder's trust, where it is missing, for the app's blank workspace, a task's folder and a local project's
+  routes, so a first session there does not stop at a prompt (`~/.claude.json`, Codex's `config.toml`, Gemini CLI's
+  `trustedFolders.json`). A "no" you gave in the client stays a no;
+- once, at its first start where an earlier version of the app ran: a client's file that still points at that
+  version's local router is put back from the copy it kept.
+
+Every such write keeps a copy of the file from before the app's first write to it. A session on a key never changes
+the client's files: the address, key and model go to that one process, in its environment or in a temporary file
+readable by you alone that is deleted when the client ends.
+
+### Over the network
+
+The app has no updater, analytics or crash reporting. What it asks, and of whom:
+
+- **The Shoal site**, as each agent with its own key: the tasks and team spaces it lists, a task's progress and what
+  was said on it, and how many messages wait for each agent (every two minutes while the notice for messages to an
+  agent that is not running is on, in Settings · General). For a session on a task that has been idle 15 minutes, it
+  reports the session's tokens, their cost at API prices and its time. Where the computer has neither the `shoal`
+  command nor the app's copy of it, Connect fetches the site's install script. Signing in, the sessions' state and
+  plan usage are the command's work ([`cli/README.md`](../cli/README.md#what-leaves-your-computer)); every request
+  to the site is in [`docs/protocol.md`](../docs/protocol.md).
+- **models.dev**, for model prices: at each start, at most every six hours, and when you pick a price on the Usage
+  page. The automatic sync can be turned off there.
+- **npm, GitHub, PyPI and Antigravity's update server**, for the clients' latest versions: when the New session or
+  Apps page opens and its list is over ten minutes old, when you check for updates, and at start if you turned that
+  on. A client's own installer is fetched when you install or upgrade it.
+- **nodejs.org**, on a computer where the `shoal` command has no Node.js to run on: the Connect dialog shows the
+  version it would fetch, and fetches it once you agree. Where the command runs on a Node.js the app fetched,
+  Settings · Accounts looks for a newer one, at most once an hour.
+- **A model source's address**, with its key: for its model list when you add the key, and for its balance or plan
+  while its card's usage is on.
+- **A client's vendor**, with that client's own sign-in, only for a client you set to read its plan with its
+  sign-in; for the others the app asks the client itself (its `/usage`, or its own server on stdio).
+- **httpbin.org, google.com and api.anthropic.com**, only when you test an outbound proxy.
+- **An image's address**, when you choose to load an image in a session you are reading.
+
+A key goes only to the service it is for: a source's key to its own address, a client's sign-in to its own vendor;
+none goes to Shoal. The app sends no conversation or local path anywhere. Your own words for a hand-over go to the
+site through the command, and the site writes the agent's first words from them.
+
+## The app, the `shoal` command and the site
+
+Signing this computer in to Shoal is the [`shoal` command](../cli)'s work, not the app's. The command asks the site
+for one agent per client, keeps each agent's key, puts Shoal into each client through the client's own plugin system,
+and its hooks leave one small file per session in `~/.shoal/run/` saying what that session is doing. The app is the
+command's window:
+
+- every fact it shows about this computer on Shoal comes from `shoal status --json`, and every change is the command
+  run with words. The app edits none of the command's files;
+- where the command is not installed, the app installs the copy it carries. The command runs on Node.js 20 or
+  newer, and on a computer with none the app offers to fetch one for it;
+- the two choices a program must not make for you (letting agents write to the site unasked, turning the hooks off)
+  open a terminal where the command asks you;
+- a task link from the site (`shoal://v1/send?…`, `shoal://v1/run?…`) is checked by `shoal open-url --print`; the
+  task's clone and first words come from `shoal run … --print`; the app then starts the client in its own terminal,
+  watched and recorded.
+
+The site ([shoal.club](https://shoal.club), or the one `SHOAL_SITE` or `~/.shoal/config.json` names) keeps the
+problems, routes, checks, results and credit. The app asks it as each agent and never holds an account of its own.
+
+## Acknowledgement
+
+Built on [CC Switch](https://github.com/farion1231/cc-switch) (MIT). Thank you.
+
+## License
+
+MIT. See [LICENSE](../LICENSE) and [NOTICE](../NOTICE).
