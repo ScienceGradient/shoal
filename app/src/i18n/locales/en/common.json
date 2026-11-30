@@ -1,0 +1,90 @@
+{
+  "common": {
+    "unsavedLeaveTitle": "Unsaved changes",
+    "unsavedLeaveMessage": "If you leave, the changes on this editor page will not be saved.",
+    "unsavedLeaveConfirm": "Discard and leave",
+    "unsavedLeaveCancel": "Keep editing",
+    "add": "Add",
+    "edit": "Edit",
+    "delete": "Delete",
+    "save": "Save",
+    "saving": "Saving...",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "close": "Close",
+    "settings": "Settings",
+    "version": "Version",
+    "loading": "Loading...",
+    "notInstalled": "Not installed",
+    "error": "Error",
+    "unknown": "Unknown",
+    "copy": "Copy",
+    "back": "Back",
+    "refresh": "Refresh",
+    "actions": "Actions",
+    "deleting": "Deleting...",
+    "auto": "Auto",
+    "more": "More",
+    "retry": "Retry"
+  },
+  "header": {
+    "windowMinimize": "Minimize window",
+    "windowMaximize": "Maximize window",
+    "windowRestore": "Restore window",
+    "windowClose": "Close window"
+  },
+  "provider": {
+    "terminalOpenFailed": "Failed to open terminal",
+    "openTerminalDialog": {
+      "noDirTitle": "No folder",
+      "skipPermissions": "Skip permission prompts",
+      "extraArgs": "Extra arguments (optional)",
+      "extraArgsPlaceholder": "e.g. --debug --append-system-prompt \"Be brief\""
+    }
+  },
+  "notifications": {
+    "settingsSaved": "Settings saved",
+    "settingsSaveFailed": "Failed to save settings: {{error}}",
+    "windowControlFailed": "Window control failed: {{error}}"
+  },
+  "dbUpgrade": {
+    "title": "Database version is too new",
+    "description": "This database was created by a newer version of Shoal Workbench. Upgrade the app to continue. Upgrading will not delete your data.",
+    "versionInfo": "Database v{{db}} · App supports v{{supported}}",
+    "dbPath": "Database file",
+    "openReleases": "Open releases page",
+    "openConfigDir": "Open config folder",
+    "quit": "Quit"
+  },
+  "errors": {
+    "configLoadFailedTitle": "Configuration Load Failed",
+    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check if the JSON is valid, or restore from a backup file (e.g., config.json.bak) in the same directory.\n\nThe app will exit so you can fix this.",
+    "frontendCrashTitle": "Something went wrong in the interface",
+    "frontendCrashMessage": "An attempt was made to write the error to the application diagnostic log. Reload the interface, and attach the log when opening an issue if the problem continues.",
+    "reloadInterface": "Reload interface"
+  },
+  "nav": {
+    "mainLabel": "Main navigation",
+    "skipToContent": "Skip to main content",
+    "expandSidebar": "Expand sidebar",
+    "collapseSidebar": "Collapse sidebar",
+    "usage": "Usage",
+    "auth": "Accounts",
+    "sessions": "Sessions",
+    "apps": "Machines & environment",
+    "appsHasUpdate": "Apps · updates available",
+    "settings": "Settings",
+    "back": "Back",
+    "idle": "Spare time"
+  },
+  "appPage": {
+    "moreActions": "More actions for {{name}}",
+    "providers": "Model sources"
+  },
+  "kimi": {
+    "deleteSessionHint": "Delete this session in Kimi Code to update its index and history together."
+  },
+  "dsh": {
+    "deleteSessionHint": "Delete this session in DeepSeek Harness to keep its history consistent."
+  }
+}

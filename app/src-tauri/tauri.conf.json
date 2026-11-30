@@ -1,0 +1,59 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Shoal Workbench",
+  "mainBinaryName": "shoal-workbench",
+  "version": "0.2.0",
+  "identifier": "club.shoal.workbench",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:3020",
+    "beforeDevCommand": "pnpm run dev:renderer",
+    "beforeBuildCommand": "pnpm run build:renderer"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "",
+        "titleBarStyle": "Overlay",
+        "trafficLightPosition": { "x": 14, "y": 16 },
+        "width": 1000,
+        "height": 650,
+        "minWidth": 900,
+        "minHeight": 600,
+        "visible": false,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https: http:; script-src 'self' 'sha256-qoxzlTetoyt4+1BuMkRLafuCYlBNLEya7xw6W39TUsU='; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https: http:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "copyright": "Copyright (c) 2026 Shoal contributors; portions Copyright (c) 2025 Jason Young",
+    "targets": ["app", "dmg"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+      "../../cli/bin/": "cli/bin/",
+      "../../cli/src/": "cli/src/",
+      "../../cli/plugin/": "cli/plugin/",
+      "../../cli/package.json": "cli/package.json",
+      "../../cli/README.md": "cli/README.md",
+      "../../forge/bin/": "forge/bin/",
+      "../../forge/src/": "forge/src/",
+      "../../forge/hooks/": "forge/hooks/",
+      "../../forge/package.json": "forge/package.json"
+    },
+    "macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["shoal"] } }
+  }
+}

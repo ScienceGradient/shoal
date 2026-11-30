@@ -1,0 +1,90 @@
+{
+  "common": {
+    "unsavedLeaveTitle": "有未保存的修改",
+    "unsavedLeaveMessage": "离开后，当前编辑页里的修改不会保存。",
+    "unsavedLeaveConfirm": "放弃修改并离开",
+    "unsavedLeaveCancel": "继续编辑",
+    "add": "添加",
+    "edit": "编辑",
+    "delete": "删除",
+    "save": "保存",
+    "saving": "保存中...",
+    "cancel": "取消",
+    "confirm": "确定",
+    "close": "关闭",
+    "settings": "设置",
+    "version": "版本",
+    "loading": "加载中...",
+    "notInstalled": "未安装",
+    "error": "错误",
+    "unknown": "未知",
+    "copy": "复制",
+    "back": "返回",
+    "refresh": "刷新",
+    "actions": "操作",
+    "deleting": "删除中...",
+    "auto": "自动",
+    "more": "更多",
+    "retry": "重试"
+  },
+  "header": {
+    "windowMinimize": "最小化窗口",
+    "windowMaximize": "最大化窗口",
+    "windowRestore": "还原窗口",
+    "windowClose": "关闭窗口"
+  },
+  "provider": {
+    "terminalOpenFailed": "打开终端失败",
+    "openTerminalDialog": {
+      "noDirTitle": "不选文件夹",
+      "skipPermissions": "跳过权限确认",
+      "extraArgs": "附加参数（可选）",
+      "extraArgsPlaceholder": "例如 --debug --append-system-prompt \"简洁回答\""
+    }
+  },
+  "notifications": {
+    "settingsSaved": "设置已保存",
+    "settingsSaveFailed": "保存设置失败：{{error}}",
+    "windowControlFailed": "窗口控制失败：{{error}}"
+  },
+  "dbUpgrade": {
+    "title": "数据库版本过新",
+    "description": "当前数据库由更新版本的 Shoal 工作台 创建，需要升级应用后才能继续使用。升级不会删除你的数据。",
+    "versionInfo": "数据库版本 v{{db}} · 应用支持 v{{supported}}",
+    "dbPath": "数据库文件",
+    "openReleases": "打开发布页",
+    "openConfigDir": "打开配置目录",
+    "quit": "退出"
+  },
+  "errors": {
+    "configLoadFailedTitle": "配置加载失败",
+    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请手动检查 JSON 是否有效，或从同目录的备份文件（如 config.json.bak）恢复。\n\n应用将退出以便您进行修复。",
+    "frontendCrashTitle": "界面遇到了问题",
+    "frontendCrashMessage": "已尝试将错误信息写入应用诊断日志。请重新加载界面；如果问题持续，请在提交 Issue 时附上日志。",
+    "reloadInterface": "重新加载界面"
+  },
+  "nav": {
+    "mainLabel": "主导航",
+    "skipToContent": "跳到主要内容",
+    "expandSidebar": "展开侧栏",
+    "collapseSidebar": "收起侧栏",
+    "usage": "用量",
+    "auth": "账号",
+    "sessions": "会话",
+    "apps": "机器与环境",
+    "appsHasUpdate": "应用 · 有可用更新",
+    "settings": "设置",
+    "back": "返回",
+    "idle": "闲时"
+  },
+  "appPage": {
+    "moreActions": "{{name}} 的更多操作",
+    "providers": "模型来源"
+  },
+  "kimi": {
+    "deleteSessionHint": "请在 Kimi Code 中删除，以同时更新会话索引和历史记录。"
+  },
+  "dsh": {
+    "deleteSessionHint": "请在 DeepSeek Harness 中删除此会话，以保持原生历史记录一致。"
+  }
+}

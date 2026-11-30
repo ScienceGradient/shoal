@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray-panel",
+  "description": "The tray panel: it reads data and listens for events, and needs none of the main window's other permissions",
+  "windows": ["tray-panel"],
+  "permissions": ["core:default"]
+}
