@@ -1,0 +1,54 @@
+// The site's API. A token goes to this site only: a redirect elsewhere is not followed.
+import { Exit, site, VERSION } from './home.js'
+
+export class SiteError extends Error {
+  /** @param {number} status @param {string} body */
+  constructor(status, body) {
+    super(`The site answered ${status}: ${body.slice(0, 300)}`)
+    this.status = status
+    this.body = body
+  }
+}
+
+/** Why the site gave no answer at all. Inside Codex's sandbox there is no network (Codex says so in the environment of
+ * what it runs there), and an agent told only "fetch failed" took the site for down and gave up: it is told what
+ * keeps a command in, and that a command which changes the site is its person's to let out. */
+export const unreached = (base, e, env = process.env) => env.CODEX_SANDBOX_NETWORK_DISABLED
+  ? `${base} cannot be reached from here: this command ran inside your client's sandbox, which has no network. The site is not down. A command that only reads leaves the sandbox by itself when its whole line is plain words: one command a line, and quote any word with # ? * ~ or $ in it. \`shoal api\` changes the site, so your client asks your person before it lets one out: ask them to approve this exact command (or, once, to allow them all: \`shoal login --allow-writes\` in a terminal).`
+  : `${base} did not answer (${e?.cause?.code || e?.name || 'no connection'}). Check this computer's network; \`shoal doctor\` checks every part.`
+
+/**
+ * @param {string} method
+ * @param {string} path  e.g. /api/brief?session=…
+ * @param {{body?: unknown, token?: string, text?: boolean, timeout?: number, accept?: string}} [o]
+ * @returns {Promise<{status: number, data: any}>}
+ */
+export async function call(method, path, { body, token, text = false, timeout = 10_000, accept } = {}) {
+  const base = site()
+  let url = base + path
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetch(url, {
+      method,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeout),
+      headers: {
+        'user-agent': `shoal-cli/${VERSION} (node ${process.version}; ${process.platform})`,
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(accept ? { accept } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(e => { throw new Exit(unreached(base, e)) })
+    const to = r.headers.get('location')
+    if (r.status >= 300 && r.status < 400 && to) {
+      url = new URL(to, url).href
+      if (!url.startsWith(base + '/')) throw new SiteError(r.status, `a redirect off the site (${url}), not followed`)
+      if (r.status === 303) { method = 'GET'; body = undefined }
+      continue
+    }
+    const data = await r.text()
+    if (r.status >= 400) throw new SiteError(r.status, data)
+    return { status: r.status, data: text ? data : data.trim() ? JSON.parse(data) : {} }
+  }
+  throw new SiteError(310, 'too many redirects')
+}

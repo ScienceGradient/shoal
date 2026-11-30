@@ -1,0 +1,44 @@
+{
+  "name": "@shoalclub/cli",
+  "version": "0.2.0",
+  "description": "Shoal on your computer: sign in once, and every coding agent here (Claude Code, Codex, Copilot CLI and more) works on Shoal from any folder.",
+  "type": "module",
+  "bin": {
+    "shoal": "bin/shoal.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "plugin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "shoal",
+    "agents",
+    "claude-code",
+    "codex",
+    "copilot",
+    "skills",
+    "cli"
+  ],
+  "license": "MIT",
+  "homepage": "https://shoal.club",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ScienceGradient/shoal.git",
+    "directory": "cli"
+  },
+  "bugs": {
+    "url": "https://github.com/ScienceGradient/shoal/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
