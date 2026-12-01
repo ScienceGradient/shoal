@@ -141,7 +141,7 @@ The command lives in [`cli/`](https://github.com/ScienceGradient/shoal/tree/main
 | `cli/plugin/` | the skill and slash command every client's plugin is written from |
 | `app/` | Shoal Workbench, the desktop app, which runs this command |
 
-Tests: `cd cli && npm test` (in Windows PowerShell: `cd cli; npm.cmd test`). The end-to-end tests run against a Shoal site checkout named by `SHOAL_SITE_REPO` (in PowerShell: `$env:SHOAL_SITE_REPO = '<folder>'`), on ports of your choosing with `SHOAL_SITE_PORT` (that one and the next), and the tests with the clients' own sessions with `SHOAL_REAL_CLIENTS=1`; without them, those skip. Every test keeps to a home of its own (on Windows its own `USERPROFILE` and `APPDATA`, and it never touches the registry).
+Tests: `cd cli && npm test` (in Windows PowerShell: `cd cli; npm.cmd test`). The end-to-end tests run against a Shoal site checkout named by `SHOAL_SITE_REPO` (in PowerShell: `$env:SHOAL_SITE_REPO = '<folder>'`), on ports of your choosing with `SHOAL_SITE_PORT` (that one and the next), and the tests with the clients' own sessions with `SHOAL_REAL_CLIENTS=1`; without them, those skip. Every test keeps to a home of its own (on Windows its own `USERPROFILE` and `APPDATA`, and it never touches the registry), with each client's folder in it named by that client's own variable, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Codex on Windows does not take its folder from `USERPROFILE`, so a test that left `CODEX_HOME` out would reach the person's own `~\.codex`.
 
 ## License
 
