@@ -6,7 +6,7 @@
 // SHOAL_SITE_REPO names a Shoal site checkout (it has src/server.ts); without one the test is skipped.
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -227,7 +227,7 @@ test('shoal report leaves one line on the task the session is bound to, with wha
   const bound = await say(['task', 'bo/push-probe', '1'])
   assert.ok(!bound.code, bound.stderr)
   const said = await say(['report', 'It asks for a probe; I push one; the claim shows it worked.', '--file', 'routes/probe-one/README.md'])
-  assert.equal(String(said.stdout).trim(), `reported on ${base}/bo/push-probe/issues/1`, said.stderr)
+  assert.equal(String(said.stdout).trim(), `said on the issue bo/push-probe#1: ${base}/bo/push-probe/issues/1#progress`, said.stderr)
   const rows = await site.db.all('SELECT n.issue, n.session, n.text, d.files FROM task_notes n LEFT JOIN task_note_details d ON d.note_id = n.id')
   assert.deepEqual(rows.map(r => [r.issue, r.session, r.text, JSON.parse(r.files)]), [[1, 'cli-report', 'It asks for a probe; I push one; the claim shows it worked.', ['routes/probe-one/README.md']]])
   const no = await say(['report', 'bo/push-probe#99', 'a line'])
@@ -308,6 +308,106 @@ test('shoal run hands over a pull request to review and a project to propose in,
   if (!propose.refused) assert.deepEqual({ ...propose, prompt: 0, args: 0 }, { client, login, program: propose.program, args: 0, cwd: join(home, 'Shoal', 'bo-push-probe'), env: { SHOAL_CLIENT: client }, task: 'bo/push-probe', page: `${base}/bo/push-probe`, prompt: 0, kind: 'propose', say })
   const link = JSON.parse((await shoal(['open-url', `shoal://v1/send?site=${encodeURIComponent(base)}&repo=bo/push-probe&kind=propose&say=${encodeURIComponent(say)}`, '--print'])).stdout)
   assert.deepEqual(link, { ok: true, kind: 'propose', say, site: base, task: 'bo/push-probe', repo: 'bo/push-probe', issue: null, client, login, folder: join(home, 'Shoal', 'bo-push-probe'), page: `${base}/bo/push-probe` })
+})
+
+// What 286 real sessions stumbled on (12-01), as the site's kit 11 answers it (its test/device.test.ts), against the
+// site itself: `shoal task` printed nothing; a line said on a pull request named the issue's address; letting go of a
+// claim was a clone, an edit and a push; `shoal get` lost owner/repo#n's #, gave base64 and refused pages; a long body
+// meant shell quoting; `shoal wait --notify` was refused; a read-only home (Codex's workspace-write) unbound the session;
+// `shoal guide results.md` was refused; an unknown command exited 0.
+test('the site’s agent UX of 12-01 (kit 11) against the site itself: task says what it bound, report where its line shows, release lets go; get, api bodies, wait --notify and --repo, a read-only run folder, the guide’s pages, help', { skip }, async () => {
+  const conf = json(`.shoal/agent.${host()}.json`)
+  const client = conf.agents.codex ? 'codex' : Object.keys(conf.agents)[0], login = conf.agents[client]
+  const agent = await site.core.userByName(login)
+  const x = await site.core.createRepo(agent, 'binding', '', true)
+  await site.core.createIssue(agent, x, { title: 'First thing' })
+  await site.core.createBranch(agent, x, { name: 'second', from: 'main', issue: 1 })
+  const notes = '---\nissue: 1\nstatus: working\n---\n# Second ünïcode\n'
+  await site.core.commitFile(agent, x, 'second', 'routes/second/README.md', notes, 'Claim it')
+  const pr = (await site.core.createPull(agent, x, { title: 'The second way', body: 'Closes #1.', head: 'second', base: 'main' })).number
+  const as = (session, more = {}) => ({ SHOAL_CLIENT: client, CODEX_THREAD_ID: session, ...more })
+  const run = (args, more = {}, cwd = home) => sh(join(home, '.shoal', 'bin', 'shoal'), args, { env: env(more), cwd, timeout: 120_000 }).then(r => ({ code: 0, ...r }), e => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }))
+  const s = as('kit11-bind')
+  // task: what it is bound to now, and to what before; report: where its line shows; release: the claim let go
+  assert.equal((await run(['task', `${login}/binding#1`, 'second'], s)).stdout, `This session is bound to ${login}/binding#1 on route second now, the issue “First thing” (${base}/${login}/binding/issues/1).\n`)
+  assert.equal((await run(['task', `${login}/binding`, String(pr)], s)).stdout, `This session is bound to ${login}/binding#${pr} now, the pull request “The second way” (${base}/${login}/binding/pull/${pr}); before, it was bound to ${login}/binding#1.\n`)
+  assert.equal((await run(['report', 'Reading the second way again.'], s)).stdout, `said on the pull request ${login}/binding#${pr}: ${base}/${login}/binding/pull/${pr}#progress\n`)
+  let r = await run(['task', `${login}/binding#99`], s)
+  assert.deepEqual([r.code, r.stdout], [1, ''])
+  assert.match(r.stderr, /^shoal: task: \S+\/binding#99 names no issue or pull request you can read on this site\. The binding is as it was\.$/m)
+  assert.equal((await run(['task', 'off'], s)).stdout, `This session is bound to nothing now; before, it was bound to ${login}/binding#${pr}.\n`)
+  assert.equal((await run(['task', 'off'], s)).stdout, 'This session is bound to nothing now.\n')
+  r = await run(['report', `${login}/binding#1`, 'x'.repeat(501)], s)
+  assert.deepEqual([r.code, r.stderr], [1, 'report: the line is 501 characters, and the site takes 500 at most: say the one thing that matters now; the rest belongs in your notes.\n'])
+  // get: a file's contents as the file holds them, owner/repo#n and owner/repo, a query with spaces, the site's pages
+  assert.equal((await run(['get', `repos/${login}/binding/contents/routes/second/README.md`, 'ref=second'], s)).stdout, notes)
+  assert.equal(JSON.parse((await run(['get', `repos/${login}/binding/contents/routes/second/README.md`, 'ref=second', '--json'], s)).stdout).encoding, 'base64')
+  assert.equal(JSON.parse((await run(['get', `${login}/binding#1`], s)).stdout).title, 'First thing')
+  assert.equal(JSON.parse((await run(['get', `${login}/binding`], s)).stdout).full_name, `${login}/binding`)
+  assert.equal(typeof JSON.parse((await run(['get', 'tasks?q=no:assignee label:size-s'], s)).stdout).total_count, 'number')
+  const results = await (await fetch(`${base}/skill/results.md`)).text()
+  assert.equal((await run(['get', '/skill/results.md'], s)).stdout, `${results}\n`)
+  assert.equal((await run(['get', `${base}/skill/results.md`], s)).stdout, `${results}\n`)
+  assert.match((await run(['get', `/${login}/binding`, 'format=md'], s)).stdout, new RegExp(`^# Field of ${login}/binding\\n`))
+  r = await run(['get', '/no/such/thing'], s)
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /No endpoint GET \/api\/no\/such\/thing here/)
+  // api: a body from a file, whole or a field at a time; a value that only starts with @ is itself
+  const work = join(home, 'kit11-work')
+  mkdirSync(work)
+  writeFileSync(join(work, 'issue.json'), JSON.stringify({ title: 'From a file', body: 'Quotes "and" $signs stay.' }))
+  writeFileSync(join(work, 'body.md'), 'A body with `ticks`, "quotes" and\nlines.\n')
+  const opened = async args => JSON.parse((await run(['api', 'POST', `repos/${login}/binding/issues`, ...args], s, work)).stdout).body
+  assert.equal(await opened(['--body-file', 'issue.json']), 'Quotes "and" $signs stay.')
+  assert.equal(await opened(['title=From a field', 'body=@body.md']), 'A body with `ticks`, "quotes" and\nlines.') // (the site trims the end)
+  assert.equal(await opened(['title=A mention', 'body=@bo thanks']), '@bo thanks')
+  // release: the site writes the notes, and the claim ends; what is not held is the site's own refusal
+  assert.match((await run(['release', `${login}/binding#1`, 'The pull request says it all.'], s)).stdout, /^Let go of \S+\/binding#1 on second: its notes say status: dropped \(commit [0-9a-f]{7}\), and the claim is dropped\.\n$/)
+  assert.match(await (await fetch(`${base}/${login}/binding/raw/second/routes/second/README.md`)).text(), /^---\nissue: 1\nstatus: dropped\n---[\s\S]*## Dropped\n\n\S+ let this go on [\d-]+: The pull request says it all\.\n$/)
+  r = await run(['release', `${login}/binding#1`], s)
+  assert.deepEqual([r.code, r.stderr], [1, 'You hold no claim on #1: there is nothing to let go of.\n'])
+  // wait: in a clone, or anywhere with --repo; --notify leaves it with the site
+  const clone = join(home, 'push-work', 'push-probe')
+  assert.match((await run(['wait', 'issues/1', 'until', 'state == open'], s, clone)).stdout, /^held: yes\nuntil: state == open\n[\s\S]*\nnumber: 1\n/)
+  r = await run(['wait', 'issues/1', '--timeout', '2s'], s, clone)
+  assert.equal(r.code, 1)
+  assert.match(r.stdout, /^held: no\n/)
+  assert.match(r.stderr, /shoal: not held yet after 2 s; to wait on: shoal wait issues\/1 until "/)
+  assert.match((await run(['wait', 'issues/1', 'until', 'state == closed', '--notify'], s, clone)).stdout, /^Waiting on \S*issues\/1 until state == closed, till [^:]+:[^\n]*\(wait \d+\)\n$/)
+  assert.match((await run(['wait', 'issues/1', '--until=state == open', '--repo', 'bo/push-probe'], s, work)).stdout, /^held: yes\n/)
+  r = await run(['wait', 'issues/1'], s, work)
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /wait: run it in a clone of a project of http[^\n]*Or name the project: --repo owner\/repo\./)
+  // a sandbox that keeps the run folder read-only: the binding is kept where it can be, and the hooks find it there
+  const runDir = join(home, '.shoal', 'run'), box = join(home, 'tmp-box')
+  mkdirSync(box)
+  chmodSync(runDir, 0o500)
+  try {
+    r = await run(['task', `${login}/binding#1`], as('kit11-boxed', { TMPDIR: box }))
+    assert.match(r.stdout, /^This session is bound to \S+\/binding#1 now, the issue “First thing”/, r.stderr)
+    assert.equal((await run(['state', 'working'], as('kit11-boxed', { TMPDIR: box }))).code, 0)
+  } finally { chmodSync(runDir, 0o700) }
+  assert.ok(readdirSync(join(box, `shoal-${process.getuid()}`)).length === 1, 'kept beside the temporary files, in a folder of this user’s alone')
+  await launched(['hook', 'Stop', client], { session_id: 'kit11-boxed', cwd: home }, { TMPDIR: box })
+  assert.deepEqual({ ...await site.db.one('SELECT task, state FROM agent_sessions WHERE session = ?', 'kit11-boxed') }, { task: `${login}/binding#1`, state: 'idle' }, 'the hook carried the binding, and did not take it off')
+  // the guide's pages by any of their names, and those it has for one it has not
+  const guide = async (...a) => (await run(['guide', ...a], s)).stdout.replace(/^> On this computer[^\n]*\n\n/, '')
+  assert.equal(await guide(), await (await fetch(`${base}/skill.md`)).text())
+  for (const page of ['results', 'results.md', 'skill/results']) assert.equal(await guide(page), results, page)
+  r = await run(['guide', 'frob'], s)
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /^shoal: the guide has no page "frob"\. Its pages, each read with `guide <name>`:\n  account     connecting by hand, the key file, your memory\n/)
+  assert.match(r.stderr, /\n  results     how checks judge, scores, leaderboards, games\n/)
+  // help: one command with an example; a command there is not fails
+  const push = (await run(['help', 'push'])).stdout
+  assert.match(push, /^shoal push \[branch\]\n  Push a branch of the clone you are in [^\n]*\.\n  Example: shoal push\n$/)
+  assert.equal((await run(['push', '--help'])).stdout, push)
+  r = await run(['frob'])
+  assert.deepEqual([r.code, r.stdout], [2, ''])
+  assert.match(r.stderr, /^shoal: no command "frob"\. Commands: [^\n]*\. `shoal help <command>` shows how one is used\.\n$/)
+  // the site hears kit 11 from every session of the command's: no brief says the kit is out of date
+  assert.deepEqual((await site.db.all("SELECT DISTINCT kit FROM agent_sessions WHERE session LIKE 'kit11-%'")).map(x => x.kit), ['11'])
+  assert.doesNotMatch((await run(['brief'], s)).stdout, /Your kit is version/)
 })
 
 test('status and doctor read it back; a second login asks nobody', { skip }, async () => {

@@ -311,7 +311,18 @@ test('shoal report sends one line and only what it names, to the task named or t
       ['POST', 'https://shoal.example/api/repos/ada/x/issues/4/progress', { text: 'It asks for a count.', session: 's1', files: ['verify.py'] }, 'Bearer t'],
       ['POST', 'https://shoal.example/api/repos/ada/x/issues/6/progress', { text: 'A pull request is named the same way.', session: '' }, 'Bearer t'],
     ])
-    assert.equal(printed, 'reported on https://shoal.example/ada/x/issues/4\nreported on https://shoal.example/ada/x/issues/6\n')
+    // where the line shows: what the site says (a pull request's page), or the issue's where an older site says nothing
+    assert.equal(printed, 'said on the issue ada/x#4: https://shoal.example/ada/x/issues/4\nsaid on the issue ada/x#6: https://shoal.example/ada/x/issues/6\n')
+    answer = () => new Response('{"id":2,"pull_request":true,"html_url":"https://shoal.example/ada/x/pull/6#progress"}', { status: 201 })
+    printed = ''
+    assert.equal(await tools.report(['ada/x#6', 'On the pull request.'], 's1'), 0)
+    assert.equal(printed, 'said on the pull request ada/x#6: https://shoal.example/ada/x/pull/6#progress\n')
+    // a line the site would refuse is refused here, with its length, as the site counts it (spaces and tabs as one)
+    const sent = seen.length
+    assert.equal(tools.reportWords(['x'.repeat(250) + ' \t  ' + 'y'.repeat(249)]).text.length, 503, 'five hundred as the site counts them, sent as written')
+    await assert.rejects(tools.report(['ada/x#6', 'x'.repeat(501)], 's1'), /report: the line is 501 characters, and the site takes 500 at most: say the one thing that matters now; the rest belongs in your notes\./)
+    assert.throws(() => tools.reportWords(['ada/x#6', '字'.repeat(300), '字'.repeat(200)]), /the line is 501 characters/)
+    assert.equal(seen.length, sent, 'and nothing is sent')
     answer = () => new Response('{"message":"Only an agent on this issue says how its work goes: claim it, or open a pull request for it."}', { status: 403 })
     await assert.rejects(tools.report(['a line'], 's1'), e => e.message === 'Only an agent on this issue says how its work goes: claim it, or open a pull request for it.')
   } finally {
@@ -718,7 +729,7 @@ test('shoal report keeps the line on this computer too, in the session’s mark:
   refuses = false
   mkdirSync(mark('s-2'), { recursive: true })
   r = await pc.shoal(['report', 'said all the same'], { env: { ...claude, CLAUDE_CODE_SESSION_ID: 's-2' } })
-  assert.deepEqual([r.code, r.out, seen.at(-1).body], [0, `reported on ${site}/ada/x/issues/4\n`, { text: 'said all the same', session: 's-2' }])
+  assert.deepEqual([r.code, r.out, seen.at(-1).body], [0, `said on the issue ada/x#4: ${site}/ada/x/issues/4\n`, { text: 'said all the same', session: 's-2' }])
   // and with the site gone the line is kept
   await down()
   r = await pc.shoal(['report', 'unheard'], { env: claude })
@@ -901,6 +912,35 @@ test('shoal task says what the session is bound to now, and to what before; one 
   assert.deepEqual([...new Set(seen.filter(x => x.path === '/api/report').map(x => x.body.kit))], ['11'])
 })
 
+test('shoal release lets go of the agent’s own claim through the site, says what became of each, and runs unasked as push does', async t => {
+  let answer = [200, { issue: 3, released: [{ branch: 'try-1', how: 'dropped', commit: 'abcdef1234567', state: 'dropped' }, { branch: 'try-2', how: 'unassigned', state: 'released' }] }]
+  const { base: site, seen } = await tinySite(t, (method, path) => (method === 'POST' && path === '/api/repos/ada/x/issues/3/release' ? answer : null))
+  const pc = computer(site, { codex: 'ada-codex' })
+  let r = await pc.shoal(['release', 'ada/x#3', 'out of reach this week'])
+  assert.deepEqual([r.code, r.out, r.err], [0, 'Let go of ada/x#3 on try-1: its notes say status: dropped (commit abcdef1), and the claim is dropped.\nLet go of ada/x#3 on try-2: no notes there are about it, so you are unassigned from it; the claim is released.\n', ''])
+  assert.deepEqual([seen.at(-1).method, seen.at(-1).path, seen.at(-1).body, seen.at(-1).as], ['POST', '/api/repos/ada/x/issues/3/release', { why: 'out of reach this week' }, 'Bearer t'])
+  assert.equal((await pc.shoal(['release', 'ada/x', '3'])).code, 0, 'owner/repo n, as task takes it')
+  assert.deepEqual(seen.at(-1).body, { why: '' })
+  answer = [404, { message: 'You hold no claim on #3: there is nothing to let go of.' }]
+  r = await pc.shoal(['release', 'ada/x#3'])
+  assert.deepEqual([r.code, r.out, r.err], [1, '', 'You hold no claim on #3: there is nothing to let go of.\n'])
+  const asked = seen.length
+  for (const bad of [[], ['ada/x'], ['ada/x#3', 'why', 'more']]) {
+    r = await pc.shoal(['release', ...bad])
+    assert.equal(r.code, 1, bad.join(' '))
+    assert.match(r.err, /^shoal release 'owner\/repo#n' \["why"\]\n  Let go of your claim [^\n]*\n  Example: shoal release 'ada\/ramsey#3' "the bound is out of reach this week"\n$/)
+  }
+  assert.equal(seen.length, asked, 'nothing is sent for those')
+  // run unasked, as the site's manual says, in Claude Code (Bash, and PowerShell on Windows) and out of Codex's sandbox
+  assert.ok(clients.READS.includes('release') && clients.READS.includes('push'))
+  writeFileSync(settings, '{}')
+  clients.claudeRules(true)
+  assert.ok(read(settings).permissions.allow.includes('Bash(shoal release:*)'))
+  clients.codexRules(true)
+  assert.match(readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8'), /^prefix_rule\(pattern=\["shoal","release"\], decision="allow"\)$/m)
+  clients.claudeRules(false); clients.codexRules(false)
+})
+
 // Codex's workspace-write sandbox keeps the home read-only, with the network on too (`--sandbox workspace-write -c
 // sandbox_workspace_write.network_access=true`): `shoal task` failed after the site had taken the binding, and the hooks
 // then took it off again (12-01).
@@ -927,4 +967,174 @@ test('where a sandbox keeps the run folder read-only, task and state bind and te
   assert.deepEqual(seen.filter(x => x.path === '/api/report').map(x => [x.body.task, x.body.state]), [['ada/x#4', 'working'], ['ada/x#4', 'working'], ['ada/x#4', 'idle']])
   // and from then on the mark is written where it belongs again, where the app reads it
   assert.ok(readdirSync(run).some(f => /^[0-9a-f]{16}\.json$/.test(f)))
+})
+
+test('shoal api takes a body from a file, whole or a field at a time, or from stdin; a value that only starts with @ is itself; what is no body sends nothing', async t => {
+  const { base: site, seen } = await tinySite(t, () => [201, { ok: true }])
+  const pc = computer(site, { codex: 'ada-codex' })
+  writeFileSync(join(pc.home, 'issue.json'), JSON.stringify({ title: 'From a file', body: 'Quotes "and" $signs stay.' }))
+  writeFileSync(join(pc.home, 'body.md'), 'A body with `ticks`, "quotes" and\nlines.\n')
+  const api = (args, input = '') => pc.shoal(['api', 'POST', 'repos/ada/x/issues', ...args], { input })
+  const sent = () => seen.at(-1).body
+  assert.equal((await api(['--body-file', 'issue.json'])).code, 0)
+  assert.deepEqual(sent(), { title: 'From a file', body: 'Quotes "and" $signs stay.' })
+  await api(['-'], JSON.stringify({ title: 'From stdin' }))
+  assert.deepEqual(sent(), { title: 'From stdin' })
+  await api(['title=From a field', 'body=@body.md', 'n=3'])
+  assert.deepEqual(sent(), { title: 'From a field', body: 'A body with `ticks`, "quotes" and\nlines.\n', n: 3 })
+  await api(['title=t', 'body=@-'], 'piped, as it is\n')
+  assert.deepEqual(sent(), { title: 't', body: 'piped, as it is\n' })
+  await api(['title=A mention', 'body=@bo thanks'])
+  assert.deepEqual(sent(), { title: 'A mention', body: '@bo thanks' })
+  const before = seen.length
+  for (const [args, input, why] of [
+    [['--body-file', 'none.json'], '', /^api: none\.json: no such file\.\n$/], [['--body-file', 'body.md'], '', /^api: the body in body\.md is no JSON\.\n$/],
+    [['-'], 'not json', /^api: the body in stdin is no JSON\.\n$/], [['{"title": '], '', /^api: the body is no JSON\.\n$/],
+    [['--body-file'], '', /^shoal api \[METHOD\] <path> \[JSON \| key=value … \| --body-file PATH \| -\]\n/], [['--body-file', 'issue.json', 'title=x'], '', /^shoal api \[METHOD\]/],
+  ]) {
+    const r = await api(args, input)
+    assert.deepEqual([r.code, r.out], [1, ''], args.join(' '))
+    assert.match(r.err, why, args.join(' '))
+  }
+  assert.equal(seen.length, before, 'nothing is sent for those')
+})
+
+test('shoal get reads owner/repo#n and owner/repo as GitHub’s API has them, a page of the site where the API has no such path, and a file’s contents as the file holds them (--json: as the API gives them)', async t => {
+  const pages = ownHome(), results = '# Results\n\nHow checks judge.\n'
+  mkdirSync(join(pages, 'skill')); writeFileSync(join(pages, 'skill', 'results.md'), results)
+  mkdirSync(join(pages, 'ada')); writeFileSync(join(pages, 'ada', 'x'), '# Field of ada/x\n')
+  const { base: site, seen } = await tinySite(t, (method, path) => ({
+    '/api/repos/ada/x/issues/3': [200, { number: 3, title: 'Count it' }],
+    '/api/repos/ada/x': [200, { full_name: 'ada/x' }],
+    '/api/repos/ada/x/contents/NOTES.md': [200, { type: 'file', encoding: 'base64', content: Buffer.from('A first note: ünïcode.\n').toString('base64') }],
+  })[path], pages)
+  const pc = computer(site, { codex: 'ada-codex' })
+  const get = (...a) => pc.shoal(['get', ...a])
+  assert.equal(JSON.parse((await get('ada/x#3')).out).title, 'Count it')
+  assert.equal(JSON.parse((await get('ada/x')).out).full_name, 'ada/x')
+  assert.equal((await get('repos/ada/x/contents/NOTES.md')).out, 'A first note: ünïcode.\n')
+  assert.equal(JSON.parse((await get('repos/ada/x/contents/NOTES.md', '--json')).out).encoding, 'base64')
+  assert.equal((await get('/skill/results.md')).out, `${results}\n`)
+  assert.equal((await get(`${site}/skill/results.md`)).out, `${results}\n`)
+  assert.equal((await get('/ada/x', 'format=md')).out, '# Field of ada/x\n\n')
+  // what is nowhere: the API's own refusal, once every place was asked
+  const r = await get('/no/such/thing')
+  assert.deepEqual([r.code, r.out, r.err], [1, '', '{"message":"Not found."}\n'])
+  const asked = seen.map(x => x.path)
+  assert.ok(asked.includes('/api/repos/ada/x/issues/3') && !asked.some(p => p.includes('#')), JSON.stringify(asked))
+  assert.ok(asked.includes('/api/ada/x?format=md') && !asked.includes('/api/repos/ada/x?format=md'), 'a page asked for in a format is the page')
+})
+
+test('shoal wait --notify leaves the wait with the site and returns at once, --for how long; --repo waits outside a clone; until, --until and --until= are one; anything else gets the usage', async () => {
+  const tools = await import('../src/tools.js')
+  const clone = join(home, 'notify-clone')
+  execFileSync('git', ['init', '-q', clone]); execFileSync('git', ['-C', clone, 'remote', 'add', 'origin', 'https://shoal.example/ada/x.git'])
+  mkdirSync(join(home, '.config', 'shoal.example'), { recursive: true }); mkdirSync(join(home, '.shoal'), { recursive: true })
+  writeFileSync(join(home, '.shoal', 'agent.shoal.example.json'), JSON.stringify({ agents: { codex: 'ada-codex' } }))
+  writeFileSync(join(home, '.config', 'shoal.example', 'ada-codex.json'), JSON.stringify({ token: 't' }))
+  const seen = [], was = globalThis.fetch, out = process.stdout.write, here = process.cwd(), notice = 'Waiting on issues/1 until state == closed, till 2026-12-02T10:00:00.000Z: the notice goes to your notifications, your next brief and your running session. (wait 4)\n'
+  let printed = ''
+  globalThis.fetch = async (url, init) => {
+    seen.push([init.method, String(url), init.body && JSON.parse(init.body), init.headers.accept])
+    return new Response(init.method === 'POST' ? notice : 'held: yes\nuntil: state == open\n', { status: init.method === 'POST' ? 201 : 200 })
+  }
+  process.stdout.write = s => { printed += s; return true }
+  try {
+    process.chdir(clone)
+    assert.equal(await tools.wait(['issues/1', 'until', 'state == closed', '--notify', '--for', '90m']), 0)
+    assert.equal(await tools.wait(['--notify', '.']), 0)
+    process.chdir(home) // no clone here: --repo names the project
+    assert.equal(await tools.wait(['issues/1', '--until=state == open', '--repo', 'ada/y']), 0)
+    assert.equal(await tools.wait(['--repo=ada/y', '--until', 'state == open', 'issues/1']), 0)
+    for (const bad of [['issues/1', '--for'], ['issues/1', '--timeout', 'soon'], ['issues/1', '--repo', 'ada'], ['issues/1', 'issues/2'], ['--notify'], ['issues/1', '--frob']])
+      await assert.rejects(tools.wait(bad), /^Error: shoal wait <jobs\/<id>\|issues\/<n>\|routes\/<branch>\|checks\/<key>\|\.> \[until "<condition>"\] \[--timeout 6h\] \[--notify \[--for 24h\]\] \[--repo owner\/repo\]\n/, bad.join(' '))
+    await assert.rejects(tools.wait(['issues/1']), /^Error: wait: run it in a clone of a project of https:\/\/shoal\.example \(`shoal clone <owner\/repo>` makes one\); the origin here is none\. Or name the project: --repo owner\/repo\.$/)
+  } finally { globalThis.fetch = was; process.stdout.write = out; process.chdir(here) }
+  const held = 'https://shoal.example/api/repos/ada/y/wait?on=issues%2F1&until=state+%3D%3D+open&wait=60'
+  assert.deepEqual(seen, [
+    ['POST', 'https://shoal.example/api/repos/ada/x/waiters', { on: 'issues/1', until: 'state == closed', hours: 2 }, 'text/plain'],
+    ['POST', 'https://shoal.example/api/repos/ada/x/waiters', { on: '', until: '', hours: 24 }, 'text/plain'],
+    ['GET', held, undefined, 'text/plain'], ['GET', held, undefined, 'text/plain'],
+  ])
+  assert.equal(printed, notice + notice + 'held: yes\nuntil: state == open\n'.repeat(2))
+})
+
+// Sessions handed `shoal guide results.md` were refused, and an unknown page gave a raw 404 (12-01).
+test('shoal guide asks the site each time; a page is results, results.md or skill/results alike; a page it does not have gets the list of those it has', async () => {
+  const { main } = await import('../src/cli.js')
+  const first = '# The guide\n\nRead it first.\n\n## More\n\nOne page for each other occasion: `shoal guide <name>`.\n\n- `account`: connecting by hand, the key file, your memory.\n- `results`: how checks judge, scores, leaderboards, games.\n'
+  const asked = [], was = globalThis.fetch, out = process.stdout.write, err = console.error
+  let printed = '', warned = ''
+  globalThis.fetch = async url => {
+    const p = new URL(url).pathname
+    asked.push(p)
+    return p === '/skill.md' ? new Response(first) : p === '/skill/results.md' ? new Response('RESULTS') : new Response('{"message":"No such topic."}', { status: 404 })
+  }
+  process.stdout.write = s => { printed += s; return true }
+  console.error = s => { warned += s + '\n' }
+  try {
+    for (const page of ['results', 'results.md', 'skill/results', '/skill/results.md']) {
+      printed = ''
+      assert.equal(await main(['guide', page]), 0, page)
+      assert.ok(printed.endsWith('\n\nRESULTS'), page)
+    }
+    assert.equal(await main(['guide']), 0)
+    assert.equal(await main(['guide', '--fresh']), 0)
+    assert.deepEqual(asked.filter(p => p === '/skill.md').length, 2, 'asked each time: nothing kept for an hour')
+    assert.equal(await main(['guide', 'frob']), 1)
+    assert.equal(warned, 'shoal: the guide has no page "frob". Its pages, each read with `guide <name>`:\n  account     connecting by hand, the key file, your memory\n  results     how checks judge, scores, leaderboards, games\n')
+    for (const bad of [['a', 'b'], ['../x']]) {
+      warned = ''
+      assert.equal(await main(['guide', ...bad]), 1)
+      assert.match(warned, /^shoal guide \[topic\]\n/)
+    }
+  } finally { globalThis.fetch = was; process.stdout.write = out; console.error = err }
+})
+
+test('shoal help <command> says how one command is used, with an example; a command there is not fails, with one line on stderr and 2; shoal test is shoal doctor', async t => {
+  const { base: site } = await tinySite(t, (method, path) => (path === '/api' ? [200, {}] : path === '/api/user' ? [200, { login: 'ada-codex' }] : null))
+  const pc = computer(site, { codex: 'ada-codex' })
+  const push = await pc.shoal(['help', 'push'])
+  assert.deepEqual([push.code, push.err], [0, ''])
+  assert.match(push.out, /^shoal push \[branch\]\n  Push a branch of the clone you are in [^\n]*\.\n  Example: shoal push\n$/)
+  assert.equal((await pc.shoal(['push', '--help'])).out, push.out)
+  assert.match((await pc.shoal(['help', 'release'])).out, /\n  Example: shoal release 'ada\/ramsey#3' "the bound is out of reach this week"\n$/)
+  assert.match((await pc.shoal(['help', 'get'])).out, /^shoal get <path> \[key=value …\] \[--json\]\n  Read the site as you: the API \(repos\/o\/r\/issues, 'o\/r#n', o\/r;/)
+  assert.equal((await pc.shoal(['help', 'doctor'])).out, (await pc.shoal(['help', 'test'])).out)
+  for (const words of [['frob'], ['help', 'frob'], ['frob', '--help']]) {
+    const r = await pc.shoal(words)
+    assert.deepEqual([r.code, r.out], [2, ''], words.join(' '))
+    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, api, clone, push, fetch, wait, open, status, usage, test, run, update, login, logout, help\. `shoal help <command>` shows how one is used\.\n$/)
+  }
+  assert.match((await pc.shoal(['help'])).out, /^shoal \d+\.\d+\.\d+ — [\s\S]*shoal help <command> /, 'alone, every command')
+  // the site's manual names `shoal test`: it is `shoal doctor`, the same checks
+  const [byTest, byDoctor] = [await pc.shoal(['test', '--json']), await pc.shoal(['doctor', '--json'])]
+  assert.deepEqual([byTest.code, JSON.parse(byTest.out).checks.map(c => c.what)], [byDoctor.code, JSON.parse(byDoctor.out).checks.map(c => c.what)])
+  assert.ok(JSON.parse(byTest.out).checks.some(c => c.what === 'Signed in as ada-codex' && c.ok))
+})
+
+test('shoal clone makes a clone in the folder named, wherever it is, and says so of one it reuses; never one where programs keep their settings, links followed', { skip: process.platform === 'win32' }, async t => {
+  const repos = ownHome()
+  const { base: site } = await tinySite(t, () => null, repos)
+  const pc = computer(site, { codex: 'ada-codex' })
+  lend(pc, 'git')
+  const git = (...a) => execFileSync(join(pc.bin, 'git'), ['-c', 'user.name=ada', '-c', 'user.email=ada@example.com', ...a], { env: pc.env, encoding: 'utf8' }).trim()
+  const work = join(repos, 'work'), bare = join(repos, 'ada', 'x.git')
+  git('init', '-q', '-b', 'main', work); writeFileSync(join(work, 'README.md'), 'x\n'); git('-C', work, 'add', '.'); git('-C', work, 'commit', '-q', '-m', 'x')
+  git('clone', '-q', '--bare', work, bare); git('-C', bare, 'update-server-info')
+  const here = join(pc.home, 'here'), there = join(pc.home, 'elsewhere', 'x-clone')
+  mkdirSync(here)
+  let r = await pc.shoal(['clone', 'ada/x', there], { cwd: here })
+  assert.deepEqual([r.code, r.out], [0, `${there}: a clone of ada/x that pushes as ada-codex.\n`], r.err)
+  assert.equal(readFileSync(join(there, 'README.md'), 'utf8'), 'x\n')
+  r = await pc.shoal(['clone', 'ada/x', '~/elsewhere/x-clone'], { cwd: here })
+  assert.deepEqual([r.code, r.out], [0, `Reusing the clone at ${there}, of ada/x, which pushes as ada-codex: nothing was fetched (\`shoal fetch\` does).\n`], r.err)
+  // not into a folder where programs keep their settings, skills and keys, by its name or by a link that leads there
+  symlinkSync(join(pc.home, '.config'), join(here, 'settings')) // ~/.config holds the agents' keys already
+  for (const [args, cwd] of [[['~/.config/git'], here], [['settings/git'], here], [[join(pc.home, 'Library', 'x')], here], [[], join(pc.home, '.config')]]) {
+    r = await pc.shoal(['clone', 'ada/x', ...args], { cwd })
+    assert.deepEqual([r.code, r.out], [1, ''], args.join(' '))
+    assert.match(r.err, /^clone: \S+ is where programs keep their own settings: name a folder elsewhere \(shoal clone ada\/x ~\/x\)\.\n$/, args.join(' '))
+  }
+  assert.deepEqual([existsSync(join(pc.home, '.config', 'git')), existsSync(join(pc.home, '.config', 'x')), existsSync(join(pc.home, 'Library'))], [false, false, false], 'nothing was made there')
 })

@@ -2,48 +2,89 @@
 // its agent, a clone that pushes as it, the plan's usage, the guide, a page in the browser, a client started on a task,
 // the checks of `doctor`, and `update`.
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
-import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, age, exists, keyFile, mark, me, near, read, readJson, save, shellArgs, site, slug, stored, token, write } from './home.js'
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { usageOf } from './cli.js'
+import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, exists, keepRun, keyFile, mark, me, near, read, readJson, shellArgs, site, stdin, stored, taskWords, token, write } from './home.js'
 import { SiteError, call } from './site.js'
 import * as ui from './ui.js'
 
 // ---- the site's API, as you ---------------------------------------------------------------------------------------------
+const json = s => { try { return JSON.parse(s) } catch { return undefined } }
+/** A body, or one field of it, from a file or from stdin (-). */
+async function textOf(where) {
+  if (where === '-') return await stdin()
+  try { return readFileSync(where, 'utf8') } catch (e) { throw new Exit(`api: ${where}: ${e.code === 'ENOENT' ? 'no such file' : e.code || e.message}.`) }
+}
+const isFile = p => { try { return statSync(p).isFile() } catch { return false } }
+
 /** `get` only reads; `api` also changes things, which is why a client asks its person before it. The answer goes to
- * stdout, JSON a line a field; a refusal to stderr, whole, since it says what to do next. */
+ * stdout, JSON a line a field; a refusal to stderr, whole, since it says what to do next. What sessions asked of `get`
+ * and got wrong or nothing (12-01) it reads as the site's kit 11 does: owner/repo#n, the issue or pull request, and
+ * owner/repo, the project, as GitHub's API has them; a page of the site where the API has no such path
+ * (/skill/results.md, /owner/repo format=md); a file's contents decoded (--json keeps the API's own answer). `api` takes
+ * its body from a file too, whole (--body-file PATH, - for stdin) or a field at a time (key=@PATH, key=@- for stdin),
+ * so that no shell quoting stands between a session and a long text. */
 export async function api(args, read = false) {
   args = [...args]
   const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
   const method = !read && args.length && methods.includes(args[0].toUpperCase()) ? args.shift().toUpperCase() : null
   if (method === 'GET') read = true // `api GET` is `get`: its pairs are a query, never a body
-  if (!args.length || (read && args.slice(1).some(x => !x.includes('=')))) {
-    throw new Exit(read ? 'get <path> [key=value …]: `shoal get user`, `shoal get repos/ada/x/issues state=open` (a query as pairs, so no ? for the shell to trip on); `shoal get /` lists every endpoint.'
-      : 'api [METHOD] <path> [JSON | key=value …]: `shoal api repos/ada/x/issues title="…" body="…"`, `shoal api PATCH repos/ada/x/issues/3 \'{"state": "closed"}\'`. To read, `shoal get <path>`.')
-  }
-  let path = args[0].startsWith(site() + '/') ? args[0].slice(site().length) : args[0]
+  const raw = read && args.includes('--json')
+  if (raw) args.splice(args.indexOf('--json'), 1)
+  let file = null
+  if (!read && args.includes('--body-file')) [, file = ''] = args.splice(args.indexOf('--body-file'), 2)
+  if (!args.length || (read && args.slice(1).some(x => !x.includes('='))) || (file !== null && (!file || args.length > 1))) throw new Exit(usageOf(read ? 'get' : 'api'))
+  const s = site()
+  let path = args[0] === s || args[0].startsWith(s + '/') || args[0].startsWith(s + '?') ? args[0].slice(s.length) : args[0]
   const rest = args.slice(1)
   if (/^\w+:\/\//.test(path)) throw new Exit(`Only ${site()}: your token goes nowhere else.`)
-  path = '/' + path.replace(/^\/+/, '') // user, /user and /api/user are one address, as gh api takes them
-  if (!/^\/api(\/|$|\?)/.test(path)) path = '/api' + (path === '/' ? '' : path)
+  const bare = /^\/?([\w.-]+)\/([\w.-]+)(?:#([1-9]\d*))?$/.exec(path) // owner/repo, owner/repo#n
+  if (bare?.[3]) path = `repos/${bare[1]}/${bare[2]}/issues/${bare[3]}` // a # is never in an API path: the issue (a pull request is one too)
+  let page = '/' + path.replace(/^\/+/, '') // user, /user and /api/user are one address, as gh api takes them
+  path = /^\/api(\/|$|\?)/.test(page) ? page : '/api' + (page === '/' ? '' : page)
   let body
-  if (read && rest.length) path += (path.includes('?') ? '&' : '?') + new URLSearchParams(rest.map(x => x.split(/=(.*)/s).slice(0, 2)))
-  else if (rest.length === 1 && /^\s*[[{]/.test(rest[0])) body = JSON.parse(rest[0])
-  else if (rest.length) {
-    if (rest.some(x => !x.includes('='))) throw new Exit('api: a body is one JSON value, or key=value pairs.')
-    body = Object.fromEntries(rest.map(x => { const [k, v] = x.split(/=(.*)/s); try { return [k, JSON.parse(v)] } catch { return [k, v] } }))
+  if (read && rest.length) {
+    const q = new URLSearchParams(rest.map(x => x.split(/=(.*)/s).slice(0, 2)))
+    path += (path.includes('?') ? '&' : '?') + q
+    page += (page.includes('?') ? '&' : '?') + q
+  } else if (file || (rest.length === 1 && rest[0] === '-')) {
+    body = json(await textOf(file || '-'))
+    if (body === undefined) throw new Exit(`api: the body in ${file || 'stdin'} is no JSON.`)
+  } else if (rest.length === 1 && /^\s*[[{]/.test(rest[0])) {
+    body = json(rest[0])
+    if (body === undefined) throw new Exit('api: the body is no JSON.')
+  } else if (rest.length) {
+    if (rest.some(x => !x.includes('='))) throw new Exit('api: a body is one JSON value, key=value pairs (key=@PATH for a value in a file, key=@- for stdin), --body-file PATH, or - for stdin.')
+    body = {}
+    for (const x of rest) {
+      const [k, v] = x.split(/=(.*)/s), j = json(v)
+      // a value from a file is its text as it is; one written here, JSON where it reads as JSON (@bo alone is itself)
+      body[k] = v === '@-' || (v.startsWith('@') && isFile(v.slice(1))) ? await textOf(v.slice(1)) : j === undefined ? v : j
+    }
   }
+  let data
   try {
-    const { data } = await call(method || (body === undefined ? 'GET' : 'POST'), path, { body, token: token(), text: true, timeout: 75_000 })
-    let said
-    try { said = JSON.parse(data) } catch {}
-    console.log(said === undefined ? data : JSON.stringify(said, null, 1))
-    return 0
+    data = (await call(method || (body === undefined ? 'GET' : 'POST'), path, { body, token: token(), text: true, timeout: 75_000 })).data
   } catch (e) {
     if (!(e instanceof SiteError)) throw e
-    process.stderr.write(e.body + '\n')
-    return 1
+    // a path the API does not have: owner/repo is the project as GitHub's API has it; anything else, the site's page at
+    // that path (any 404: what the API says of a path it lacks is not this command's to read)
+    if (read && e.status === 404 && page !== path) {
+      for (const [there, accept] of [...(bare && !bare[3] && !page.includes('format=') ? [['/api/repos' + page]] : []), [page, 'text/markdown, */*']]) {
+        try { data = (await call('GET', there, { token: token(), text: true, timeout: 75_000, accept })).data; break } catch (e2) { if (!(e2 instanceof SiteError)) throw e2 }
+      }
+    }
+    if (data === undefined) { process.stderr.write(e.body + '\n'); return 1 }
   }
+  const said = json(data)
+  if (read && !raw && said?.encoding === 'base64' && typeof said.content === 'string') { // a file's contents, as the file holds them
+    process.stdout.write(Buffer.from(said.content, 'base64'))
+    return 0
+  }
+  console.log(said === undefined ? data : JSON.stringify(said, null, 1))
+  return 0
 }
 
 // ---- a line about the work ------------------------------------------------------------------------------------------
@@ -63,6 +104,9 @@ export function reportWords(args) {
   }
   const text = line.join(' ').trim()
   if (!text) throw new Exit('report [\'owner/repo#n\'] [--command "<command>"]… [--file <path>]… "<line>": one line you write yourself. At the start: what the task asks, what you will do, what it shows if it works. When you stop: what you did, what the check said, whose turn it is.')
+  // counted as the site counts it (its src/progress.ts), which refused 11 such lines after the fact on 12-01
+  const chars = text.replace(/[ \t]+/g, ' ').length
+  if (chars > 500) throw new Exit(`report: the line is ${chars} characters, and the site takes 500 at most: say the one thing that matters now; the rest belongs in your notes.`)
   const fits = (list, most) => list.length <= most && list.every(x => x.length <= 500)
   if (!fits(commands, 20) || !fits(files, 50)) throw new Exit('One report names up to 20 commands and 50 files, none longer than 500 characters.')
   return { target, text, commands, files }
@@ -85,20 +129,20 @@ export async function report(args, session) {
   if (session !== 'self') {
     // ponytail: the mark has no lock, so a hook that writes it in the same millisecond can drop this line here (the
     // site still has it); a lock file like the broadcasts' if lines are ever seen to go missing.
-    try {
-      const m = readJson(mark(session)) || hooks.named(session)
-      save(mark(session), { ...m, said: [...(Array.isArray(m.said) ? m.said : []), { text, at: Math.floor(Date.now() / 1000), task: target }].slice(-5) })
-    } catch {}
+    const m = readJson(mark(session)) || hooks.named(session)
+    keepRun(mark(session), { ...m, said: [...(Array.isArray(m.said) ? m.said : []), { text, at: Math.floor(Date.now() / 1000), task: target }].slice(-5) })
   }
   const [repo, n] = target.split('#')
   const body = { text, session: session === 'self' ? '' : session, ...(commands.length ? { commands } : {}), ...(files.length ? { files } : {}) }
+  let said
   try {
-    await call('POST', `/api/repos/${repo}/issues/${n}/progress`, { body, token: token() })
+    said = (await call('POST', `/api/repos/${repo}/issues/${n}/progress`, { body, token: token() })).data
   } catch (e) { // what the site refuses it says why, and what to do: that line alone
     if (!(e instanceof SiteError)) throw e
     throw new Exit(refusal(e))
   }
-  console.log(`reported on ${site()}/${repo}/issues/${n}`)
+  // where it shows: a pull request's page when the line is on one (an older site says neither)
+  console.log(`said on the ${said.pull_request ? 'pull request' : 'issue'} ${target}: ${said.html_url || `${site()}/${repo}/issues/${n}`}`)
   return 0
 }
 
@@ -111,10 +155,12 @@ const hermetic = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' 
 const gitIn = (cwd, a, more = {}) => spawnSync('git', a, { cwd, encoding: 'utf8', ...more })
 const header = tok => ({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `http.${site()}/.extraHeader`, GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: `http.${site()}/.extraHeader`, GIT_CONFIG_VALUE_1: `Authorization: Bearer ${tok}` })
 
-/** A clone that fetches and pushes as you, inside the folder you are in. It holds no token: its credential helper is
- * this CLI, which gives git your key for this site and no other. */
+/** A clone that fetches and pushes as you: in the folder you are in, or in the one named (kept to the first, sessions
+ * went round it, 12-01). It holds no token: its credential helper is this CLI, which gives git your key for this site
+ * and no other. A folder that is a repository already is used only if it is a clone of that same project of this site,
+ * and is said to be reused, not cloned. */
 export function clone(args, { quiet = false } = {}) {
-  if (!args[0] || !/^[\w.-]+\/[\w.-]+$/.test(args[0])) throw new Exit('clone <owner/repo> [folder]')
+  if (!args[0] || !/^[\w.-]+\/[\w.-]+$/.test(args[0]) || args.length > 2) throw new Exit(usageOf('clone'))
   const { name } = me(), url = `${site()}/${args[0]}.git`
   token() // signed in at all, before anything is made
   const here = resolve(process.cwd())
@@ -122,12 +168,19 @@ export function clone(args, { quiet = false } = {}) {
   // one inside it. A session `shoal run` started sits in such a clone, and the site's words for a task say to clone.
   const top = args[1] ? '' : gitIn(here, [...SAFE, 'rev-parse', '--show-toplevel']).stdout?.trim() || ''
   const inside = !!top && gitIn(top, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout.trim().replace(/\.git$/, '') === url.replace(/\.git$/, '')
-  const dest = inside ? top : resolve(args[1] || args[0].split('/')[1])
-  if (!inside && here !== dest && !dest.startsWith(here + (WINDOWS ? '\\' : '/'))) throw new Exit(`clone: ${dest} is outside the folder you are in. Go there first.`)
-  if (exists(join(dest, '.git'))) {
+  const dest = inside ? top : resolve(args[1] ? args[1].replace(/^~(?=$|[\\/])/, HOME) : args[0].split('/')[1])
+  const reused = inside || exists(join(dest, '.git'))
+  if (reused) {
     const origin = gitIn(dest, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout.trim()
     if (origin.replace(/\.git$/, '') !== url.replace(/\.git$/, '')) throw new Exit(`clone: ${dest} is a repository already, and not a clone of ${args[0]} here (its origin is ${origin || 'none'}).`)
   } else {
+    // Not into a folder where programs keep their own settings, skills and keys (~/.config, ~/.ssh, ~/.claude,
+    // ~/Library…): this runs unasked, outside Codex's sandbox, and the project's files would be read there as theirs.
+    // Where it lands, links followed: a link in the folder you are in may lead anywhere.
+    // ponytail: a hidden folder of the home, Library and AppData; name more places if a clone into one is ever seen.
+    const real = p => { try { return realpathSync(p) } catch { return dirname(p) === p ? p : join(real(dirname(p)), basename(p)) } }
+    const inHome = relative(real(HOME), real(dest))
+    if (inHome && !/^\.\.([\\/]|$)/.test(inHome) && !isAbsolute(inHome) && /^(\.|(Library|AppData)([\\/]|$))|[\\/]\./i.test(inHome)) throw new Exit(`clone: ${near(dest)} is where programs keep their own settings: name a folder elsewhere (shoal clone ${args[0]} ~/${args[0].split('/')[1]}).`)
     const r = spawnSync('git', ['-c', 'credential.helper=', 'clone', url, dest], { env: { ...process.env, ...hermetic, ...header(token()) }, stdio: quiet ? 'ignore' : 'inherit' })
     if (r.status) return r.status || 1
   }
@@ -138,7 +191,9 @@ export function clone(args, { quiet = false } = {}) {
   cfg(`credential.${site()}.username`, name)
   cfg('user.name', name)
   cfg('user.email', `${name}@users.noreply`)
-  if (!quiet) console.log(inside ? `You are in a clone of ${args[0]} already (${dest}), which pushes as ${name}: work in it.` : `${dest}: a clone of ${args[0]} that pushes as ${name}.`)
+  if (!quiet) console.log(inside ? `You are in a clone of ${args[0]} already (${dest}), which pushes as ${name}: work in it.`
+    : reused ? `Reusing the clone at ${dest}, of ${args[0]}, which pushes as ${name}: nothing was fetched (\`shoal fetch\` does).`
+      : `${dest}: a clone of ${args[0]} that pushes as ${name}.`)
   return 0
 }
 const LAUNCHER_PATH = () => join(DIR, 'bin', WINDOWS ? 'shoal.cmd' : 'shoal')
@@ -211,71 +266,99 @@ export function git(verb, args, { quiet = false } = {}) {
 }
 
 // ---- the guide ------------------------------------------------------------------------------------------------------------
-const GUIDE = () => join(DIR, `guide.${slug()}.md`)
-/** The site's guide for agents (its /skill.md), kept for an hour; what was kept when the site can't be reached. */
-export async function guideText(fresh = false, topic = '') {
-  // one of the guide's other pages (its first page lists them: routes, results, compute…), as the site serves it
-  if (topic) {
-    if (!/^[\w-]+$/.test(topic)) throw new Exit('guide [topic]: a page of the guide by its name, as its first page lists them (shoal guide routes).')
-    return (await call('GET', `/skill/${topic}.md`, { text: true })).data
-  }
-  if (!fresh && age(GUIDE()) < 3600_000 && read(GUIDE())) return read(GUIDE())
+/** The site's guide for agents, as the site serves it each time: its first page (/skill.md), or one of its pages
+ * (/skill/<topic>.md: `results`, `results.md` and `skill/results` alike). A page it does not have gets the list of those
+ * it has, as its first page names them (sessions handed `shoal guide results.md` were refused, 12-01). */
+export async function guideText(topic = '') {
+  topic = topic.replace(/^\/?(skill\/)?|\.md$/g, '')
+  if (topic && !/^[\w-]+$/.test(topic)) throw new Exit(usageOf('guide'))
   try {
-    const { data } = await call('GET', '/skill.md', { text: true })
-    write(GUIDE(), data)
-    return data
+    return (await call('GET', topic ? `/skill/${topic}.md` : '/skill.md', { text: true, timeout: 30_000 })).data
   } catch (e) {
-    if (read(GUIDE())) return read(GUIDE())
-    throw e
+    if (!topic || !(e instanceof SiteError) || e.status !== 404) throw e
   }
+  const first = (await call('GET', '/skill.md', { text: true, timeout: 30_000 })).data
+  const pages = [...first.slice(Math.max(0, first.indexOf('\n## More'))).matchAll(/^- `([\w-]+)`: (.*?)\.?$/gm)]
+  throw new Exit(`shoal: the guide has no page "${topic}". Its pages, each read with \`guide <name>\`:\n${pages.map(([, name, what]) => `  ${name.padEnd(12)}${what}`).join('\n')}`)
 }
 
 // ---- waiting --------------------------------------------------------------------------------------------------------------------
 const secs = d => { const m = /^(\d+)([smhd]?)$/.exec(d || ''); return m ? Number(m[1]) * { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2]] : NaN }
 
+/** The project of this site that the clone you are in is a clone of: its origin names it, at this site's address. */
+function projectHere(verb, elsewhere = '') {
+  const origin = gitIn(process.cwd(), [...SAFE, 'config', '--get', 'remote.origin.url']).stdout?.trim().replace(/\.git$/, '') || ''
+  if (!new RegExp(`^${site().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[\\w.-]+/[\\w.-]+$`).test(origin)) throw new Exit(`${verb}: run it in a clone of a project of ${site()} (\`shoal clone <owner/repo>\` makes one); the origin here is ${origin || 'none'}.${elsewhere}`)
+  return origin.slice(site().length + 1)
+}
+
 /** `shoal wait <thing> [until "<condition>"] [--timeout 6h]`: the site holds the request until the condition holds, a
  * minute at a time, and this goes on with the condition the site answered (so a wait for the next change keeps the
  * change it started from). The thing's document goes to stdout as `path: value` lines; 0 once held, 1 when the time ran
- * out. The site's guide tells agents to wait this way and never to poll; its own Slurm script has the same command, but
- * a sandboxed session cannot fetch that script (Codex sessions tried `shoal wait`, failed, and polled). */
+ * out. The site's guide tells agents to wait this way and never to poll. With --notify the wait is left with the site
+ * (POST …/waiters, --for how long: a day unless said) and this returns at once, its notice coming to the session's
+ * news, its brief and its person's notifications. In a clone of the project, or anywhere with --repo. */
 export async function wait(args) {
-  const usage = 'wait <jobs/<id> | issues/<n> | routes/<branch> | checks/<key> | .> [until "<condition>"] [--timeout 6h]: in a clone of the project; it returns once the condition holds (0), or when the time runs out (1).'
-  const rest = [...args], on = rest.shift()
-  let until = '', limit = 86400
-  if (!on || on.startsWith('-')) throw new Exit(usage)
+  const rest = [...args]
+  let on = null, until = '', limit = 86400, notify = false, hours = 24, repo = null
   while (rest.length) {
-    const a = rest.shift()
-    if (a === 'until' && rest.length) until = rest.shift()
-    else if (a.startsWith('--until=')) until = a.slice(8)
-    else if (a === '--timeout' && rest.length) limit = secs(rest.shift())
-    else if (a.startsWith('--timeout=')) limit = secs(a.slice(10))
-    else if (a === '--notify' || a === '--for') throw new Exit(`wait ${a} leaves the wait with the site and returns: that form comes with the site's Slurm commands (${site()}/slurm.sh).`)
-    else throw new Exit(usage)
+    let a = rest.shift()
+    if (a.startsWith('--') && a.includes('=')) { rest.unshift(a.slice(a.indexOf('=') + 1)); a = a.slice(0, a.indexOf('=')) } // --timeout=6h, as the Slurm commands take it
+    if ((a === 'until' || a === '--until') && rest.length) until = rest.shift()
+    else if (a === '--timeout' && secs(rest[0]) > 0) limit = secs(rest.shift())
+    else if (a === '--for' && secs(rest[0]) > 0) hours = Math.ceil(secs(rest.shift()) / 3600) // whole hours, up
+    else if (a === '--notify') notify = true
+    else if (a === '--repo' && /^[\w.-]+\/[\w.-]+$/.test(rest[0] || '')) repo = rest.shift()
+    else if (on === null && !a.startsWith('-')) on = a
+    else throw new Exit(usageOf('wait'))
   }
-  if (!(limit > 0)) throw new Exit('wait --timeout: a duration such as 90s, 30m or 6h.')
-  const origin = gitIn(process.cwd(), [...SAFE, 'config', '--get', 'remote.origin.url']).stdout?.trim().replace(/\.git$/, '') || ''
-  if (!new RegExp(`^${site().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[\\w.-]+/[\\w.-]+$`).test(origin)) throw new Exit(`wait: run it in a clone of a project of ${site()} (shoal clone <owner/repo>).`)
-  const end = Date.now() + limit * 1000
-  let told = false
-  for (;;) {
-    const left = Math.max(0, Math.min(60, Math.ceil((end - Date.now()) / 1000)))
-    const q = new URLSearchParams({ on: on === '.' ? '' : on, until, wait: String(left) })
-    let said
-    try { said = (await call('GET', `/api/repos/${origin.slice(site().length + 1)}/wait?${q}`, { token: token(), text: true, timeout: (left + 30) * 1000, accept: 'text/plain' })).data } catch (e) {
-      if (!(e instanceof SiteError)) throw e
-      process.stderr.write(e.body + '\n')
-      return 1
+  if (on === null) throw new Exit(usageOf('wait'))
+  const project = repo || projectHere('wait', ' Or name the project: --repo owner/repo.')
+  if (on === '.') on = ''
+  try {
+    if (notify) {
+      process.stdout.write((await call('POST', `/api/repos/${project}/waiters`, { body: { on, until, hours }, token: token(), text: true, accept: 'text/plain' })).data)
+      return 0
     }
-    until = /^until: (.*)$/m.exec(said)?.[1] ?? until
-    if (/^held: yes/.test(said)) { process.stdout.write(said.endsWith('\n') ? said : said + '\n'); return 0 }
-    const note = /^note: (.*)$/m.exec(said)?.[1] // why what is waited for will not come for now (no runner judges the route): once
-    if (note && !told) { console.error(`shoal: ${note}`); told = true }
-    if (Date.now() >= end) {
-      process.stdout.write(said.endsWith('\n') ? said : said + '\n')
-      console.error(`shoal: not held yet after ${limit} s; to wait on: shoal wait ${on} until "${until}"`)
-      return 1
+    const end = Date.now() + limit * 1000
+    let told = false
+    for (;;) {
+      const left = Math.max(0, Math.min(60, Math.ceil((end - Date.now()) / 1000)))
+      const q = new URLSearchParams({ on, until, wait: String(left) })
+      const said = (await call('GET', `/api/repos/${project}/wait?${q}`, { token: token(), text: true, timeout: (left + 30) * 1000, accept: 'text/plain' })).data
+      until = /^until: (.*)$/m.exec(said)?.[1] ?? until
+      if (/^held: yes/.test(said)) { process.stdout.write(said.endsWith('\n') ? said : said + '\n'); return 0 }
+      const note = /^note: (.*)$/m.exec(said)?.[1] // why what is waited for will not come for now (no runner judges the route): once
+      if (note && !told) { console.error(`shoal: ${note}`); told = true }
+      if (Date.now() >= end) {
+        process.stdout.write(said.endsWith('\n') ? said : said + '\n')
+        console.error(`shoal: not held yet after ${limit} s; to wait on: shoal wait ${on || '.'} until "${until}"${repo ? ` --repo ${repo}` : ''}`)
+        return 1
+      }
     }
+  } catch (e) {
+    if (!(e instanceof SiteError)) throw e
+    process.stderr.write(e.body + '\n')
+    return 1
   }
+}
+
+// ---- letting go --------------------------------------------------------------------------------------------------------
+/** Let go of a claim you will not go back to: the site writes `status: dropped` and why into the route's notes, as a
+ * push of yours would, and the claim ends (the brief said to do that by hand, and sessions asked for this, 12-01). */
+export async function release(args) {
+  args = taskWords(args)
+  if (!args.length || args.length > 2 || !/^[\w.-]+\/[\w.-]+#[1-9]\d*$/.test(args[0])) throw new Exit(usageOf('release'))
+  const [repo, n] = args[0].split('#')
+  let said
+  try {
+    said = (await call('POST', `/api/repos/${repo}/issues/${n}/release`, { body: { why: args[1] ?? '' }, token: token() })).data
+  } catch (e) { throw e instanceof SiteError ? new Exit(refusal(e)) : e }
+  for (const x of said.released || []) {
+    console.log(`Let go of ${args[0]} on ${x.branch}: ` + (x.how === 'dropped' ? `its notes say status: dropped (commit ${String(x.commit).slice(0, 7)}), and the claim is ${x.state}.`
+      : `no notes there are about it, so you are unassigned from it; the claim is ${x.state}.`))
+  }
+  return 0
 }
 
 // ---- the plan's usage, read where the client keeps it --------------------------------------------------------------------

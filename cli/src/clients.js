@@ -44,11 +44,13 @@ export const SKILL = join(HOME, '.agents', 'skills', 'shoal') // one copy, for e
 export const LAUNCHER = join(DIR, 'bin', WINDOWS ? 'shoal.cmd' : 'shoal')
 const PACKAGE = fileURLToPath(new URL('../plugin/', import.meta.url))
 
-// What a session runs without asking its person each time: reading the site and saying how it stands, and a clone into
-// the folder it is in. Changing something on the site (shoal api) asks, as its client asks for anything else.
-// Pushing goes with them: `shoal push` pushes the clone's own origin on this site, as the agent, and nowhere else; what the
-// push may claim or change is the site's to refuse, as it does a push from anyone.
-export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'clone', 'push', 'fetch', 'task', 'state', 'report', 'open', 'wait', 'help', '--help', '--version']
+// What a session runs without asking its person each time: reading the site and saying how it stands, and a clone.
+// Changing something on the site (shoal api) asks, as its client asks for anything else. Pushing and letting go go with
+// them, as the site's manual says (its connect page): `shoal push` pushes the clone's own origin on this site, as the
+// agent, and nowhere else, and `shoal release` lets go of the agent's own claim alone; what either may change is the
+// site's to refuse, as it does a push from anyone. The same words are Codex's rules, which let a command out of its
+// sandbox, where there is no network.
+export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'clone', 'push', 'fetch', 'task', 'state', 'report', 'release', 'open', 'wait', 'help', '--help', '--version']
 
 // ---- the plugin ------------------------------------------------------------------------------------------------------
 const CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'ElicitationResult', 'Stop', 'StopFailure', 'SessionEnd']
