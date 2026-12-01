@@ -489,10 +489,13 @@ async function tinySite(t, answer, repos = null) {
   return { base: `http://127.0.0.1:${server.address().port}`, seen, down }
 }
 
-test('a session’s mark says whose it is: the session, its client and agent, the folder, the task and route, beside its state; none of that goes to the site', async () => {
+test('a session’s mark says whose it is: the session, its client and agent, the folder, the task and route, beside its state; none of that goes to the site', async t => {
   const seen = []
   const server = createServer((q, r) => { let b = ''; q.on('data', c => { b += c }); q.on('end', () => { seen.push(b ? JSON.parse(b) : {}); r.end('{}') }) }).listen(0, '127.0.0.1')
   await new Promise(up => server.on('listening', up))
+  // the site goes below, to show a hook without it; where an assertion stops the test first it goes here, or the open
+  // server keeps this file running after its last test
+  t.after(() => { server.closeAllConnections(); if (server.listening) server.close() })
   const pc = computer(`http://127.0.0.1:${server.address().port}`, { 'claude-code': 'ada-claude', codex: 'ada-codex' })
   const a = join(pc.home, 'a'), b = join(pc.home, 'b'), run = join(pc.home, '.shoal', 'run')
   mkdirSync(a); mkdirSync(b)

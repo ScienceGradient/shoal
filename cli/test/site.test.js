@@ -35,11 +35,14 @@ function realpathOf(c) {
 const clientList = ['claude', 'codex', 'copilot'].filter(real)
 const lent = WIN ? [...new Set([...clientList, 'git'].map(c => dirname(real(c))).concat(dirname(process.execPath)))] : [bin, '/usr/bin', '/bin']
 // A home of the test's own for the command and for every client it starts (on Windows Node.js and the clients read
-// USERPROFILE and APPDATA, not HOME): nothing reaches the person's own folder, settings or registry.
+// USERPROFILE and APPDATA, not HOME), and each client's own folder in it by that client's own variable (Codex on
+// Windows, given no CODEX_HOME, keeps nothing in USERPROFILE's .codex): nothing reaches the person's own folder,
+// settings or registry.
 const SYSTEM = WIN ? Object.fromEntries(['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir', 'ProgramFiles', 'ProgramData'].filter(k => process.env[k]).map(k => [k, process.env[k]])) : {}
 // The clients started here never update themselves (a native Claude Code replaces its own program, the person's) and
 // send nothing they need not.
 const env = (more = {}) => ({ ...SYSTEM, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'),
+  CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex'),
   PATH: [join(home, '.local', 'bin'), join(home, '.shoal', 'bin'), ...lent].join(delimiter), GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1',
   DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...more })
 // (a login starts each client's plugin commands: minutes on a slow computer, where Defender reads every file first)
@@ -75,6 +78,7 @@ before(async () => {
   bo = await site.core.signup('bo', 'test-password')
   mkdirSync(bin)
   for (const d of ['Roaming', 'Local']) mkdirSync(join(home, 'AppData', d), { recursive: true })
+  for (const d of ['.claude', '.codex']) mkdirSync(join(home, d), { recursive: true }) // there before any client starts
   if (!WIN) {
     for (const c of [...clientList, 'git', 'npm', 'tar']) symlinkSync(real(c), join(bin, c))
     symlinkSync(process.execPath, join(bin, 'node'))
