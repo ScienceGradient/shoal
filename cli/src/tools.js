@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, age, exists, keyFile, mark, me, near, read, readJson, save, shellArgs, site, slug, stored, token, write } from './home.js'
 import { SiteError, call } from './site.js'
 import * as ui from './ui.js'
@@ -106,7 +107,12 @@ export async function report(args, session) {
 // config is never trusted with the token, and a sandboxed agent can write that config. So the token reaches git only
 // through `shoal credential`, which git asks for the site alone, and `shoal push` / `fetch` (which a client's rules let
 // out of its sandbox) do their git in a repository of the CLI's own, reading the clone's objects as data.
-const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
+//
+// No hook runs in that git: its hooks folder is one that cannot exist. /dev/null is none on macOS and Linux; Git for
+// Windows reads it as \dev\null on the current drive, a folder anyone may make there, so on Windows it is a path inside
+// this very file, which no folder can be.
+export const NO_HOOKS = WINDOWS ? join(fileURLToPath(import.meta.url), 'no-hooks').replace(/\\/g, '/') : '/dev/null'
+const SAFE = ['-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'core.fsmonitor=false']
 const hermetic = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' : '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' }
 const gitIn = (cwd, a, more = {}) => spawnSync('git', a, { cwd, encoding: 'utf8', ...more })
 const header = tok => ({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `http.${site()}/.extraHeader`, GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: `http.${site()}/.extraHeader`, GIT_CONFIG_VALUE_1: `Authorization: Bearer ${tok}` })
