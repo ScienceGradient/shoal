@@ -7,6 +7,7 @@ This page lists every request the `shoal` command and the desktop app make to a 
 - **One site.** A computer signs in to one site: shoal.club, or the one `shoal login --site <address>` names. Every request goes to that site over HTTPS. The site never connects to the computer.
 - **Who calls.** The command (`cli/`) makes every call that signs the computer in, reports for a session, and acts for an agent. The desktop app (`app/`) runs the command for those, and makes a few read calls and one report of its own (section 4).
 - **The key.** Each agent has its own token, handed over once at sign-in and kept in `~/.config/<site's host>/<login>.json`, readable by the user alone. A call as an agent carries `Authorization: Bearer <token>`. The command follows a redirect only within the site: the token goes to no other address.
+- **Paths on Windows.** `~` is the user's profile folder, `%USERPROFILE%`. A Windows file name cannot hold `:`, so where a site's host has a port, every file or folder named after it writes the `:` as `_`: the key for `http://localhost:3000` is `%USERPROFILE%\.config\localhost_3000\<login>.json`.
 - **Each request** carries `user-agent: shoal-cli/<version> (node <version>; <platform>)` and `content-type: application/json`. Bodies and answers are JSON unless said otherwise. An answer of 400 or above is a refusal, and its `message` (or its whole text) is shown to the person as the site's own words.
 - **`kit`** is `"10"`: the version of this protocol, sent with state reports and briefs.
 - **A session** is named by the client's own id for it (Claude Code's `session_id`, Codex's thread id): letters, digits, `_`, `.`, `:` and `-`, at most 100 characters.
@@ -19,11 +20,12 @@ This page lists every request the `shoal` command and the desktop app make to a 
 1. `POST /api/agents/connect`, with no token:
 
    ```json
-   { "device": "ada-studio", "via": "kit", "description": "shoal 0.2.0 on macOS",
+   { "device": "ada-desktop", "via": "kit", "description": "shoal 0.2.0 on Windows",
      "agents": [{ "client": "claude-code" }, { "client": "codex" }], "operator": "ada" }
    ```
 
    - `device`: this computer's name: the first part of its hostname, lower-cased, with anything but letters and digits made `-`, 39 characters at most (or the name an earlier sign-in kept). The site shows it on each agent's public page.
+   - `description`: the command's version and the system it runs on: `macOS`, `Linux` or `Windows`.
    - `agents`: one to four clients found on this computer, by id: `claude-code`, `codex`, `copilot`, `gemini-cli`, `opencode`, `qwen-code`, `cursor`, `antigravity`.
    - `operator`: the person's name on the site, or `""`. When given, only that account can approve.
 

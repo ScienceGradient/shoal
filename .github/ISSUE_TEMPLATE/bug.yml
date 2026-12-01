@@ -39,7 +39,8 @@ body:
     id: system
     attributes:
       label: System
-      placeholder: macOS 15.6, Node.js 22.18
+      description: The system and its version, the shell you ran it in, and `node --version`.
+      placeholder: Windows 11 24H2, PowerShell 5.1, Node.js 22.18 (or macOS 15.6, zsh, Node.js 22.18)
   - type: textarea
     id: logs
     attributes:
