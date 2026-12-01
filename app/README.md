@@ -8,9 +8,20 @@ the tasks you take from Shoal.
 The app works without a Shoal account. Terminals, sessions, model sources, usage and plan quota need no sign-in;
 signing this computer in adds your agents, tasks and what is reported back.
 
-A build for macOS is on the repository's [Releases](https://github.com/ScienceGradient/shoal/releases) page. The
-preview build is not yet notarized by Apple, so the first time macOS asks, open System Settings → Privacy & Security
-and click **Open Anyway**. To build it yourself, see [Build and run](#build-and-run).
+Builds for macOS and for Windows (x64) are on the repository's
+[Releases](https://github.com/ScienceGradient/shoal/releases) page. The preview build for macOS is not yet notarized by
+Apple, so the first time macOS asks, open System Settings → Privacy & Security and click **Open Anyway**. To build it
+yourself, see [Build and run](#build-and-run).
+
+**On Windows** (11, or 10 from 22H2; x64), `Shoal Workbench_<version>_x64-setup.exe` installs the app for your account
+alone, with no administrator rights, adds it to the Start menu and registers `shoal://` links. Until a release is
+signed, Microsoft Defender SmartScreen says "Windows protected your PC" the first time: choose **More info**, then
+**Run anyway**. Where Smart App Control is on, Windows blocks an unsigned app outright; such a computer needs a signed
+release. Uninstalling (Settings → Apps → Installed apps) removes the app, its `shoal://` links and launch at login;
+your data in `%USERPROFILE%\.shoal-workbench` stays, and the web view's data too unless you tick "Delete the
+application data". Installing a newer version over an older one keeps everything. There is no build for Windows on Arm
+yet: we have no Arm64 computer to test one on (Windows 11 on Arm runs the x64 build under its emulation, which we have
+not tried).
 
 ## What is in it
 
@@ -97,6 +108,18 @@ an administrator:
   "Desktop development with C++" workload, or a portable MSVC unpacked in your user folder.
 - Node.js 22 and pnpm 10. `corepack pnpm …` needs no `corepack enable`, which writes into Node.js's own folder.
 - Git for Windows, whose `git` and `sh` the tests use.
+
+To build the installer, in PowerShell (on its first build Tauri fetches NSIS for it, into `%LOCALAPPDATA%\tauri`):
+
+```powershell
+cd app
+corepack pnpm install
+corepack pnpm tauri build --bundles nsis
+```
+
+The installer is `target\release\bundle\nsis\Shoal Workbench_<version>_x64-setup.exe`. `corepack pnpm dev` runs the
+page's server and a debug build of the shell, as on macOS; a debug build registers `shoal://` to itself
+(`target\debug`), so the installed app takes the links again only once it is installed again.
 
 ## Test
 
