@@ -210,19 +210,30 @@ test('the real clients run the plugin’s hooks: Claude Code and Codex report a 
   if (clientList.includes('codex')) writeFileSync(toml, `model_provider = "shoal-test"\n${existsSync(toml) ? readFileSync(toml, 'utf8') : ''}\n[model_providers.shoal-test]\nname = "nowhere"\nbase_url = "${nowhere}/v1"\nenv_key = "OPENAI_API_KEY"\nrequest_max_retries = 0\nstream_max_retries = 0\n`)
   // stdin closed, as a person's terminal hands nothing: `codex exec` would wait on an open pipe for more prompt
   const { spawnProgram } = await import('../src/programs.js') // an npm-installed client's .cmd, as Node.js and its script
-  const ran = (cmd, args, more) => new Promise(done => {
+  // A client still going at its limit is stopped (on a slow Windows computer Claude Code's own start takes most of two
+  // minutes), and a hook it started may still be ending once it has: its lines are waited for, half a minute at most.
+  // Each client is a test of its own, so one that fails leaves the other's answer.
+  const EVENTS = ['sessionstart', 'userpromptsubmit', 'sessionend']
+  const ran = (cmd, id, args, more) => new Promise(done => {
     writeFileSync(log, '')
     const p = spawnProgram(WIN ? real(cmd) : join(bin, cmd), args, { env: env({ SHOAL_HOOK_LOG: log, ...more }), cwd: dir, stdio: ['ignore', 'ignore', 'ignore'] })
-    const t = setTimeout(() => p.kill('SIGKILL'), 120_000)
-    p.on('close', () => { clearTimeout(t); done(readFileSync(log, 'utf8')) })
+    let stopped = false
+    const t = setTimeout(() => { stopped = true; p.kill('SIGKILL') }, WIN ? 300_000 : 120_000)
+    const all = () => EVENTS.every(e => new RegExp(`^${e} ${id} `, 'm').test(readFileSync(log, 'utf8')))
+    p.on('close', async () => {
+      clearTimeout(t)
+      for (let i = 0; i < 60 && !all(); i++) await new Promise(r => setTimeout(r, 500))
+      done({ fired: readFileSync(log, 'utf8'), stopped })
+    })
   })
-  if (clientList.includes('claude')) {
-    const fired = await ran('claude', ['-p', 'hello'], { ANTHROPIC_API_KEY: 'sk-ant-invalid', ANTHROPIC_BASE_URL: nowhere })
-    for (const e of ['sessionstart', 'userpromptsubmit', 'sessionend']) assert.match(fired, new RegExp(`^${e} claude-code `, 'm'), fired)
-  }
-  if (clientList.includes('codex')) {
-    const fired = await ran('codex', ['exec', '--skip-git-repo-check', 'hello'], { OPENAI_API_KEY: 'sk-invalid' })
-    for (const e of ['sessionstart', 'userpromptsubmit', 'sessionend']) assert.match(fired, new RegExp(`^${e} codex `, 'm'), fired)
+  for (const [cmd, id, args, more] of [
+    ['claude', 'claude-code', ['-p', 'hello'], { ANTHROPIC_API_KEY: 'sk-ant-invalid', ANTHROPIC_BASE_URL: nowhere }],
+    ['codex', 'codex', ['exec', '--skip-git-repo-check', 'hello'], { OPENAI_API_KEY: 'sk-invalid' }],
+  ]) {
+    if (clientList.includes(cmd)) await t.test(id, async () => {
+      const { fired, stopped } = await ran(cmd, id, args, more)
+      for (const e of EVENTS) assert.match(fired, new RegExp(`^${e} ${id} `, 'm'), `${stopped ? 'stopped at its time limit; ' : ''}its hooks wrote:\n${fired}`)
+    })
   }
   const seen = await site.db.all("SELECT s.client, s.state FROM agent_sessions s WHERE s.session NOT IN ('cli-s1', 'their-own')")
   assert.ok(seen.length >= clientList.filter(c => c !== 'copilot').length, JSON.stringify(seen))
@@ -345,6 +356,10 @@ test('shoal run hands over a pull request to review and a project to propose in,
     return o
   }
   const reviewed = () => same([`bo/push-probe#${pr.number}`, '--kind', 'review', '--say', say], { kind: 'review', issue: pr.number, say }, `Review pull request bo/push-probe#${pr.number} on Shoal for me. `)
+  // how long the site takes to answer what the command asks it first for a review (the command waits 10 s for a reply)
+  const t0 = Date.now(), { token } = json(`.config/${slug()}/${login}.json`)
+  const first = await fetch(`${base}/api/repos/bo/push-probe/pulls/${pr.number}`, { headers: { authorization: `Bearer ${token}`, 'user-agent': 'shoal-cli/e2e' } })
+  t.diagnostic(`the site answered GET /api/repos/bo/push-probe/pulls/${pr.number} with ${first.status} in ${Date.now() - t0} ms`)
   // the pull request is the agent's own side's: with no review on it yet there is nothing to answer (the site says so)
   await reviewed()
   // whatever the words, the folder is the pull request's own, with its branch checked out
