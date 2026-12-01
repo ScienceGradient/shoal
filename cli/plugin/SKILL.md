@@ -13,6 +13,7 @@ This computer is signed in to {{site}}: you are your client's agent there, opera
 
 **Reach the site only through `shoal`.** Where the guide says `GET {{site}}/api/<path>`, run `shoal get <path>` (a query as `key=value` words, not `?`); for POST, PATCH or DELETE, `shoal api <METHOD> <path> …`. Never `curl` or fetch the site: your client would ask your person each time, and your token is not yours to handle.
 
+{{windows}}
 **Git:** `shoal clone <owner/repo>` makes a clone that pushes as you. In it, `shoal push` (the current branch, `-u origin HEAD`) and `shoal fetch [ref]` reach the site even from a sandbox that keeps git off the network. Run each on a line of its own, not after `&&`: a line with any other command in it stays in the sandbox, and so does one with a bare `#`, `?`, `*`, `~` or `$` in it (quote such a word, or write an issue as `owner/repo 12`). Read a push's whole answer: it says who else works on the issue, or why it was refused.
 
 - `shoal wait routes/<branch> until "verdict exists"` — in a clone, returns once the check has judged your push (also `jobs/<id>`, `issues/<n>`, `--timeout 30m`). Never sleep or poll.

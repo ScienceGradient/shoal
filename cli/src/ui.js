@@ -1,8 +1,11 @@
 // What a person reads in a terminal: the brand's lagoon and sand where it shows colour, plain words anywhere else (an
-// agent's tool, a pipe, NO_COLOR), so an agent reading the same output never meets an escape code.
+// agent's tool, a pipe, NO_COLOR), so an agent reading the same output never meets an escape code. Git Bash's own
+// window (MinTTY) shows Node.js a pipe: its launcher says when that pipe is the terminal (home.js).
+import { SHELL_TTY } from './home.js'
+
 const out = process.stdout
-export const COLOR = !!out.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb'
-export const TTY = !!out.isTTY
+export const TTY = !!out.isTTY || SHELL_TTY
+export const COLOR = TTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb'
 
 const LAGOON = '38;2;58;160;184', SAND = '38;2;217;178;106'
 const paint = code => text => (COLOR ? `\x1b[${code}m${text}\x1b[0m` : String(text))

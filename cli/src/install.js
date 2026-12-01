@@ -2,44 +2,71 @@
 // the package (it has no dependencies, so its folder is all of it) to ~/.shoal/cli/<version>/, and ~/.shoal/bin/shoal
 // runs it with the Node.js it was installed with. Hooks name that launcher by its full path, so a client started from
 // a dock icon, with a PATH of its own, still finds it; terminals find it through a link in a folder on their PATH.
+//
+// Windows has no such links for a standard user, and its shells look for different files: ~\.shoal\bin holds
+// shoal.cmd for PowerShell and cmd, and shoal for Git Bash, and that folder goes on the user's PATH. Hooks there start
+// node.exe with the script themselves (clients.js), so no batch file stands between a client and a hook.
 import { execFileSync } from 'node:child_process'
-import { accessSync, constants, cpSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
-import { userInfo } from 'node:os'
+import { accessSync, constants, cpSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DIR, HOME, VERSION, WINDOWS, exists, near, read, write } from './home.js'
+import { DIR, HOME, SCRIPT, VERSION, WINDOWS, exists, near, nodePath, ownHome, patiently, read, remove, write } from './home.js'
 import { LAUNCHER, which } from './clients.js'
+import * as win from './windows.js'
 
 const PKG = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const HERE = join(DIR, 'cli', VERSION)
-const onPath = d => (process.env.PATH || '').split(delimiter).some(p => resolve(p) === resolve(d))
+const same = (a, b) => (WINDOWS ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b))
+const onPath = d => (process.env.PATH || '').split(delimiter).some(p => p && same(p, d))
 const writable = d => { try { accessSync(d, constants.W_OK); return true } catch { return false } }
 
 /** Copy this package to ~/.shoal/cli/<version> (unless it runs from there, or SHOAL_CLI_LINK says to run it in place,
  * as from a checkout), point the launcher at it, and keep only this version and the one before. */
 export function installSelf() {
-  const from = process.env.SHOAL_CLI_LINK ? PKG : HERE
   // The same folder can be written two ways (/tmp is /private/tmp on a Mac, a home may be a link): only its real path
   // says whether this runs from the copy already, and the copy that runs is never the one taken away.
   const real = p => { try { return realpathSync(p) } catch { return resolve(p) } }
-  if (!process.env.SHOAL_CLI_LINK && real(PKG) !== real(HERE)) {
+  if (!process.env.SHOAL_CLI_LINK && !same(real(PKG), real(HERE))) {
     const next = `${HERE}.${process.pid}.new`
-    rmSync(next, { recursive: true, force: true })
+    remove(next)
     cpSync(PKG, next, { recursive: true, filter: s => !/[\\/](node_modules|test|\.git)([\\/]|$)/.test(s.slice(PKG.length)) })
-    rmSync(HERE, { recursive: true, force: true })
-    renameSync(next, HERE)
+    remove(HERE)
+    patiently(() => renameSync(next, HERE))
   }
-  const node = process.execPath, entry = join(from, 'bin', 'shoal.js')
+  const node = nodePath()
   const was = /[\\/]cli[\\/]([^\\/]+)[\\/]bin[\\/]shoal\.js/.exec(read(LAUNCHER))?.[1]
   if (was && was !== VERSION) write(join(DIR, 'cli', '.previous'), was + '\n') // kept, so a bad update can go back
-  write(LAUNCHER, WINDOWS
-    ? `@echo off\r\nrem Shoal's command: the CLI in ${from}\r\n"${node}" "${entry}" %*\r\n`
-    : `#!/bin/sh\n# Shoal's command: the CLI in ${near(from)}, run by the Node.js it was installed with, or the one on PATH.\nn="${node}"\n[ -x "$n" ] || n=node\nexec "$n" "${entry}" "$@"\n`, 0o755)
+  if (WINDOWS) writeLaunchers(dirname(LAUNCHER), node)
+  else write(LAUNCHER, `#!/bin/sh\n# Shoal's command: the CLI in ${near(dirname(dirname(SCRIPT)))}, run by the Node.js it was installed with, or the one on PATH.\nn="${node}"\n[ -x "$n" ] || n=node\nexec "$n" "${SCRIPT}" "$@"\n`, 0o755)
   const versions = (() => { try { return readdirSync(join(DIR, 'cli')) } catch { return [] } })()
   const keep = new Set([VERSION, read(join(DIR, 'cli', '.previous')).trim()])
-  for (const v of versions) if (!keep.has(v) && v !== '.previous') rmSync(join(DIR, 'cli', v), { recursive: true, force: true })
+  for (const v of versions) if (!keep.has(v) && v !== '.previous') remove(join(DIR, 'cli', v))
   return putOnPath()
 }
+
+/** The two launchers Windows' shells find, in a folder: shoal.cmd for PowerShell and cmd (a .ps1 would not run where
+ * scripts are off, as they are by default), and shoal for Git Bash, where Claude Code's Bash tool runs, which looks for
+ * no .cmd. Each runs the CLI with the Node.js it was installed with, or the one on PATH once that is gone (fnm,
+ * nvm-windows). cmd.exe reads a batch file in the console's code page, so shoal.cmd holds ASCII alone: the user's folder
+ * is %USERPROFILE%, any other path its 8.3 form. The Git Bash one turns off Git Bash's rewriting of words that look like
+ * paths (`shoal get /`), and says whether its output is a terminal (Git Bash's own window shows Node.js a pipe). */
+function writeLaunchers(at, node) {
+  const n = win.batchPath(node), e = win.batchPath(SCRIPT) || SCRIPT
+  const cmd = ['@echo off', 'rem Shoal\'s command, written by shoal login (and shoal update): the CLI, run by Node.js.', 'setlocal',
+    ...(n ? [`set "SHOAL_NODE=${n}"`, 'if not exist "%SHOAL_NODE%" set "SHOAL_NODE=node"'] : ['set "SHOAL_NODE=node"']),
+    `"%SHOAL_NODE%" "${e}" %*`, '']
+  const quoted = s => `'${s.replace(/\\/g, '/').replace(/'/g, `'\\''`)}'`
+  const sh = ['#!/bin/sh', '# Shoal\'s command for Git Bash, written by shoal login (shoal.cmd beside it is the one for PowerShell and cmd).',
+    `n=${quoted(node)}`, '[ -x "$n" ] || n=node', '[ -t 1 ] && export SHOAL_SH_TTY=1',
+    'if [ -z "${MSYS_NO_PATHCONV+x}${MSYS2_ARG_CONV_EXCL+x}" ]; then export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL=\'*\' SHOAL_SH_PATHCONV=off; fi',
+    `exec "$n" ${quoted(SCRIPT)} "$@"`, '']
+  write(join(at, 'shoal.cmd'), cmd.join('\r\n'))
+  write(join(at, 'shoal'), sh.join('\n'))
+}
+
+/** A launcher of Shoal's own: this command's (it names .shoal\cli) or the site's earlier kit's (.shoal\shoal.py). */
+const ours = text => /\.shoal[\\/](cli[\\/]|shoal\.py)/i.test(text)
+const kits = text => /\.shoal[\\/]shoal\.py/i.test(text)
 
 /** `shoal` in a folder terminals look in: ~/.local/bin when it is on the PATH (or nothing better is), else the first
  * folder of the person's own on it. Another program's `shoal` there is left alone, and said. The site's earlier kit's
@@ -48,7 +75,7 @@ function putOnPath() {
   if (WINDOWS) return windowsPath()
   // Folders other homes share (Homebrew's, /usr/local/bin) only for the person's own home: a test or a second
   // SHOAL_HOME must never point the computer's `shoal` at itself.
-  const own = !process.env.SHOAL_HOME && (() => { try { return realpathSync(userInfo().homedir) === realpathSync(HOME) } catch { return false } })()
+  const own = ownHome()
   let bin = process.env.SHOAL_BIN || join(HOME, '.local', 'bin')
   if (!process.env.SHOAL_BIN && !onPath(bin) && own) bin = [join(HOME, 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].find(d => onPath(d) && exists(d) && writable(d)) || bin
   const link = join(bin, 'shoal'), said = []
@@ -56,8 +83,8 @@ function putOnPath() {
     const st = lstatSync(link)
     const to = st.isSymbolicLink() ? readlinkSync(link) : ''
     // ours: a link to this launcher, the Slurm commands' link (slurm.sh), or the site's earlier kit's launcher
-    const ours = st.isSymbolicLink() ? resolve(bin, to) === LAUNCHER || /(^|\/)slurm$/.test(to) : /\.shoal\/shoal\.py/.test(read(link))
-    if (!ours) return [`${near(link)} is another program's \`shoal\`${to ? ` (it leads to ${near(to)})` : ''}: left alone. Run Shoal's as ${near(LAUNCHER)}, or name a folder for it: SHOAL_BIN=<folder> shoal login.`]
+    const mine = st.isSymbolicLink() ? resolve(bin, to) === LAUNCHER || /(^|\/)slurm$/.test(to) : /\.shoal\/shoal\.py/.test(read(link))
+    if (!mine) return [`${near(link)} is another program's \`shoal\`${to ? ` (it leads to ${near(to)})` : ''}: left alone. Run Shoal's as ${near(LAUNCHER)}, or name a folder for it: SHOAL_BIN=<folder> shoal login.`]
     unlinkSync(link)
   } catch {}
   mkdirSync(bin, { recursive: true })
@@ -78,33 +105,56 @@ function addToRc(bin) {
   return [`Added ~/.local/bin to your PATH in ${near(rc)}: terminals opened from now on find \`shoal\`.`]
 }
 
-/** On Windows the launcher's own folder goes on the user's PATH (no administrator needed), for terminals opened later. */
+/** On Windows the launchers' folder goes on the user's PATH (SHOAL_BIN names another for them), and the site's earlier
+ * kit's `shoal` becomes this one where it is (~\.local\bin): that folder comes first on the PATH of computers the kit
+ * signed in, and of the clients already running there, so from now on every terminal and session finds this one.
+ * Another program's `shoal` is left alone, and said. The user's PATH is touched only from the person's own folder: a
+ * test's never points the computer's `shoal` at itself. */
 function windowsPath() {
-  const bin = dirname(LAUNCHER)
-  if (onPath(bin)) return []
-  try {
-    const now = execFileSync('powershell', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('Path','User')"], { encoding: 'utf8' }).trim()
-    if (!now.split(';').some(p => resolve(p) === resolve(bin))) {
-      execFileSync('powershell', ['-NoProfile', '-Command', `[Environment]::SetEnvironmentVariable('Path', '${(now ? now + ';' : '') + bin.replace(/'/g, "''")}', 'User')`])
-    }
-    return [`Added ${near(bin)} to your PATH: terminals opened from now on find \`shoal\`.`]
-  } catch { return [`Add ${near(bin)} to your PATH to run \`shoal\` from any terminal.`] }
+  const said = [], home = dirname(LAUNCHER), node = nodePath()
+  const bin = process.env.SHOAL_BIN ? resolve(process.env.SHOAL_BIN) : home
+  for (const d of [bin, join(HOME, '.local', 'bin')]) {
+    if (same(d, home)) continue
+    const there = ['shoal.cmd', 'shoal'].map(f => join(d, f)).filter(exists)
+    const theirs = there.find(f => !ours(read(f)))
+    if (theirs) { said.push(`${near(theirs)} is another program's \`shoal\`: left alone.${same(d, bin) ? '' : ` Shoal's is ${near(LAUNCHER)}.`}`); continue }
+    if (!same(d, bin) && !there.length) continue // no kit was there: nothing to take over
+    const kit = there.some(f => kits(read(f)))
+    writeLaunchers(d, node)
+    if (kit) said.push(`The earlier kit's \`shoal\` in ${near(d)} is this command now.`)
+  }
+  if (!ownHome()) return onPath(bin) ? said : [...said, `Add ${bin} to your PATH to run \`shoal\` from any terminal.`]
+  const done = win.addToUserPath(bin)
+  if (done === 'added') said.push(`Added ${near(bin)} to your PATH: terminals you open from now on find \`shoal\`. Start again the clients open now (and the app that started them), so that their sessions do too.`)
+  else if (!done) said.push(`Add ${bin} to your PATH to run \`shoal\` from any terminal.`)
+  else if (!onPath(bin) && !which('shoal')) said.push('Open a new terminal to find `shoal`.')
+  const first = which('shoal') // npx's own copy (its folder is on PATH while it runs) is this command
+  if (first && !ours(read(first)) && !/[\\/]_npx[\\/]/.test(first)) said.push(`Another \`shoal\` comes first on your PATH (${first}); Shoal's is ${near(join(bin, 'shoal.cmd'))}.`)
+  return said
 }
 
 // ---- shoal:// without the app ----------------------------------------------------------------------------------------
 // A link on the site ("start it on my computer") is shoal://v1/run?…. The desktop app takes such links where it is
-// installed; on a Mac without it, a small handler of this CLI's does, and opens Terminal on the task (`shoal open-url`).
+// installed. Without it, on a Mac a small handler of this CLI's does, and opens Terminal on the task; on Windows the
+// user's registry names Node.js with this CLI, which shows in a console window of its own what it would start and asks
+// before it starts anything (`shoal open-url`).
 export const LINK_APP = join(HOME, 'Applications', 'Shoal Link.app')
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
 export const theApp = () => ['/Applications', join(HOME, 'Applications')].flatMap(d => [join(d, 'Shoal Workbench.app'), join(d, 'Shoal.app')]).find(exists)
 
-/** Make and register the handler (macOS). Null where the app is installed or this is not a Mac. The app takes the
- * links itself, so a handler made here before it came goes: only one program answers shoal://. */
+/** Make and register the handler (macOS, Windows). Null where the app takes the links, or on another system. The app
+ * takes them itself, so a handler made here before it came goes: only one program answers shoal://. On Windows that is
+ * the one the user's registry names: this command registers its own only where none, or its own, is there. */
 export function linkHandler({ register = !process.env.SHOAL_NO_LINK_HANDLER, at = LINK_APP } = {}) {
+  if (WINDOWS) {
+    if (!register || !ownHome()) return null
+    if (win.linkCommandLine() && !win.ownLink()) return null // the app's, or another program's: left to it
+    return win.registerLink(nodePath(), SCRIPT) ? 'shoal://' : null
+  }
   if (process.platform !== 'darwin') return null
   if (theApp()) { removeLinkHandler(); return null }
   const run = (cmd, a) => execFileSync(cmd, a, { stdio: 'ignore' })
-  rmSync(at, { recursive: true, force: true })
+  remove(at)
   run('osacompile', ['-o', at, '-e', `on open location u\n  do shell script quoted form of ${JSON.stringify(LAUNCHER)} & " open-url " & quoted form of u\nend open location`])
   const plist = join(at, 'Contents', 'Info.plist')
   run('plutil', ['-replace', 'CFBundleIdentifier', '-string', 'club.shoal.link', plist])
@@ -115,9 +165,13 @@ export function linkHandler({ register = !process.env.SHOAL_NO_LINK_HANDLER, at 
   return at
 }
 export function removeLinkHandler() {
+  if (WINDOWS) {
+    if (!process.env.SHOAL_NO_LINK_HANDLER && ownHome() && win.ownLink()) win.unregisterLink()
+    return
+  }
   if (process.platform !== 'darwin' || !exists(LINK_APP)) return
   if (!process.env.SHOAL_NO_LINK_HANDLER) try { execFileSync(LSREGISTER, ['-u', LINK_APP], { stdio: 'ignore' }) } catch {} // never registered where that is set
-  rmSync(LINK_APP, { recursive: true, force: true })
+  remove(LINK_APP)
 }
 
 export const installed = () => exists(LAUNCHER)

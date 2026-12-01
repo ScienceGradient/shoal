@@ -1,14 +1,36 @@
 // What a session works with, and what keeps this computer's Shoal in order: reading and changing things on the site as
 // its agent, a clone that pushes as it, the plan's usage, the guide, a page in the browser, a client started on a task,
 // the checks of `doctor`, and `update`.
-import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, age, exists, keyFile, mark, me, near, read, readJson, save, shellArgs, site, slug, stored, token, write } from './home.js'
+import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, age, exists, keyFile, mark, me, near, read, readJson, readText, remove, save, site, slug, stored, token, write } from './home.js'
+import { spawnProgram, spawnProgramSync, which } from './programs.js'
 import { SiteError, call } from './site.js'
 import * as ui from './ui.js'
+import { regValue, systemProgram } from './windows.js'
+
+/** Whether the user's PATH in the registry names this command's folder (Windows): a terminal opened before it did is
+ * then all that misses `shoal`. */
+const ownPath = () => (regValue('HKCU\\Environment', 'Path')?.data || '').split(';')
+  .some(e => e.replace(/%USERPROFILE%/i, HOME).replace(/\\+$/, '').toLowerCase() === join(DIR, 'bin').toLowerCase())
+
+/** Words from a file (- for stdin), as a person or an agent wrote them there: what passes text that a shell would change
+ * on its way (Windows PowerShell drops the " inside a word it gives a batch file, and cmd.exe ends a line at its first
+ * line break and expands %VAR%). */
+async function textOf(where) {
+  if (where !== '-') {
+    try { return readText(where) } catch (e) { throw new Exit(`${where}: ${e.code === 'ENOENT' ? 'no such file' : e.message}.`) }
+  }
+  const chunks = []
+  for await (const c of process.stdin) chunks.push(c)
+  const b = Buffer.concat(chunks)
+  return b[0] === 0xff && b[1] === 0xfe ? b.subarray(2).toString('utf16le') : b.toString('utf8').replace(/^\ufeff/, '')
+}
+/** How a text with quotes, % or line breaks gets to `shoal` intact, where the shell in between would change it. */
+const BY_FILE = WINDOWS ? ' In PowerShell and cmd, `shoal` is a batch file, and Windows changes such words on their way to it: put the text in a file and name it' : ' Put the text in a file and name it'
 
 // ---- the site's API, as you ---------------------------------------------------------------------------------------------
 /** `get` only reads; `api` also changes things, which is why a client asks its person before it. The answer goes to
@@ -18,21 +40,35 @@ export async function api(args, read = false) {
   const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
   const method = !read && args.length && methods.includes(args[0].toUpperCase()) ? args.shift().toUpperCase() : null
   if (method === 'GET') read = true // `api GET` is `get`: its pairs are a query, never a body
-  if (!args.length || (read && args.slice(1).some(x => !x.includes('=')))) {
+  // the whole body from a file (- for stdin), where a shell would change it on its way
+  const at = read ? -1 : args.indexOf('--body-file')
+  const bodyFile = at >= 0 ? args.splice(at, 2)[1] ?? null : null
+  if (!args.length || (read && args.slice(1).some(x => !x.includes('='))) || (at >= 0 && (bodyFile === null || args.length > 1))) {
     throw new Exit(read ? 'get <path> [key=value …]: `shoal get user`, `shoal get repos/ada/x/issues state=open` (a query as pairs, so no ? for the shell to trip on); `shoal get /` lists every endpoint.'
-      : 'api [METHOD] <path> [JSON | key=value …]: `shoal api repos/ada/x/issues title="…" body="…"`, `shoal api PATCH repos/ada/x/issues/3 \'{"state": "closed"}\'`. To read, `shoal get <path>`.')
+      : 'api [METHOD] <path> [JSON | key=value … | --body-file <file>]: `shoal api repos/ada/x/issues title="…" body="…"`, `shoal api PATCH repos/ada/x/issues/3 \'{"state": "closed"}\'`; a value from a file is key=@<file>, and the whole body --body-file <file> (- for stdin). To read, `shoal get <path>`.')
   }
   let path = args[0].startsWith(site() + '/') ? args[0].slice(site().length) : args[0]
   const rest = args.slice(1)
   if (/^\w+:\/\//.test(path)) throw new Exit(`Only ${site()}: your token goes nowhere else.`)
   path = '/' + path.replace(/^\/+/, '') // user, /user and /api/user are one address, as gh api takes them
   if (!/^\/api(\/|$|\?)/.test(path)) path = '/api' + (path === '/' ? '' : path)
+  const json = (text, where) => {
+    try { return JSON.parse(text) } catch {}
+    throw new Exit(`api: ${where ? `${where} holds` : 'the body is'} no JSON.${where ? '' : `${BY_FILE}: --body-file <file>, or key=@<file> for one value.`}`)
+  }
   let body
   if (read && rest.length) path += (path.includes('?') ? '&' : '?') + new URLSearchParams(rest.map(x => x.split(/=(.*)/s).slice(0, 2)))
-  else if (rest.length === 1 && /^\s*[[{]/.test(rest[0])) body = JSON.parse(rest[0])
+  else if (bodyFile !== null || (rest.length === 1 && rest[0] === '-')) body = json(await textOf(bodyFile ?? '-'), bodyFile && bodyFile !== '-' ? bodyFile : 'stdin')
+  else if (rest.length === 1 && /^\s*[[{]/.test(rest[0])) body = json(rest[0])
   else if (rest.length) {
-    if (rest.some(x => !x.includes('='))) throw new Exit('api: a body is one JSON value, or key=value pairs.')
-    body = Object.fromEntries(rest.map(x => { const [k, v] = x.split(/=(.*)/s); try { return [k, JSON.parse(v)] } catch { return [k, v] } }))
+    if (rest.some(x => !x.includes('='))) throw new Exit(`api: a body is one JSON value, or key=value pairs (key=@<file> for a value in a file), or --body-file <file>.`)
+    body = {}
+    for (const x of rest) {
+      const [k, v] = x.split(/=(.*)/s)
+      // a value from a file (key=@<file>, @- for stdin) is its text as it is; one written here is JSON where it reads as JSON
+      if (v === '@-' || (v.startsWith('@') && exists(v.slice(1)) && statSync(v.slice(1)).isFile())) body[k] = await textOf(v.slice(1))
+      else { try { body[k] = JSON.parse(v) } catch { body[k] = v } }
+    }
   }
   try {
     const { data } = await call(method || (body === undefined ? 'GET' : 'POST'), path, { body, token: token(), text: true, timeout: 75_000 })
@@ -55,18 +91,21 @@ export function reportWords(args) {
   const rest = [...args]
   const target = /^[\w.-]+\/[\w.-]+#[1-9]\d*$/.test(rest[0] || '') ? rest.shift() : null
   const commands = [], files = [], line = []
+  let textFile = null
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i], list = flag === '--command' ? commands : flag === '--file' ? files : null
+    if (flag === '--text-file') { textFile = (rest[++i] ?? '').trim(); if (!textFile) throw new Exit('Nothing after --text-file: put the file with your line right after it (- for stdin).'); continue }
     if (!list) { line.push(flag); continue }
     const value = (rest[++i] ?? '').trim()
     if (!value) throw new Exit(`Nothing after ${flag}: put the ${list === commands ? 'command' : 'path'} right after it.`)
     list.push(value)
   }
   const text = line.join(' ').trim()
-  if (!text) throw new Exit('report [\'owner/repo#n\'] [--command "<command>"]… [--file <path>]… "<line>": one line you write yourself. At the start: what the task asks, what you will do, what it shows if it works. When you stop: what you did, what the check said, whose turn it is.')
+  if (textFile && text) throw new Exit('report takes its line from the words or from --text-file, not both.')
+  if (!text && !textFile) throw new Exit(`report ['owner/repo#n'] [--command "<command>"]… [--file <path>]… "<line>": one line you write yourself. At the start: what the task asks, what you will do, what it shows if it works. When you stop: what you did, what the check said, whose turn it is. A line with quotes, % or line breaks in it goes from a file: --text-file <file>.`)
   const fits = (list, most) => list.length <= most && list.every(x => x.length <= 500)
   if (!fits(commands, 20) || !fits(files, 50)) throw new Exit('One report names up to 20 commands and 50 files, none longer than 500 characters.')
-  return { target, text, commands, files }
+  return { target, text, commands, files, ...(textFile ? { textFile } : {}) }
 }
 
 /** What the site said when it refused: its own line, which says why and what to do. */
@@ -79,7 +118,9 @@ const refusal = e => { try { return JSON.parse(e.body).message || e.body } catch
  * it with no network. It is written before the site is asked, so a site that does not answer loses nothing, and a mark
  * that cannot be written never keeps the line from being said. */
 export async function report(args, session) {
-  const { target: named, text, commands, files } = reportWords(args)
+  const words = reportWords(args), { target: named, commands, files } = words
+  const text = words.textFile ? (await textOf(words.textFile)).trim() : words.text
+  if (!text) throw new Exit(`${words.textFile}: no line in it.`)
   const hooks = await import('./hooks.js')
   const target = named || hooks.binding(session).task
   if (!target) throw new Exit('Which task is this line about? Name it before the line (shoal report \'owner/repo#n\' "…"), or bind this session to it first (shoal task \'owner/repo#n\').')
@@ -113,9 +154,38 @@ export async function report(args, session) {
 // this very file, which no folder can be.
 export const NO_HOOKS = WINDOWS ? join(fileURLToPath(import.meta.url), 'no-hooks').replace(/\\/g, '/') : '/dev/null'
 const SAFE = ['-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'core.fsmonitor=false']
-const hermetic = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' : '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' }
-const gitIn = (cwd, a, more = {}) => spawnSync('git', a, { cwd, encoding: 'utf8', ...more })
-const header = tok => ({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `http.${site()}/.extraHeader`, GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: `http.${site()}/.extraHeader`, GIT_CONFIG_VALUE_1: `Authorization: Bearer ${tok}` })
+const gitIn = (cwd, a, more = {}) => spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true, ...more })
+
+// What of its person's own git settings this command's git takes along, since it reads no settings file: how to reach
+// a site (the TLS backend and certificates Git for Windows' installer chose, a proxy a company network needs) and how
+// files land (line ends, long paths, links). Never a setting that runs a program, and never one of the clone's.
+const CARRIED = /^(http\.(.+\.)?(sslbackend|sslcainfo|sslcapath|schannelcheckrevoke|schannelusesslcainfo|proxy|proxyauthmethod|version|lowspeedlimit|lowspeedtime|postbuffer)|core\.(autocrlf|eol|safecrlf|longpaths|symlinks|fscache))$/i
+/** [key, value] of each such setting the person's system and global git config have, in that order (the system's only
+ * where their own git reads it: GIT_CONFIG_NOSYSTEM not set). */
+export function carriedGit(env = process.env) {
+  const pairs = []
+  for (const scope of /^(1|true|yes|on)$/i.test(env.GIT_CONFIG_NOSYSTEM || '') ? ['--global'] : ['--system', '--global']) {
+    const r = spawnSync('git', ['config', scope, '--null', '--get-regexp', '^(http|core)\\.'], { cwd: tmpdir(), env, encoding: 'utf8', windowsHide: true })
+    for (const entry of (r.stdout || '').split('\0')) {
+      const at = entry.indexOf('\n')
+      if (at > 0 && CARRIED.test(entry.slice(0, at))) pairs.push([entry.slice(0, at), entry.slice(at + 1)])
+    }
+  }
+  return pairs
+}
+let carried = null
+const personsGit = () => (carried ??= carriedGit())
+/** The environment of this command's git: no settings file read, nobody asked for a password (no terminal prompt, no
+ * credential window), what of its person's settings it takes along, and the agent's key for this site's address alone. */
+function gitEnv(tok) {
+  const pairs = [...personsGit(), [`http.${site()}/.extraHeader`, ''], [`http.${site()}/.extraHeader`, `Authorization: Bearer ${tok}`]]
+  return {
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' : '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never',
+    GIT_CONFIG_COUNT: String(pairs.length), ...Object.fromEntries(pairs.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])),
+  }
+}
+/** Whether a path is in a folder (or is it), as this system compares paths. */
+const inside = (dir, p) => { const r = relative(dir, p); return !isAbsolute(r) && r !== '..' && !r.startsWith('..' + sep) }
 
 /** A clone that fetches and pushes as you, inside the folder you are in. It holds no token: its credential helper is
  * this CLI, which gives git your key for this site and no other. */
@@ -126,28 +196,29 @@ export function clone(args, { quiet = false } = {}) {
   const here = resolve(process.cwd())
   // Asked for inside a clone of that very project, with no folder named: that clone is the one to work in, not a second
   // one inside it. A session `shoal run` started sits in such a clone, and the site's words for a task say to clone.
-  const top = args[1] ? '' : gitIn(here, [...SAFE, 'rev-parse', '--show-toplevel']).stdout?.trim() || ''
-  const inside = !!top && gitIn(top, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout.trim().replace(/\.git$/, '') === url.replace(/\.git$/, '')
-  const dest = inside ? top : resolve(args[1] || args[0].split('/')[1])
-  if (!inside && here !== dest && !dest.startsWith(here + (WINDOWS ? '\\' : '/'))) throw new Exit(`clone: ${dest} is outside the folder you are in. Go there first.`)
+  const top = args[1] ? '' : resolve(gitIn(here, [...SAFE, 'rev-parse', '--show-toplevel']).stdout?.trim() || '.')
+  const within = !args[1] && gitIn(top, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout?.trim().replace(/\.git$/, '') === url.replace(/\.git$/, '')
+  const dest = within ? top : resolve(args[1] || args[0].split('/')[1])
+  if (!within && !inside(here, dest)) throw new Exit(`clone: ${dest} is outside the folder you are in. Go there first.`)
   if (exists(join(dest, '.git'))) {
     const origin = gitIn(dest, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout.trim()
     if (origin.replace(/\.git$/, '') !== url.replace(/\.git$/, '')) throw new Exit(`clone: ${dest} is a repository already, and not a clone of ${args[0]} here (its origin is ${origin || 'none'}).`)
   } else {
-    const r = spawnSync('git', ['-c', 'credential.helper=', 'clone', url, dest], { env: { ...process.env, ...hermetic, ...header(token()) }, stdio: quiet ? 'ignore' : 'inherit' })
+    const r = spawnSync('git', ['-c', 'credential.helper=', 'clone', url, dest], { env: { ...process.env, ...gitEnv(token()) }, stdio: quiet ? 'ignore' : 'inherit', windowsHide: quiet })
     if (r.status) return r.status || 1
   }
   const cfg = (...a) => gitIn(dest, [...SAFE, 'config', ...a])
   cfg('--unset-all', `http.${site()}/.extraHeader`) // an earlier kit's clone kept the token here
   cfg('--replace-all', `credential.${site()}.helper`, '')
-  cfg('--add', `credential.${site()}.helper`, `!"${LAUNCHER_PATH()}" credential`)
+  cfg('--add', `credential.${site()}.helper`, `!"${HELPER()}" credential`)
   cfg(`credential.${site()}.username`, name)
   cfg('user.name', name)
   cfg('user.email', `${name}@users.noreply`)
-  if (!quiet) console.log(inside ? `You are in a clone of ${args[0]} already (${dest}), which pushes as ${name}: work in it.` : `${dest}: a clone of ${args[0]} that pushes as ${name}.`)
+  if (!quiet) console.log(within ? `You are in a clone of ${args[0]} already (${dest}), which pushes as ${name}: work in it.` : `${dest}: a clone of ${args[0]} that pushes as ${name}.`)
   return 0
 }
-const LAUNCHER_PATH = () => join(DIR, 'bin', WINDOWS ? 'shoal.cmd' : 'shoal')
+// git runs a credential helper with its sh, Git for Windows' too: there the Git Bash launcher, which no cmd.exe reads
+const HELPER = () => (WINDOWS ? join(DIR, 'bin', 'shoal').replace(/\\/g, '/') : join(DIR, 'bin', 'shoal'))
 
 /** git's credential helper protocol: `get` answers with the key of the agent named, for this site's own address only. */
 export async function credential(args, stdin) {
@@ -175,10 +246,10 @@ export function git(verb, args, { quiet = false } = {}) {
   if (args.some(a => a.startsWith('-') || !okRef(a)) || args.length > 1) throw new Exit(`${verb} [branch]: a branch name and nothing else${verb === 'push' ? ' (it pushes that branch, the current one when none is named, to its origin on the site)' : ''}.`)
   const tmp = mkdtempSync(join(tmpdir(), 'shoal-git-'))
   try {
-    if (gitIn(tmp, ['init', '-q', '--bare', tmp]).status) throw new Exit(`${verb}: git could not make its own repository.`)
-    write(join(tmp, 'objects', 'info', 'alternates'), join(common, 'objects') + '\n') // the clone's objects, read as data
+    if (gitIn(tmp, [...SAFE, 'init', '-q', '--bare', tmp]).status) throw new Exit(`${verb}: git could not make its own repository.`)
+    write(join(tmp, 'objects', 'info', 'alternates'), `${common}/objects\n`.replace(/\\/g, '/')) // the clone's objects, read as data
     const git_ = (a, more = {}) => spawnSync('git', ['-C', tmp, ...SAFE, '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.http.allow=always', '-c', 'credential.helper=', ...a],
-      { env: { ...process.env, ...hermetic, ...header(token()) }, encoding: 'utf8', ...more })
+      { env: { ...process.env, ...gitEnv(token()) }, encoding: 'utf8', windowsHide: true, ...more })
     if (verb === 'push') {
       const branch = args[0] || gitIn(here, [...SAFE, 'symbolic-ref', '--short', 'HEAD']).stdout.trim()
       if (!okRef(branch)) throw new Exit('push: no branch is checked out here: name the one to push.')
@@ -213,7 +284,7 @@ export function git(verb, args, { quiet = false } = {}) {
     if (args[0]) write(join(common, 'FETCH_HEAD'), fetchHead.join('\n') + '\n')
     if (!quiet) console.log(`Fetched ${refs.length} branch${refs.length === 1 ? '' : 'es'} of ${origin}${args[0] ? ` (${args[0]}: origin/${args[0]}, FETCH_HEAD)` : ''}.`)
     return 0
-  } finally { rmSync(tmp, { recursive: true, force: true }) }
+  } finally { remove(tmp) }
 }
 
 // ---- the guide ------------------------------------------------------------------------------------------------------------
@@ -295,7 +366,11 @@ function usageClaude() {
   let limits = Math.abs(Date.now() - cached?.fetchedAtMs) <= 300_000 ? cached.utilization?.limits : null
   if (!Array.isArray(limits) || !limits.length) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CLAUDECODE' && !k.startsWith('CLAUDE_CODE_')))
-    const r = spawnSync('claude', ['-p', '/usage', '--safe-mode', '--no-session-persistence', '--output-format', 'stream-json', '--verbose'], { encoding: 'utf8', timeout: 90_000, env: { ...env, SHOAL_INNER: '1' }, cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], shell: WINDOWS })
+    let r = {}
+    try {
+      r = spawnProgramSync(which('claude') || 'claude', ['-p', '/usage', '--safe-mode', '--no-session-persistence', '--output-format', 'stream-json', '--verbose'],
+        { encoding: 'utf8', timeout: 90_000, env: { ...env, SHOAL_INNER: '1' }, cwd: tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    } catch {}
     limits = []
     for (const l of (r.stdout || '').split('\n')) { try { const o = JSON.parse(l); if (o.usage_report) { limits = o.usage_report.rate_limits.limits; break } } catch {} }
   }
@@ -386,13 +461,20 @@ const OWN_WORDS = {
   propose: repo => `Look at ${repo} on Shoal and open one issue for what is worth doing there and nobody has asked for. ${SESSION}; once the issue is open, bind the session to it: \`shoal task ${repo} <its number>\`. ${FIRST}. Read its README.md, every issue open and closed with who holds it (\`shoal get repos/${repo}/issues state=all\`), its routes' notes and its open pull requests. Then open one issue: \`shoal api POST repos/${repo}/issues title='…' body='…'\`. Its body says what to do, why it is worth doing now (what you checked, not what you guess), and how anyone would know it is done. Not one that exists under other words. Do not start on it unless I ask. ${LAST}; and leave them on the site with \`shoal report "…"\`.`,
 }
 
+/** Whether this computer's person reads Chinese: the first of LC_ALL, LC_MESSAGES and LANG that names a language; and
+ * on Windows, which sets none of them (Git Bash may set C), the locale Windows gives programs. */
+export function chinese(env = process.env, windows = WINDOWS ? Intl.DateTimeFormat().resolvedOptions().locale : '') {
+  const named = [env.LC_ALL, env.LC_MESSAGES, env.LANG].find(v => v && !/^(C|POSIX)([._@]|$)/i.test(v))
+  return /^zh/i.test(named || windows || '')
+}
+
 /** What the client is told first: the site's own words for this kind of hand-over (its route gives the agent what the
  * page's copy button gives a person, their own words leading), with the two lines the agent says to its person in
  * Chinese where this computer's locale is. Only a site with no such route (404: an older one) leaves the command its
  * own words; anything else the site answers is its reason (a review of what is no pull request, a closed issue), and
  * that line ends the command with nothing started. */
 async function firstWords(kind, repo, n, say) {
-  const zh = /^zh/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '')
+  const zh = chinese()
   const q = new URLSearchParams({ kind, ...(n ? { issue: n } : {}), ...(say ? { say } : {}), ...(zh ? { lang: 'zh' } : {}) })
   try {
     const { words } = (await call('GET', `/api/repos/${repo}/handoff?${q}`, { token: token() })).data
@@ -406,7 +488,7 @@ async function firstWords(kind, repo, n, say) {
 }
 
 const pageFor = (kind, repo, n) => (kind === 'review' ? `${site()}/${repo}/pull/${n}` : pageOf(n ? `${repo}#${n}` : repo))
-const RUN_USAGE = 'run <owner/repo#n> [--kind take|review|propose] [--say "<your own words>"] [--client claude-code|codex|copilot|gemini-cli] [--print]: start a client on that issue, in a clone of its project. --kind review: on that pull request, its branch checked out. --kind propose: owner/repo alone, to open one issue there.'
+const RUN_USAGE = 'run <owner/repo#n> [--kind take|review|propose] [--say "<your own words>" | --say-file <file>] [--client claude-code|codex|copilot|gemini-cli] [--print]: start a client on that issue, in a clone of its project. --kind review: on that pull request, its branch checked out. --kind propose: owner/repo alone, to open one issue there. --say-file: your words from a file (- for stdin), where a shell would change them on their way.'
 
 /** Start a coding client here on what is handed over: a clone of the project of its own (~/Shoal/<owner>-<repo>-<n>
  * for an issue to take or a pull request to review, whose branch is checked out; ~/Shoal/<owner>-<repo> to propose an
@@ -419,15 +501,16 @@ export async function run(args) {
   const rest = [...args], named = [], flag = {}
   while (rest.length) {
     const a = rest.shift()
-    if (['--kind', '--say', '--client'].includes(a)) flag[a.slice(2)] = rest.shift() ?? ''
+    if (['--kind', '--say', '--say-file', '--client'].includes(a)) flag[a.slice(2)] = rest.shift() ?? ''
     else if (a === '--print' || a === '--confirm') flag[a.slice(2)] = true
     else if (a.startsWith('-')) throw new Exit(RUN_USAGE)
     else named.push(a)
   }
   const kind = flag.kind ?? 'take', m = TASK.exec(named[0] || '')
   if (!KINDS.includes(kind)) throw new Exit(`run --kind: take, review or propose, not “${kind}”.`)
-  if (!m || named.length > 1 || (kind === 'propose') === !!m[3]) throw new Exit(RUN_USAGE)
-  const say = ownWords(flag.say)
+  if (!m || named.length > 1 || (kind === 'propose') === !!m[3] || ('say' in flag && 'say-file' in flag) || flag['say-file'] === '') throw new Exit(RUN_USAGE)
+  // a program that cannot pass several lines as a word (a batch file between it and this command) gives them in a file
+  const say = ownWords('say-file' in flag ? await textOf(flag['say-file']) : flag.say)
   const repo = `${m[1]}/${m[2]}`, n = m[3], task = n ? `${repo}#${n}` : repo, c = stored(), print = !!flag.print
   const { byId, which } = await import('./clients.js')
   const asked = 'client' in flag ? byId(flag.client)?.id : null
@@ -468,9 +551,11 @@ export async function run(args) {
     return 0
   }
   console.log(`${ui.lagoon('›')} ${byId(client).name} ${what}, in ${near(dir)}`)
-  const exe = which(byId(client).bin), { SHOAL_TASK: _, ...mine } = process.env
-  const p = spawn(WINDOWS ? `"${exe}"` : exe, shellArgs(argv), { cwd: dir, stdio: 'inherit', env: { ...mine, ...env }, shell: WINDOWS })
-  return new Promise(done => p.on('close', code => done(code ?? 0)))
+  // started with no shell between: the whole prompt, every line of it, reaches the client as one word (on Windows an
+  // npm-installed client's batch file is started as the Node.js script it starts)
+  const exe = which(byId(client).bin) || byId(client).bin, { SHOAL_TASK: _, ...mine } = process.env
+  const p = spawnProgram(exe, argv, { cwd: dir, stdio: 'inherit', env: { ...mine, ...env } })
+  return new Promise(done => { p.on('error', e => { console.error(`shoal: ${byId(client).bin} did not start: ${e.message}`); done(1) }); p.on('close', code => done(code ?? 0)) })
 }
 
 /** A shoal:// link from the site, as this computer's handler gets it: the site's own
@@ -517,6 +602,7 @@ export async function linkFacts(url) {
  * is given the path of a small script and nothing of the link's own. The command, with the person's words in it, is
  * in that file, which a shell reads word for word as quoted, however long; the file goes as it starts. */
 export async function openLink(url) {
+  if (WINDOWS) return openLinkHere(url)
   const words = linkCommand(url)
   const { LAUNCHER } = await import('./clients.js')
   const quoted = w => `'${w.replace(/'/g, `'\\''`)}'`
@@ -528,17 +614,49 @@ export async function openLink(url) {
   return spawnSync('osascript', ['-e', script], { stdio: 'ignore' }).status ?? 1
 }
 
+/** A link on Windows, where Windows starts this command in a console window of its own for it (windows.js registers
+ * it so): the hand-over is run here, in that window, with what `run --confirm` shows and asks first, so nothing starts
+ * before its person presses Enter. A link refused, or a hand-over that went wrong, says why and waits for Enter before
+ * the window closes. */
+async function openLinkHere(url) {
+  let code
+  try { code = await run(linkCommand(url).slice(1)) } catch (e) {
+    console.error(e instanceof Exit ? e.message : `shoal: ${e.message}`)
+    code = 1
+  }
+  if (code && process.stdin.isTTY) {
+    console.log(ui.dim('Press Enter to close this window.'))
+    await new Promise(done => { process.stdin.once('data', done); process.stdin.once('end', done) })
+  }
+  return code
+}
+
 // ---- doctor -------------------------------------------------------------------------------------------------------------------
 /** Every part of this computer's Shoal that can break, checked, each problem with the line that mends it. */
 export async function doctor(args) {
-  const { CLIENTS, LAUNCHER, byId, pluginState, which, CODEX_HOME, CLAUDE_HOME } = await import('./clients.js')
+  const { LAUNCHER, byId, pluginState, CODEX_HOME, CLAUDE_HOME } = await import('./clients.js')
   const rows = [], add = (ok, what, fix = '') => rows.push({ ok, what, fix })
+  // a line that mends it in whichever shell its person is in: on Windows npx's .cmd, which PowerShell's default policy
+  // runs (its npx.ps1 it refuses), and cmd and Git Bash run too
+  const npx = WINDOWS ? 'npx.cmd' : 'npx'
   const major = Number(process.versions.node.split('.')[0])
-  add(major >= 20, `Node.js ${process.versions.node}`, 'Install Node.js 20 or newer (nodejs.org), then run `npx @shoalclub/cli@latest` again.')
-  const entry = /"([^"]+shoal\.js)"/.exec(read(LAUNCHER))?.[1]
-  add(!!entry && exists(entry), `shoal ${VERSION} at ${near(LAUNCHER)}`, 'Run `npx @shoalclub/cli@latest` to put it back.')
+  add(major >= 20, `Node.js ${process.versions.node}`, `Install Node.js 20 or newer (nodejs.org), then run \`${npx} @shoalclub/cli@latest\` again.`)
+  // the launcher names the script as a batch file reads it on Windows (%USERPROFILE%\…), and as it is elsewhere
+  const named = /"([^"]+shoal\.js)"/.exec(read(LAUNCHER))?.[1]?.replace(/%USERPROFILE%/i, HOME).replace(/%%/g, '%')
+  add(!!named && exists(named), `shoal ${VERSION} at ${near(LAUNCHER)}`, `Run \`${npx} @shoalclub/cli@latest\` to put it back.`)
+  if (WINDOWS) {
+    const sh = join(DIR, 'bin', 'shoal')
+    add(exists(sh), `\`shoal\` for Git Bash at ${near(sh)}`, `Run \`${npx} @shoalclub/cli@latest\` to put it back.`)
+    const hooks = readJson(join(DIR, 'plugins', 'claude-code', 'shoal', 'hooks', 'hooks.json'))?.hooks
+    const node = hooks && Object.values(hooks)[0]?.[0]?.hooks?.[0]?.command
+    if (node) add(exists(node), `Claude Code's hooks start ${near(node)}`, 'Run `shoal login`: it writes the hooks again with the Node.js it runs on.')
+  }
   const onPath = which('shoal')
-  add(!!onPath, onPath ? `\`shoal\` on this terminal's PATH (${near(onPath)})` : '`shoal` on this terminal’s PATH', 'Open a new terminal; if it still is not found, run `shoal login` once more.')
+  const ours = !onPath || /\.shoal[\\/]cli[\\/]/i.test(read(onPath)) || onPath === LAUNCHER || /[\\/]_npx[\\/]/.test(onPath)
+  add(!!onPath && ours, onPath ? `\`shoal\` on this terminal's PATH (${near(onPath)})` : '`shoal` on this terminal’s PATH',
+    onPath ? `That is another program's \`shoal\`, before Shoal's: run \`${npx} @shoalclub/cli@latest\`, which takes the place of the site's earlier one.`
+      : WINDOWS && ownPath() ? 'Your PATH has it: open a new terminal, and start your clients again.' : 'Open a new terminal; if it still is not found, run `shoal login` once more.')
+  add(spawnSync('git', ['--version'], { windowsHide: true }).status === 0, 'git, for clone, push and fetch', WINDOWS ? 'Install Git for Windows (git-scm.com), then open a new terminal.' : 'Install git, then open a new terminal.')
   let up = false
   try { up = (await call('GET', '/api', { timeout: 8000 })).status === 200 } catch {}
   add(up, `${site()} answers`, process.env.CODEX_SANDBOX_NETWORK_DISABLED ? 'This ran inside your client’s sandbox, which has no network: the site may well be up. Run `shoal doctor` in a terminal.' : 'Check this computer’s network, or name the site: `shoal login --site <address>`.')
@@ -572,16 +690,24 @@ export async function update(args) {
   const spec = process.env.SHOAL_CLI_SOURCE || readJson(join(DIR, 'config.json'))?.source || '@shoalclub/cli@latest'
   const tmp = mkdtempSync(join(tmpdir(), 'shoal-update-'))
   try {
-    // npm is the one beside the Node.js this runs with, and runs with it: a Node.js the app fetched is on no PATH
-    const env = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter) }
-    const packed = spawnSync('npm', shellArgs(['pack', spec, '--pack-destination', tmp, '--json', '--silent']), { encoding: 'utf8', shell: WINDOWS, timeout: 120_000, env })
+    // npm is the one beside the Node.js this runs with, and runs with it: a Node.js the app fetched is on no PATH. Its
+    // script is started by that Node.js itself (Windows: node_modules\npm beside node.exe; elsewhere ../lib/node_modules),
+    // so no batch file and no shell stand between; npm on PATH only where neither is there.
+    const at = dirname(process.execPath)
+    const npm = [join(at, 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(at, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(exists)
+    const words = ['pack', spec, '--pack-destination', tmp, '--json', '--silent']
+    // npm may take minutes where Defender reads each of its files on a slow computer (8 on a test VM): not forever
+    const how = { encoding: 'utf8', timeout: 900_000, windowsHide: true, env: { ...process.env, PATH: [at, process.env.PATH].filter(Boolean).join(WINDOWS ? ';' : ':') } }
+    let packed
+    try { packed = npm ? spawnSync(process.execPath, [npm, ...words], how) : spawnProgramSync(which('npm') || 'npm', words, how) } catch (e) { throw new Exit(`Could not fetch ${spec}: ${e.message}`) }
     if (packed.status !== 0) throw new Exit(`Could not fetch ${spec}: ${(packed.stderr || packed.error?.message || '').trim().split('\n').pop()}`)
     const file = JSON.parse(packed.stdout)[0]
-    if (spawnSync('tar', ['-xzf', join(tmp, file.filename), '-C', tmp]).status) throw new Exit('Could not unpack the new version.')
+    // Windows' own tar (bsdtar, since Windows 10): Git's GNU tar, were it earlier on PATH, takes C: for a host
+    if (spawnSync(WINDOWS ? systemProgram('tar.exe') : 'tar', ['-xzf', join(tmp, file.filename), '-C', tmp], { windowsHide: true }).status) throw new Exit('Could not unpack the new version.')
     const next = file.version
     const r = spawnSync(process.execPath, [join(tmp, 'package', 'bin', 'shoal.js'), 'login', '--no-new', '--quiet', ...args], { stdio: 'inherit' })
     if (r.status) return r.status
     ui.ok(next === VERSION ? `shoal ${VERSION} is the newest; each client is set up again.` : `shoal ${VERSION} → ${next}; each client is set up again.`)
     return 0
-  } finally { rmSync(tmp, { recursive: true, force: true }) }
+  } finally { remove(tmp) }
 }

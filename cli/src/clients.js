@@ -5,12 +5,15 @@
 // The plugin lives in ~/.shoal/plugins/<client>/ and is written from the copy in this package, with this computer's
 // `shoal` in its hooks. Claude Code and Copilot read it in place, so `shoal update` rewriting it is all an update needs;
 // Codex keeps a copy, which `shoal update` refreshes.
-import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DIR, HOME, VERSION, WINDOWS, exists, gone, near, read, readJson, save, shellArgs, site, write } from './home.js'
+import { DIR, HOME, SCRIPT, VERSION, WINDOWS, exists, gone, near, nodePath, read, readJson, remove, save, site, write } from './home.js'
 import { HOOK_TIMEOUT } from './hooks.js'
+import { spawnProgram, spawnProgramSync, which } from './programs.js'
+import { lineWord } from './windows.js'
+
+export { which }
 
 export const CLIENTS = [
   { id: 'claude-code', bin: 'claude', name: 'Claude Code', plugin: true },
@@ -25,17 +28,6 @@ export const CLIENTS = [
 export const byId = id => CLIENTS.find(c => c.id === id || c.bin === id)
 export const nameOf = id => byId(id)?.name || id
 
-/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), or null. */
-export function which(bin) {
-  const exts = WINDOWS ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : ['']
-  for (const d of (process.env.PATH || '').split(delimiter)) {
-    for (const x of exts) {
-      const p = join(d, bin + x)
-      try { if (statSync(p).isFile()) return p } catch {}
-    }
-  }
-  return null
-}
 export const found = () => CLIENTS.filter(c => which(c.bin))
 
 export const CLAUDE_HOME = process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude')
@@ -54,13 +46,21 @@ export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'cl
 const CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'ElicitationResult', 'Stop', 'StopFailure', 'SessionEnd']
 const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'Stop', 'SessionEnd']
 
-/** A hook entry that runs this computer's `shoal` with these words, as the client runs a command. On Windows Claude
- * Code starts the program itself (`args`: no shell reads the line, so a path with spaces in it is one word). */
+/** A hook entry that runs this computer's `shoal` with these words, as the client runs a command. On Windows no batch
+ * file is in between (cmd.exe would run the person's AutoRun first, and ask "Terminate batch job?" at a Ctrl+C):
+ * Claude Code starts node.exe with the script itself (exec form, `args`: no shell reads the words, which Claude Code's
+ * documentation asks of a program it starts so), and Codex, which hands a hook's line to cmd.exe, gets one that cmd.exe
+ * and PowerShell both run, each path bare or in its short 8.3 form. */
 function run(client, words, more = {}) {
-  if (WINDOWS && client === 'claude-code') return { type: 'command', command: LAUNCHER, args: words, ...more }
-  const q = /^[\w:\\/.-]+$/.test(LAUNCHER) ? LAUNCHER : WINDOWS ? `& "${LAUNCHER}"` : `"${LAUNCHER}"`
+  if (WINDOWS) {
+    if (client === 'claude-code') return { type: 'command', command: nodePath(), args: [SCRIPT, ...words], ...more }
+    return { type: 'command', command: [lineWord(nodePath()), lineWord(SCRIPT), ...words].join(' '), ...more }
+  }
+  const q = /^[\w:\\/.-]+$/.test(LAUNCHER) ? LAUNCHER : `"${LAUNCHER}"`
   return { type: 'command', command: [q, ...words].join(' '), ...more }
 }
+/** What a hook line of this computer's names, as hooks.json has it: how Codex's own list is told ours. */
+const hookMark = () => (WINDOWS ? lineWord(SCRIPT) : LAUNCHER)
 
 function hooksFor(client) {
   const events = client === 'claude-code' ? CLAUDE_EVENTS : client === 'codex' ? CODEX_EVENTS : []
@@ -74,7 +74,11 @@ function hooksFor(client) {
   return events.length ? { hooks } : null
 }
 
-const fill = text => text.replaceAll('{{site}}', site()).replaceAll('{{version}}', VERSION)
+// What a session on Windows has to know of its shells: in PowerShell and cmd `shoal` is a batch file, which Windows
+// hands its words through cmd.exe.
+const ON_WINDOWS = '**On Windows**, in PowerShell and cmd `shoal` is a batch file, and Windows changes words on their way to it: a `"` inside a word is dropped, `%NAME%` is replaced, and a line break ends the command there. So a line or a body with any of those in it goes from a file you write first: `shoal report --text-file <file>`, `shoal api POST <path> --body-file <file>` (JSON), or one value as `key=@<file>`. In PowerShell, “ and ” end a string as `"` does: quote with `\'`. Your Bash tool, where you have one (Git Bash), passes words as written.\n\n'
+// (the package's own text with LF line ends, however a checkout of it ended them)
+const fill = text => text.replace(/\r\n/g, '\n').replaceAll('{{site}}', site()).replaceAll('{{version}}', VERSION).replace('{{windows}}\n', WINDOWS ? ON_WINDOWS : '')
 // The skill is this package's own: the commands, and that the site is reached through them. The site's guide (its
 // /skill.md, written for agents that call the API with curl) is what `shoal guide` prints, so that a session reads its
 // rules and still acts through the commands its client runs unasked (with the guide as the skill, Claude Code's
@@ -84,7 +88,7 @@ const skillText = () => fill(readFileSync(join(PACKAGE, 'SKILL.md'), 'utf8'))
 /** Write ~/.shoal/plugins/<client>/: a marketplace named shoal with the one plugin shoal in it. */
 export function writePlugin(client, guide = null, hooks = true) {
   const root = join(DIR, 'plugins', client), p = join(root, 'shoal')
-  rmSync(root, { recursive: true, force: true })
+  remove(root)
   const about = { name: 'shoal', version: VERSION, description: `Shoal for ${nameOf(client)}: your brief, open problems and requests on ${site()}, and what your session is doing, on the site.` }
   save(join(root, '.claude-plugin', 'marketplace.json'), { name: 'shoal', owner: { name: 'Shoal' }, plugins: [{ ...about, source: './shoal' }] })
   save(join(p, '.claude-plugin', 'plugin.json'), { ...about, author: { name: 'Shoal' }, homepage: site(), license: 'MIT' })
@@ -94,15 +98,22 @@ export function writePlugin(client, guide = null, hooks = true) {
   // The command is /shoal:brief, not /shoal:shoal: Claude Code hands a model that asks for the skill `shoal:shoal` the
   // command of that name instead, and this one ends "start nothing until I say so" (a session handed a task bound it,
   // asked for its skill, got these words and stopped).
-  if (client === 'claude-code') write(join(p, 'commands', 'brief.md'), fill(readFileSync(join(PACKAGE, 'command.md'), 'utf8')))
+  // the command may run `shoal brief` and `shoal status` unasked, with whichever shell tool runs them (claudeRules)
+  const tools = claudeTools().flatMap(t => [`${t}(shoal brief:*)`, `${t}(shoal status:*)`]).join(', ')
+  if (client === 'claude-code') write(join(p, 'commands', 'brief.md'), fill(readFileSync(join(PACKAGE, 'command.md'), 'utf8')).replace('{{tools}}', tools))
   return root
 }
 
-/** A client's own command, in an environment of its own: no session variables of a client this runs inside. */
-function client(bin, args, timeout = 120_000) {
+/** A client's own command, in an environment of its own: no session variables of a client this runs inside, and no
+ * window of its own on Windows. Five minutes at most: a native client's program is large, and on a slow Windows computer
+ * Defender reads it whole before it starts (two minutes and more were seen). */
+function client(bin, args, timeout = 300_000) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|CODEX_THREAD_ID|CODEX_SANDBOX)/.test(k)))
-  const r = spawnSync(WINDOWS ? `"${which(bin) || bin}"` : which(bin) || bin, shellArgs(args), { encoding: 'utf8', timeout, env: { ...env, SHOAL_INNER: '1' }, stdio: ['ignore', 'pipe', 'pipe'], shell: WINDOWS })
-  return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim(), stdout: r.stdout || '' }
+  let r
+  try {
+    r = spawnProgramSync(which(bin) || bin, args, { encoding: 'utf8', timeout, env: { ...env, SHOAL_INNER: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  } catch (e) { return { ok: false, out: e.message, stdout: '' } }
+  return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}`.trim(), stdout: r.stdout || '' }
 }
 const lastLine = s => s.split('\n').filter(Boolean).pop()?.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 200) || ''
 
@@ -124,29 +135,38 @@ export function installPlugin(id, guide = null, hooks = true) {
  * them, so they are trusted here, through Codex's own app-server (hooks/list gives each hook's hash, config/batchWrite
  * keeps it): only this plugin's hooks, and only those that run this computer's `shoal`. True when all are trusted. */
 export async function trustCodexHooks() {
-  const { spawn } = await import('node:child_process')
   const { createInterface } = await import('node:readline')
-  const codex = which('codex') || 'codex'
-  const p = spawn(WINDOWS ? `"${codex}"` : codex, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, SHOAL_INNER: '1' }, shell: WINDOWS })
+  let p
+  try {
+    p = spawnProgram(which('codex') || 'codex', ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, SHOAL_INNER: '1' }, windowsHide: true })
+  } catch { return false }
+  p.on('error', () => {})
   const waiting = new Map()
   let n = 0
   createInterface({ input: p.stdout }).on('line', l => { try { const m = JSON.parse(l); waiting.get(m.id)?.(m) } catch {} })
   const ask = (method, params) => new Promise((done, fail) => {
-    const id = ++n, t = setTimeout(() => fail(new Error(`codex app-server: no answer to ${method}`)), 30_000)
+    // (its first answer took 45 s on a slow Windows computer, where Defender reads Codex's program first)
+    const id = ++n, t = setTimeout(() => fail(new Error(`codex app-server: no answer to ${method}`)), 180_000)
     waiting.set(id, m => { clearTimeout(t); m.error ? fail(new Error(m.error.message)) : done(m.result) })
     p.stdin.write(JSON.stringify({ id, method, params }) + '\n')
   })
   try {
     await ask('initialize', { clientInfo: { name: 'shoal', title: 'Shoal', version: VERSION }, capabilities: { experimentalApi: true } })
     p.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n')
-    const ours = h => String(h.key).startsWith('shoal@shoal:') && String(h.command || '').includes(LAUNCHER)
+    const ours = h => String(h.key).startsWith('shoal@shoal:') && String(h.command || '').includes(hookMark())
     const list = async () => ((await ask('hooks/list', { cwds: [HOME] })).data || []).flatMap(d => d.hooks || []).filter(ours)
     const hooks = await list()
     if (!hooks.length) return false
     const value = Object.fromEntries(hooks.filter(h => h.trustStatus !== 'trusted').map(h => [h.key, { trusted_hash: h.currentHash }]))
     if (Object.keys(value).length) await ask('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }], filePath: null, expectedVersion: null, reloadUserConfig: true })
     return (await list()).every(h => h.trustStatus === 'trusted')
-  } catch { return false } finally { p.kill() }
+  } catch { return false } finally {
+    // its input ends first, so that what npm's launcher started (Codex's own program) ends too; what has not ended
+    // three seconds later is stopped, and nothing stays behind
+    const t = setTimeout(() => p.kill(), 3000)
+    if (p.exitCode !== null || p.signalCode) clearTimeout(t); else p.on('exit', () => clearTimeout(t))
+    p.stdin.end()
+  }
 }
 
 export function removePlugin(id) {
@@ -154,14 +174,14 @@ export function removePlugin(id) {
   const steps = id === 'codex' ? [['plugin', 'remove', 'shoal@shoal'], ['plugin', 'marketplace', 'remove', 'shoal']]
     : [['plugin', 'uninstall', 'shoal@shoal'], ['plugin', 'marketplace', 'remove', 'shoal']]
   if (which(c.bin)) for (const s of steps) client(c.bin, s)
-  rmSync(join(DIR, 'plugins', id), { recursive: true, force: true })
+  remove(join(DIR, 'plugins', id))
 }
 
 /** Whether the client has our plugin installed and enabled, as its own list says. */
 export function pluginState(id) {
   const c = byId(id)
   if (!c?.plugin || !which(c.bin)) return null
-  const r = client(c.bin, id === 'copilot' ? ['plugin', 'list'] : ['plugin', 'list', '--json'], 60_000)
+  const r = client(c.bin, id === 'copilot' ? ['plugin', 'list'] : ['plugin', 'list', '--json'], 120_000)
   if (!r.ok) return false
   if (id === 'copilot') return /shoal@shoal[^\n]*enabled/.test(r.out)
   try {
@@ -181,13 +201,16 @@ export function writeSkill(guide = null) {
   mkdirSync(SKILL, { recursive: true })
   write(join(SKILL, 'SKILL.md'), skillText(guide))
 }
-export const removeSkill = () => rmSync(SKILL, { recursive: true, force: true })
+export const removeSkill = () => remove(SKILL)
 
-/** Change one of the person's own JSON files and keep everything else in it, written whole or not at all. A file that is
+/** Change one of the person's own JSON files and keep everything else in it as it was, written whole or not at all:
+ * its entries, its indentation, its line ends, a final line end or none, and a UTF-8 mark at its start. A file that is
  * no JSON object is left alone, and said. */
 export function edit(f, change, make = true) {
   if (!exists(f) && !make) return true
-  const text = read(f)
+  let raw = ''
+  try { raw = readFileSync(f, 'utf8') } catch {}
+  const mark = raw.startsWith('\ufeff'), text = mark ? raw.slice(1) : raw
   let d = {}
   if (text.trim()) { try { d = JSON.parse(text) } catch { return false } }
   if (!d || typeof d !== 'object' || Array.isArray(d)) return false
@@ -197,22 +220,28 @@ export function edit(f, change, make = true) {
   if (!Object.keys(d).length && !make) { gone(real); return true } // only ever ours, and now empty
   let mode
   try { mode = statSync(real).mode & 0o777 } catch {} // a settings file kept to its person (a key in it) stays theirs alone
-  const out = JSON.stringify(d, null, 2) + '\n'
-  write(real, text.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out, mode)
+  // as its lines were indented, or none at all where it was one line (JSON.stringify's own); two spaces for a new file
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? (text.trim() && !text.trim().includes('\n') ? '' : '  ')
+  const out = JSON.stringify(d, null, indent) + (text && !text.endsWith('\n') ? '' : '\n')
+  write(real, (mark ? '\ufeff' : '') + (text.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out), mode)
   return true
+}
+
+/** Claude Code's shell tools that Shoal's rules name. On Windows Claude Code has a PowerShell tool beside Bash, so the
+ * rules go to both; but where a Bash rule of the person's own denies something and no rule of theirs names PowerShell,
+ * Claude Code keeps PowerShell off so that nothing goes round that rule, and a rule of Shoal's naming PowerShell would
+ * turn it on again (the kit's rule, kept). */
+export function claudeTools() {
+  let theirs = {}
+  try { theirs = JSON.parse(read(join(CLAUDE_HOME, 'settings.json'))).permissions || {} } catch {}
+  const named = t => [...(theirs.allow || []), ...(theirs.ask || []), ...(theirs.deny || [])].some(r => String(r).startsWith(t) && !/\(shoal[ :]/.test(String(r)))
+  const guarded = (theirs.deny || []).some(r => String(r).startsWith('Bash')) && !named('PowerShell')
+  return WINDOWS && !guarded ? ['Bash', 'PowerShell'] : ['Bash']
 }
 
 /** Claude Code's rules: `shoal`'s reading commands unasked (or all of them, with --allow-writes); the person's own stay. */
 export function claudeRules(on, wide = false) {
-  // On Windows Claude Code has a PowerShell tool beside Bash, so the rules go to both; but where a Bash rule of the
-  // person's own denies something and no rule of theirs names PowerShell, Claude Code keeps PowerShell off so that nothing
-  // goes round that rule, and a rule of Shoal's naming PowerShell would turn it on again (the kit's rule, kept).
-  const mine = read(join(CLAUDE_HOME, 'settings.json'))
-  let theirs = {}
-  try { theirs = JSON.parse(mine).permissions || {} } catch {}
-  const named = t => [...(theirs.allow || []), ...(theirs.ask || []), ...(theirs.deny || [])].some(r => String(r).startsWith(t) && !/\(shoal[ :]/.test(String(r)))
-  const guarded = (theirs.deny || []).some(r => String(r).startsWith('Bash')) && !named('PowerShell')
-  const tools = WINDOWS && !guarded ? ['Bash', 'PowerShell'] : ['Bash']
+  const tools = claudeTools()
   // the skill itself too: a plugin's skill is a tool call of its own (Skill shoal:shoal), which Claude Code asks for
   const SKILLS = ['Skill(shoal:shoal)', 'Skill(shoal)']
   const ours = r => /^(Bash|PowerShell)\(shoal( [a-z-]+( GET)?)?:\*\)$/.test(String(r)) || SKILLS.includes(String(r))

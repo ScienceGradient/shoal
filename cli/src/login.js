@@ -36,7 +36,7 @@ export async function login(args) {
   // An agent may sign its computer in for its person (they approve in the browser), but never widen what sessions may do
   // or stop them reporting: those are said at a terminal (a client's tool runs with no terminal for its output).
   for (const f of ['--allow-writes', '--no-hooks']) {
-    if (args.includes(f) && (inSession() || !process.stdout.isTTY)) throw new Exit(`Only your person changes that: ask them to run \`shoal login ${f}\` in a terminal of their own.`)
+    if (args.includes(f) && (inSession() || !ui.TTY)) throw new Exit(`Only your person changes that: ask them to run \`shoal login ${f}\` in a terminal of their own.`)
   }
   if (opt(args, '--site')) useSite(opt(args, '--site'))
   // where this CLI came from, when the site's install line handed it a build of its own: `shoal update` goes there
@@ -150,13 +150,15 @@ export async function setUp(c, quiet = false) {
       const r = installPlugin(k, guide, hooks)
       const trusted = r.ok && k === 'codex' && hooks ? await trustCodexHooks() : true
       lines.push(!r.ok ? { ok: false, text: `${cl.name}: the plugin did not install: ${r.why}` }
-        : { ok: true, text: `${cl.name}: plugin shoal@shoal${k === 'copilot' ? ' (skill)' : hooks ? ' (skill, hooks' + (k === 'claude-code' ? ', /shoal:brief' : ', trusted') + ')' : ' (skill)'}` + (trusted ? '' : ' — Codex asks to trust its hooks once at its next start: choose “Trust all”') })
+        : { ok: true, text: `${cl.name}: plugin shoal@shoal${k === 'copilot' ? ' (skill)' : hooks ? ' (skill, hooks' + (k === 'claude-code' ? ', /shoal:brief' : trusted ? ', trusted' : '') + ')' : ' (skill)'}` + (trusted ? '' : ' — Codex asks to trust its hooks once at its next start: choose “Trust all”') })
     }
     if (k === 'claude-code') claudeRules(true, wide)
     if (k === 'codex') codexRules(true, wide)
   }
   spin?.stop()
-  try { if (linkHandler()) lines.push({ ok: true, text: 'shoal:// links from the site open Terminal on their task here (the app takes them once it is installed).' }) } catch {}
+  try {
+    if (linkHandler()) lines.push({ ok: true, text: process.platform === 'win32' ? 'shoal:// links from the site open a window here that shows what they would start, and asks before it starts anything (the app takes them once it is installed).' : 'shoal:// links from the site open Terminal on their task here (the app takes them once it is installed).' })
+  } catch {}
   if (Object.keys(c.agents || {}).some(k => k === 'claude-code' || k === 'codex')) lines.push({ ok: true, text: wide ? 'Sessions run `shoal` unasked, changes too.' : 'Sessions read with `shoal` unasked; what changes something on the site asks you first.' })
   return lines
 }
@@ -215,14 +217,18 @@ export async function status(args) {
 
 /** Open a page in this computer's browser: an http or https address, and nothing else (a file or another program's
  * scheme would be started, not shown), handed to the system's own opener with no shell reading it on the way. On
- * Windows that is the URL handler Windows itself has (rundll32 url.dll, by its full path). Whether a browser was asked
- * to open it. */
+ * Windows that is the URL handler Windows itself has (rundll32 url.dll); in WSL, wslview or xdg-open where there is one.
+ * Whether a browser was asked to open it. */
 export async function openUrl(url) {
   let u = null
   try { u = new URL(url) } catch {}
   if (!u || !/^https?:$/.test(u.protocol)) return false
   const { spawn } = await import('node:child_process')
-  const rundll32 = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'rundll32.exe')
-  const [cmd, ...a] = process.platform === 'darwin' ? ['open', u.href] : process.platform === 'win32' ? [rundll32, 'url.dll,FileProtocolHandler', u.href] : ['xdg-open', u.href]
+  const { which } = await import('./programs.js')
+  const { systemProgram } = await import('./windows.js')
+  const [cmd, ...a] = process.platform === 'darwin' ? ['open', u.href]
+    : process.platform === 'win32' ? [systemProgram('rundll32.exe'), 'url.dll,FileProtocolHandler', u.href]
+      : [which('wslview') || which('xdg-open'), u.href]
+  if (!cmd) return false
   try { spawn(cmd, a, { stdio: 'ignore', detached: true, windowsHide: true }).on('error', () => {}).unref(); return true } catch { return false }
 }

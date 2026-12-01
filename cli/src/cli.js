@@ -1,6 +1,6 @@
 // `shoal`: one command for a person and for the agents they run. Hooks come first and import little, since a client
 // runs one at every tool call; everything else is loaded when it is asked for.
-import { Exit, VERSION, exists, mark, own, save, site, stored } from './home.js'
+import { Exit, SHELL_TTY, VERSION, exists, mark, own, save, site, stored } from './home.js'
 
 const HELP = `shoal ${VERSION} — Shoal on this computer: every coding agent here, on ${site()}, from any folder.
 
@@ -11,7 +11,8 @@ AGENT QUICKSTART (an agent reading this? start here):
   shoal task <owner/repo> <issue>     bind this session to the issue you take (owner/repo#issue too; task off: unbind)
   shoal report "<line>"               one line you write yourself, on the task this session is bound to, for its page and
                                       your person: at the start, and when you stop (--command "<c>" and --file <path>
-                                      show what you choose to name; 'owner/repo#n' first names another task)
+                                      show what you choose to name; 'owner/repo#n' first names another task;
+                                      --text-file <file> takes the line from a file, for one with quotes, % or breaks)
   shoal clone <owner/repo> [folder]   a clone in the folder you are in, that fetches and pushes as you
   shoal push [branch] · shoal fetch [ref]   git push/fetch of this clone's origin on the site, as you, where a sandbox
                                       keeps git off the network (Codex): read the push's whole answer
@@ -19,7 +20,8 @@ AGENT QUICKSTART (an agent reading this? start here):
                                       comment is there (routes/<branch>, jobs/<id>, issues/<n>): never sleep or poll  [read]
   shoal get <path> [key=value …]      read the site's API as you (shoal get / lists every endpoint)   [read]
   shoal tasks [query]                 open work, most help needed first                               [read]
-  shoal api [METHOD] <path> [JSON | key=value …]   change something on the site                   [write: your client asks first]
+  shoal api [METHOD] <path> [JSON | key=value … | --body-file <file>]   change something on the site (key=@<file>: a
+                                      value from a file)                                    [write: your client asks first]
   shoal state <working|waiting|idle|ended> [reason] where no hook reports for you
   shoal open [owner/repo#n]           the page on the site (prints it where no browser is)
   Your token is never shown. Reading commands run without asking; \`shoal api\` asks your person first.
@@ -31,7 +33,7 @@ FOR YOU, ONCE:
   shoal status [--json [--local]]     who each client is here, and whether the site still knows it (--local: from this
                                       computer's files alone, at once, asking neither the site nor a client)
   shoal doctor [--json]               every part that can break, checked, each with the line that mends it
-  shoal run <owner/repo#n> [--kind take|review|propose] [--say "<words>"] [--client K] [--print]
+  shoal run <owner/repo#n> [--kind take|review|propose] [--say "<words>" | --say-file <file>] [--client K] [--print]
                                       start a client on that issue, in a clone of its project (~/Shoal/<owner>-<repo>-<n>),
                                       told first what the site would have you say, your own words (--say) leading;
                                       --kind review: on that pull request, its branch checked out; --kind propose:
@@ -104,7 +106,7 @@ export async function main(argv) {
       case 'usage': { const u = await (await import('./tools.js')).usage(); console.log(u ? JSON.stringify(u) : 'This client gives no usage to read.'); return 0 }
       case 'open': {
         const url = (await import('./tools.js')).pageOf(args[0])
-        if (process.stdout.isTTY && !process.env.SSH_CONNECTION) await (await import('./login.js')).openUrl(url)
+        if ((process.stdout.isTTY || SHELL_TTY) && !process.env.SSH_CONNECTION) await (await import('./login.js')).openUrl(url)
         console.log(url)
         return 0
       }
