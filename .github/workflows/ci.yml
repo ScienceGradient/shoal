@@ -22,7 +22,8 @@ jobs:
         # 20 is the oldest Node.js the command runs on (cli/package.json, engines)
         node: ["20", "22"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows' install test starts Windows PowerShell and npm pack, which take minutes there
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: cli
