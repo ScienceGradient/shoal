@@ -10,9 +10,9 @@
 use crate::link;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use shoal_base::env::{
-    isolate_child_process_group, terminate_child_tree, wait_child_output, CommandDeadline,
-};
+#[cfg(not(target_os = "windows"))]
+use shoal_base::env::isolate_child_process_group;
+use shoal_base::env::{terminate_child_tree, wait_child_output, CommandDeadline};
 use shoal_core::{say, terminal};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -1174,6 +1174,8 @@ esac
 mod tests {
     use super::*;
     use serde_json::json;
+    // the tests that wait on a stand-in for the command are POSIX's (`testing`)
+    #[cfg(unix)]
     use std::time::Instant;
 
     /// The contract's sample of `status --json`.

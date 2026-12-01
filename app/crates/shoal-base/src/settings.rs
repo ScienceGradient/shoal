@@ -363,11 +363,9 @@ impl AppSettings {
     }
 
     fn settings_path() -> Option<PathBuf> {
-        // This crate's own tests never read or write the file in the real home
+        // This crate's own tests never read or write the file in the real home: none without a home of their own
         #[cfg(test)]
-        if std::env::var_os("SHOAL_WORKBENCH_TEST_HOME").is_none() {
-            return None;
-        }
+        std::env::var_os("SHOAL_WORKBENCH_TEST_HOME")?;
         Some(
             crate::config::get_home_dir()
                 .join(".shoal-workbench")

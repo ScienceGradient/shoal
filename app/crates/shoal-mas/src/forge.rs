@@ -513,15 +513,17 @@ mod tests {
             std::env::set_var("SHOAL_SWARMFORGE", value);
         }
         let dir = found.expect("the repository's forge/");
-        // git runs a push hook only when it is executable; without that, pushes would go unchecked and unrecorded
-        #[cfg(unix)]
         for hook in ["pre-receive", "post-receive"] {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join("hooks").join(hook))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert!(mode & 0o111 != 0, "{hook} is not executable");
+            let file = dir.join("hooks").join(hook);
+            assert!(file.is_file(), "{hook} is missing");
+            // git runs a push hook only when it is executable; without that, pushes would go unchecked and
+            // unrecorded (Git for Windows runs it through its sh, by its first line)
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert!(mode & 0o111 != 0, "{hook} is not executable");
+            }
         }
     }
 

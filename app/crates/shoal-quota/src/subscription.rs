@@ -596,7 +596,7 @@ fn codex_rollouts(sessions: &Path) -> Vec<PathBuf> {
     }
     let mut files = Vec::new();
     walk(sessions, 0, &mut files);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|b| std::cmp::Reverse(b.0));
     files
         .into_iter()
         .take(CODEX_ROLLOUTS_READ)
@@ -1773,10 +1773,10 @@ mod tests {
         assert!(!reading_due(now, last, None, &[now - 15 * MIN - 1], false));
     }
 
-    fn collecting_emit() -> (
-        shoal_base::Emit,
-        Arc<Mutex<Vec<(String, serde_json::Value)>>>,
-    ) {
+    /// What was emitted, by event name, in order.
+    type Emitted = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+
+    fn collecting_emit() -> (shoal_base::Emit, Emitted) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
         let emit: shoal_base::Emit = Arc::new(move |name: &str, payload: serde_json::Value| {

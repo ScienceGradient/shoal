@@ -495,10 +495,9 @@ const MCODE_INSTALL_UNIX: &str =
 /// installation, `codex update` internally runs exactly `curl ... | sh`, without pipefail. Measured with the
 /// network down: curl fails, sh reads an empty script and exits 0, and `codex update` still prints
 /// "Update ran successfully" and exits 0. So `codex update` is not used; this command downloads to a
-/// temporary file and then runs it, so a curl failure does become a failure of the whole command. It is used
-/// only for anchored upgrades (Windows uses `CODEX_INSTALL_WINDOWS_SCRIPT`; WSL is not anchored), hence the
-/// platform gate.
-#[cfg(not(target_os = "windows"))]
+/// temporary file and then runs it, so a curl failure does become a failure of the whole command. It installs
+/// Codex wherever the POSIX commands run, WSL on a Windows host included, so it is built on every platform;
+/// anchored upgrades use it off Windows only (Windows has `CODEX_INSTALL_WINDOWS_SCRIPT`; WSL is not anchored).
 const CODEX_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://chatgpt.com/codex/install.sh -o $tmp && sh $tmp; status=$?; rm -f $tmp; exit $status'";
 
@@ -3981,12 +3980,6 @@ pub fn tool_runs_in_wsl(tool: &str) -> bool {
     }
 }
 
-/// Opens a terminal for the given provider.
-///
-/// Starts a terminal with that provider's specific settings, based on the environment variables
-/// configured for the provider. It does not check whether the provider is the currently active one: a
-/// terminal can be opened for any provider.
-
 #[cfg(test)]
 mod tests {
 
@@ -5946,7 +5939,15 @@ mod tests {
 
             let codex =
                 wsl_tool_action_shell_command("codex", ToolLifecycleAction::Install).unwrap();
-            assert_eq!(codex, "npm i -g @openai/codex@latest");
+            assert_eq!(
+                codex,
+                format!(
+                    "CODEX_NON_INTERACTIVE=1 {CODEX_INSTALL_UNIX} || {}",
+                    npm_install_command_for("codex").unwrap()
+                ),
+                "WSL codex install should prefer OpenAI's installer with npm fallback"
+            );
+            assert!(!codex.contains("| sh"));
 
             let grok = wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
             assert!(
