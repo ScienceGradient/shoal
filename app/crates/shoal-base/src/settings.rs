@@ -54,7 +54,11 @@ pub struct VisibleApps {
     // The clients the old app did not know: written only once hidden, so a file the old app wrote goes back as it came
     #[serde(default = "default_true", skip_serializing_if = "shown")]
     pub copilot: bool,
-    #[serde(rename = "qwen-code", default = "default_true", skip_serializing_if = "shown")]
+    #[serde(
+        rename = "qwen-code",
+        default = "default_true",
+        skip_serializing_if = "shown"
+    )]
     pub qwen_code: bool,
     #[serde(default = "default_true", skip_serializing_if = "shown")]
     pub cursor: bool,
@@ -517,7 +521,9 @@ fn parse_settings_lenient(content: &str) -> (AppSettings, bool) {
         .into_iter::<serde_json::Value>()
         .next();
     let Some(Ok(serde_json::Value::Object(map))) = first else {
-        log::warn!("The settings file is not a JSON object; the defaults are used this time: {err}");
+        log::warn!(
+            "The settings file is not a JSON object; the defaults are used this time: {err}"
+        );
         return (AppSettings::default(), true);
     };
 
@@ -533,7 +539,9 @@ fn parse_settings_lenient(content: &str) -> (AppSettings, bool) {
             dropped.push(key);
         }
     }
-    log::warn!("The settings file has invalid fields; {dropped:?} left out, the rest read as usual: {err}");
+    log::warn!(
+        "The settings file has invalid fields; {dropped:?} left out, the rest read as usual: {err}"
+    );
     let settings = serde_json::from_value(serde_json::Value::Object(kept)).unwrap_or_default();
     (settings, true)
 }
@@ -1076,16 +1084,25 @@ mod tests {
 
         assert!(visible.claude_desktop);
         // clients the old app did not know are shown until a person hides them
-        assert!(visible.is_visible(&AppType::Copilot) && visible.is_visible(&AppType::QwenCode) && visible.is_visible(&AppType::Cursor));
+        assert!(
+            visible.is_visible(&AppType::Copilot)
+                && visible.is_visible(&AppType::QwenCode)
+                && visible.is_visible(&AppType::Cursor)
+        );
     }
 
     #[test]
     fn hiding_one_of_the_clients_the_old_app_did_not_know_is_kept() {
-        let visible: VisibleApps = serde_json::from_value(serde_json::json!({ "copilot": false, "qwen-code": false, "cursor": true }))
-            .expect("visible apps");
+        let visible: VisibleApps = serde_json::from_value(
+            serde_json::json!({ "copilot": false, "qwen-code": false, "cursor": true }),
+        )
+        .expect("visible apps");
         assert!(!visible.is_visible(&AppType::Copilot) && !visible.is_visible(&AppType::QwenCode));
         let written = serde_json::to_value(&visible).unwrap();
-        assert_eq!((written["copilot"].clone(), written["qwen-code"].clone()), (serde_json::json!(false), serde_json::json!(false)));
+        assert_eq!(
+            (written["copilot"].clone(), written["qwen-code"].clone()),
+            (serde_json::json!(false), serde_json::json!(false))
+        );
     }
 
     #[test]
@@ -1326,7 +1343,10 @@ mod tests {
         fs::write(&path, serde_json::to_string_pretty(&old).unwrap()).expect("write");
 
         let loaded = load_settings_from_path(&path);
-        assert!(!loaded.lossy, "nothing in the old app's file is invalid here");
+        assert!(
+            !loaded.lossy,
+            "nothing in the old app's file is invalid here"
+        );
         let settings = loaded.settings;
         assert!(!settings.minimize_to_tray_on_close);
         assert!(settings.launch_on_startup && settings.silent_startup);

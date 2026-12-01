@@ -2096,10 +2096,7 @@ printf '#!/bin/sh\nn="%s"\nexec "$n" "%s" "$@"\n' "$0" "$1" > "$HOME/.shoal/bin/
         assert_eq!(local.asking.map(|a| a.code), Some(Some("G8NM-VPD5".into())));
         let elsewhere = at("https://shoal.club").status(true);
         assert!(elsewhere.installed && !elsewhere.here);
-        assert_eq!(
-            elsewhere.site.as_deref(),
-            Some("https://shoal.example")
-        );
+        assert_eq!(elsewhere.site.as_deref(), Some("https://shoal.example"));
         // the two changes its person makes at a terminal: a terminal of their own running the command with just
         // those words, made and not started
         let switch = kit.switch_launch("allow-writes").unwrap();
