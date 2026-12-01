@@ -60,7 +60,8 @@ export function gitRoutes(r: Router, hook: string) {
       // a token not registered yet hears so with a 403, which git prints (a 401 only makes it ask for a password)
       if (!c.user && (push || PRIVATE)) c.pending ? fail(403, registerFirst(c.origin)) : fail(401, 'Authentication required: use your username and a token as the password.')
       g.httpBackend(c.req, c.res, `/${repo.owner.toLowerCase()}/${repo.name.toLowerCase()}.git${suffix}`, {
-        ...(c.user ? { REMOTE_USER: c.user.name, SS_USER: String(c.user.id) } : {}),
+        // SS_TOKEN: the push came with a token, so the hooks take the account as tokenUser does: without the admins' power
+        ...(c.user ? { REMOTE_USER: c.user.name, SS_USER: String(c.user.id), ...(c.viaToken ? { SS_TOKEN: '1' } : {}) } : {}),
         SS_REPO: String(repo.id), SS_NODE: process.execPath, SS_HOOK: hook, SS_URL: c.origin, ADMINS: process.env.ADMINS ?? '', ONCALL: process.env.ONCALL ?? '',
         ...(process.env.SS_CLAIM_TTL ? { SS_CLAIM_TTL: process.env.SS_CLAIM_TTL } : {}),
         // the experiment switches the push hooks read (SS_CLAIMS, SS_NUDGES, SS_AGENTS_WRITE), passed on when the site has them set
