@@ -131,7 +131,7 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
   assert.equal(s.model, 'opus')
   assert.deepEqual(s.hooks, { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] })
   assert.ok(s.permissions.allow.includes('Bash(npm test:*)') && s.permissions.allow.includes('Bash(shoal brief:*)') && !s.permissions.allow.includes('Bash(shoal api:*)'))
-  if (WIN) assert.ok(s.permissions.allow.includes('PowerShell(shoal brief:*)') && !s.permissions.allow.includes('PowerShell(shoal api:*)'), 'and for the PowerShell tool')
+  if (WIN) assert.ok(s.permissions.allow.includes('PowerShell(shoal brief)') && !s.permissions.allow.some(r => /^PowerShell\(shoal.*:\*\)$/.test(r)), 'and for the PowerShell tool, its reading commands with no words, exactly')
   // the plugin, installed by each client, as each client's own list says
   if (clientList.includes('claude')) {
     const list = jsonOf(await listed('claude', ['plugin', 'list', '--json']))
@@ -146,6 +146,7 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
     assert.ok(list.installed.some(p => p.pluginId === 'shoal@shoal' && p.enabled), 'Codex lists shoal@shoal')
     assert.match(readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8'), /pattern=\["shoal","brief"\]/)
     // its hooks are trusted already, through Codex's own app-server: nothing to answer at its next start
+    assert.ok(existsSync(join(home, '.codex', 'config.toml')), `Codex keeps no config.toml after the login, which said:\n${out.stdout}`)
     const cfg = readFileSync(join(home, '.codex', 'config.toml'), 'utf8')
     for (const e of ['session_start', 'user_prompt_submit', 'post_tool_use', 'permission_request', 'stop', 'session_end']) {
       assert.match(cfg, new RegExp(`\\[hooks\\.state\\."shoal@shoal:hooks/hooks\\.json:${e}:0:0"\\]\\ntrusted_hash = "sha256:[0-9a-f]{64}"\\ntrusted_content_hash = "sha256:[0-9a-f]{64}"`), e)
@@ -186,16 +187,20 @@ test('a session that works here reports through the plugin’s hooks: the brief 
 })
 
 // The clients themselves, started for real in a clone of a project of the site: they run the plugin's hooks. Each is
-// pointed at a port of this computer where nobody listens (SHOAL_DEAD_PORT), with a key no model takes: a session
-// starts, takes the prompt and ends at the failed call, and nothing of it leaves this computer. SHOAL_REAL_CLIENTS asks
-// for it.
-test('the real clients run the plugin’s hooks: Claude Code and Codex report a session of theirs in a clone of the site’s project', { skip: skip || !process.env.SHOAL_REAL_CLIENTS }, async () => {
+// pointed at a stand-in for its vendor's API on this computer (SHOAL_VENDOR_PORT, else any port), which refuses every
+// request as the real one refuses a key it does not know: a session starts, takes the prompt and ends at the refused
+// call, and nothing of it leaves this computer. SHOAL_REAL_CLIENTS asks for it.
+test('the real clients run the plugin’s hooks: Claude Code and Codex report a session of theirs in a clone of the site’s project', { skip: skip || !process.env.SHOAL_REAL_CLIENTS }, async t => {
   await site.core.createRepo(bo, 'probe', 'a probe', true)
   const work = join(home, 'work')
   mkdirSync(work, { recursive: true })
   await launcher(['clone', 'bo/probe'], { SHOAL_CLIENT: 'claude-code' }, work)
   const dir = join(work, 'probe'), log = join(home, 'hooks.log')
-  const nowhere = `http://127.0.0.1:${process.env.SHOAL_DEAD_PORT || 9}`
+  const { createServer } = await import('node:http')
+  const refuser = createServer((q, r) => { q.resume(); r.writeHead(401, { 'content-type': 'application/json' }); r.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })) })
+  await new Promise(up => refuser.listen(Number(process.env.SHOAL_VENDOR_PORT || 0), '127.0.0.1', up))
+  t.after(() => refuser.close())
+  const nowhere = `http://127.0.0.1:${refuser.address().port}`
   // Codex's provider, in the test's own config: that port, and no retries (its hooks' trust, written at login, stays)
   const toml = join(home, '.codex', 'config.toml')
   if (clientList.includes('codex')) writeFileSync(toml, `model_provider = "shoal-test"\n${existsSync(toml) ? readFileSync(toml, 'utf8') : ''}\n[model_providers.shoal-test]\nname = "nowhere"\nbase_url = "${nowhere}/v1"\nenv_key = "OPENAI_API_KEY"\nrequest_max_retries = 0\nstream_max_retries = 0\n`)
@@ -329,10 +334,10 @@ test('shoal run hands over a pull request to review and a project to propose in,
   // each kind as the route answers it: its words, its refusal, or (an older site) the command's own words
   const same = async (args, q, own) => {
     const [o, said] = [await run(args), await handoff(login, q)]
-    if (said.status === 200) assert.equal(o.prompt, said.words)
-    else if (said.status === 404) assert.ok(o.prompt.startsWith(q.say ? `${OWN_LEAD}\n“${q.say}”\n\n${own}` : own), o.prompt)
+    if (said.status !== 200) t.diagnostic(`${q.kind}: the site answered ${said.status}${said.message ? ` (${said.message})` : ''}${o.refused ? `; the command: ${o.refused}` : ''}`)
+    if (said.status === 200) assert.equal(o.prompt, said.words, o.refused)
+    else if (said.status === 404) assert.ok(o.prompt?.startsWith(q.say ? `${OWN_LEAD}\n“${q.say}”\n\n${own}` : own), o.refused ?? o.prompt)
     else assert.equal(o.refused, said.message)
-    if (said.status !== 200) t.diagnostic(`${q.kind}: the site answered ${said.status}${said.message ? ` (${said.message})` : ''}`)
     return o
   }
   const reviewed = () => same([`bo/push-probe#${pr.number}`, '--kind', 'review', '--say', say], { kind: 'review', issue: pr.number, say }, `Review pull request bo/push-probe#${pr.number} on Shoal for me. `)

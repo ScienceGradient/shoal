@@ -76,7 +76,7 @@ function hooksFor(client) {
 
 // What a session on Windows has to know of its shells: in PowerShell and cmd `shoal` is a batch file, which Windows
 // hands its words through cmd.exe.
-const ON_WINDOWS = '**On Windows**, in PowerShell and cmd `shoal` is a batch file, and Windows changes words on their way to it: a `"` inside a word is dropped, `%NAME%` is replaced, and a line break ends the command there. So a line or a body with any of those in it goes from a file you write first: `shoal report --text-file <file>`, `shoal api POST <path> --body-file <file>` (JSON), or one value as `key=@<file>`. In PowerShell, “ and ” end a string as `"` does: quote with `\'`. Your Bash tool, where you have one (Git Bash), passes words as written.\n\n'
+const ON_WINDOWS = '**On Windows**, in PowerShell and cmd `shoal` is a batch file, and Windows hands its words to cmd.exe on the way: a `"` inside a word is dropped, `%NAME%` is replaced, `&` `|` `<` `>` are cmd.exe\'s own, and a line break ends the command there. So run the `shoal` commands that take words with your Bash tool where it is Git Bash, which passes words as written (in PowerShell your client asks your person before each of them), and put a line or a body with any of those characters in a file you write first: `shoal report --text-file <file>`, `shoal api POST <path> --body-file <file>` (JSON), or one value as `key=@<file>`. In PowerShell, “ and ” end a string as `"` does: quote with `\'`.\n\n'
 // (the package's own text with LF line ends, however a checkout of it ended them)
 const fill = text => text.replace(/\r\n/g, '\n').replaceAll('{{site}}', site()).replaceAll('{{version}}', VERSION).replace('{{windows}}\n', WINDOWS ? ON_WINDOWS : '')
 // The skill is this package's own: the commands, and that the site is reached through them. The site's guide (its
@@ -99,7 +99,7 @@ export function writePlugin(client, guide = null, hooks = true) {
   // command of that name instead, and this one ends "start nothing until I say so" (a session handed a task bound it,
   // asked for its skill, got these words and stopped).
   // the command may run `shoal brief` and `shoal status` unasked, with whichever shell tool runs them (claudeRules)
-  const tools = claudeTools().flatMap(t => [`${t}(shoal brief:*)`, `${t}(shoal status:*)`]).join(', ')
+  const tools = claudeTools().flatMap(t => toolRules(t, false, ['brief', 'status'])).join(', ')
   if (client === 'claude-code') write(join(p, 'commands', 'brief.md'), fill(readFileSync(join(PACKAGE, 'command.md'), 'utf8')).replace('{{tools}}', tools))
   return root
 }
@@ -239,16 +239,36 @@ export function claudeTools() {
   return WINDOWS && !guarded ? ['Bash', 'PowerShell'] : ['Bash']
 }
 
+/** Whether Claude Code's Bash tool here is Git Bash, as it is where Git for Windows is installed (else it runs its
+ * commands in PowerShell): Git for Windows' bash.exe beside its git, or the one CLAUDE_CODE_GIT_BASH_PATH names. */
+function gitBash() {
+  const named = process.env.CLAUDE_CODE_GIT_BASH_PATH
+  if (named) return exists(named)
+  const git = which('git')
+  return !!git && ['..', join('..', '..')].some(up => exists(join(git, '..', up, 'bin', 'bash.exe')))
+}
+/** Whether cmd.exe stands between one of Claude Code's shell tools and `shoal`: on Windows in PowerShell, where `shoal`
+ * is a batch file whose words Windows hands to cmd.exe (which reads & | < > and %VAR% in them as its own), and in the
+ * Bash tool where that is no Git Bash. Elsewhere, and in Git Bash, `shoal` starts Node.js with the words as given. */
+export const cmdBetween = tool => WINDOWS && (tool === 'PowerShell' || !gitBash())
+// The reading commands that take no words. Where cmd.exe reads `shoal`'s words, a rule that lets words through would
+// let them through to cmd.exe too, so there Shoal's rules allow these alone, each exactly as written.
+export const BARE = ['brief', 'status', 'guide', 'tasks', 'push', 'fetch', 'help', '--help', '--version']
+/** The rules Shoal gives a shell tool: its reading commands (or all of them, `wide`), or where cmd.exe reads the words,
+ * the reading commands with none. */
+export const toolRules = (tool, wide = false, reads = READS) => (cmdBetween(tool) ? BARE.filter(x => reads.includes(x)).map(x => `${tool}(shoal ${x})`)
+  : wide ? [`${tool}(shoal:*)`] : reads.map(x => `${tool}(shoal ${x}:*)`))
+
 /** Claude Code's rules: `shoal`'s reading commands unasked (or all of them, with --allow-writes); the person's own stay. */
 export function claudeRules(on, wide = false) {
   const tools = claudeTools()
   // the skill itself too: a plugin's skill is a tool call of its own (Skill shoal:shoal), which Claude Code asks for
   const SKILLS = ['Skill(shoal:shoal)', 'Skill(shoal)']
-  const ours = r => /^(Bash|PowerShell)\(shoal( [a-z-]+( GET)?)?:\*\)$/.test(String(r)) || SKILLS.includes(String(r))
+  const ours = r => /^(Bash|PowerShell)\(shoal( [a-z-]+( GET)?)?(:\*)?\)$/.test(String(r)) || SKILLS.includes(String(r))
   return edit(join(CLAUDE_HOME, 'settings.json'), d => {
     const p = d.permissions && typeof d.permissions === 'object' ? d.permissions : {}
     const allow = (p.allow || []).filter(r => !ours(r))
-    if (on) allow.push(...SKILLS, ...(wide ? tools.map(t => `${t}(shoal:*)`) : tools.flatMap(t => READS.map(x => `${t}(shoal ${x}:*)`))))
+    if (on) allow.push(...SKILLS, ...tools.flatMap(t => toolRules(t, wide)))
     if (allow.length) p.allow = allow; else delete p.allow
     if (Object.keys(p).length) d.permissions = p; else delete d.permissions
   }, on)

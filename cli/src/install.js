@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { accessSync, constants, cpSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DIR, HOME, SCRIPT, VERSION, WINDOWS, exists, near, nodePath, ownHome, patiently, read, remove, write } from './home.js'
+import { DIR, HOME, SCRIPT, VERSION, WINDOWS, exists, near, nodePath, ownHome, patiently, read, remove, save, write } from './home.js'
 import { LAUNCHER, which } from './clients.js'
 import * as win from './windows.js'
 
@@ -38,6 +38,9 @@ export function installSelf() {
   if (was && was !== VERSION) write(join(DIR, 'cli', '.previous'), was + '\n') // kept, so a bad update can go back
   if (WINDOWS) writeLaunchers(dirname(LAUNCHER), node)
   else write(LAUNCHER, `#!/bin/sh\n# Shoal's command: the CLI in ${near(dirname(dirname(SCRIPT)))}, run by the Node.js it was installed with, or the one on PATH.\nn="${node}"\n[ -x "$n" ] || n=node\nexec "$n" "${SCRIPT}" "$@"\n`, 0o755)
+  // for a program that starts the command (the desktop app): what the launchers start, by full paths, so that it starts
+  // that itself and no shell or batch file reads the words it passes (on Windows shoal.cmd names them as cmd.exe reads them)
+  save(join(dirname(LAUNCHER), 'shoal.json'), { node, entry: SCRIPT, version: VERSION })
   const versions = (() => { try { return readdirSync(join(DIR, 'cli')) } catch { return [] } })()
   const keep = new Set([VERSION, read(join(DIR, 'cli', '.previous')).trim()])
   for (const v of versions) if (!keep.has(v) && v !== '.previous') remove(join(DIR, 'cli', v))

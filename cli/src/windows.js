@@ -98,8 +98,9 @@ try {
 const LINKS = 'HKCU\\Software\\Classes\\shoal'
 /** The command Windows runs for a shoal:// link, as the user's registry has it: '' where none is registered. */
 export const linkCommandLine = () => regValue(`${LINKS}\\shell\\open\\command`, '')?.data || ''
-/** Whether this command's own handler is the one registered (the desktop app's is another program). */
-export const ownLink = () => /\bopen-url\b/i.test(linkCommandLine())
+/** Whether this command's own handler is the one registered (the desktop app's is another program): Node.js with this
+ * command's script and `open-url`, as registerLink writes it. */
+export const ownLink = () => /[\\/]bin[\\/]shoal\.js" open-url "%1"$/i.test(linkCommandLine())
 
 /** Register this command's handler: Node.js itself, with the script and the link as its words. Windows puts the link
  * in place of %1, and no shell reads that line. */

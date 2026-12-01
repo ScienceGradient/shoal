@@ -63,8 +63,9 @@ test('the plugin a client gets: its own events, this computer’s shoal by its f
   assert.deepEqual(h.Stop[0].hooks.map(x => [words(x), x.asyncRewake ?? false]), [['hook Stop claude-code', false], ['listen claude-code', true]])
   assert.match(readFileSync(join(p, 'shoal', 'skills', 'shoal', 'SKILL.md'), 'utf8'), /^---\nname: shoal\n/)
   assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), /shoal brief/)
-  // /shoal:brief runs its two commands unasked with each shell tool Claude Code has here (PowerShell's on Windows too)
-  assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), WIN ? /\nallowed-tools: Bash\(shoal brief:\*\), Bash\(shoal status:\*\), PowerShell\(shoal brief:\*\), PowerShell\(shoal status:\*\)\n/ : /\nallowed-tools: Bash\(shoal brief:\*\), Bash\(shoal status:\*\)\n/)
+  // /shoal:brief runs its two commands unasked with each shell tool Claude Code has here: on Windows PowerShell's too,
+  // where they are allowed exactly as written (cmd.exe would read any words after them)
+  assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), WIN ? /\nallowed-tools: Bash\(shoal brief:\*\), Bash\(shoal status:\*\), PowerShell\(shoal brief\), PowerShell\(shoal status\)\n/ : /\nallowed-tools: Bash\(shoal brief:\*\), Bash\(shoal status:\*\)\n/)
   // only Windows' sessions read what Windows' shells do to their words
   assert.equal(/\*\*On Windows\*\*/.test(readFileSync(join(p, 'shoal', 'skills', 'shoal', 'SKILL.md'), 'utf8')), WIN)
   // no command shares the skill's name: Claude Code would hand a model asking for the skill the command instead
@@ -100,6 +101,21 @@ test('the leave to read is Shoal’s alone to add and take out: the person’s o
   assert.ok(s.permissions.allow.includes('Bash(npm test:*)') && !s.permissions.allow.includes('Bash(shoal:*)'))
   assert.deepEqual(s.permissions.deny, ['Bash(rm:*)'])
   assert.ok(readFileSync(settings, 'utf8').includes('\r\n'), 'its lines end as they did')
+  if (WIN) {
+    // a Bash rule of the person's that denies something keeps PowerShell off (no rule of Shoal's names it); without one,
+    // PowerShell's `shoal` is a batch file, whose words cmd.exe reads: there the reading commands that take no words,
+    // each exactly, and nothing that lets words through, not even with --allow-writes
+    assert.ok(!s.permissions.allow.some(r => /^PowerShell\(/.test(r)), JSON.stringify(s.permissions.allow))
+    const theirs = readFileSync(settings, 'utf8')
+    writeFileSync(settings, '{}')
+    clients.claudeRules(true)
+    const open = read(settings).permissions.allow
+    assert.ok(open.includes('PowerShell(shoal brief)') && open.includes('PowerShell(shoal push)') && open.includes('Bash(shoal report:*)'), JSON.stringify(open))
+    assert.ok(!open.some(r => /^PowerShell\(shoal.*:\*\)$/.test(r)), JSON.stringify(open))
+    clients.claudeRules(true, true)
+    assert.ok(!read(settings).permissions.allow.includes('PowerShell(shoal:*)'), 'not even with --allow-writes')
+    writeFileSync(settings, theirs)
+  }
   clients.claudeRules(true, true)
   assert.ok(read(settings).permissions.allow.includes('Bash(shoal:*)') && !read(settings).permissions.allow.includes('Bash(shoal brief:*)'))
   clients.claudeRules(false)
@@ -873,6 +889,7 @@ test('what the command installs runs with the Node.js the command ran with, by i
   const launcher = join(pc.home, '.shoal', 'bin', 'shoal')
   const ran = (cmd, args, input = '', more = {}) => execFileSync(cmd, args, { env: { ...pc.env, ...more }, input, encoding: 'utf8' })
   assert.ok(readFileSync(launcher, 'utf8').includes(`\nn="${process.execPath}"\n`), 'the launcher names this Node.js')
+  assert.deepEqual(read(join(pc.home, '.shoal', 'bin', 'shoal.json')), { node: process.execPath, entry: own('../bin/shoal.js'), version }, 'and shoal.json beside it, for a program that starts the command itself')
   assert.equal(ran(launcher, ['--version']), version + '\n')
   // where terminals and a client's own commands find `shoal` (/shoal:brief runs `shoal brief`): a link to that launcher
   assert.equal(readlinkSync(join(pc.home, '.local', 'bin', 'shoal')), launcher)
@@ -905,8 +922,10 @@ test('on Windows what the command installs starts this Node.js through no batch 
   const ran = (file, args, input = '', more = {}) => execFileSync(file, args, { env: { ...env, ...more }, input, encoding: 'utf8' })
   // a batch file as cmd.exe runs it for a terminal: its path and words quoted, the whole line once more (/s)
   const viaCmd = (file, args) => execFileSync(process.env.ComSpec, ['/d', '/s', '/c', `"${[file, ...args].map(a => `"${a}"`).join(' ')}"`], { env, encoding: 'utf8', windowsVerbatimArguments: true })
-  // shoal.cmd is read by cmd.exe in the console's code page: ASCII alone, whatever the paths in it
+  // shoal.cmd is read by cmd.exe in the console's code page: ASCII alone, whatever the paths in it; a program (the app)
+  // reads the full paths of what it starts from shoal.json beside it, and starts that itself
   assert.match(readFileSync(cmd, 'latin1'), /^[\x00-\x7f]*$/)
+  assert.deepEqual(read(join(bin, 'shoal.json')), { node: process.execPath, entry: own('../bin/shoal.js'), version: VERSION })
   assert.equal(viaCmd(cmd, ['--version']), VERSION + '\n')
   // PowerShell, as a person opens it (scripts off): `shoal` is the .cmd, never the Git Bash launcher beside it; and the
   // line Codex runs for a hook, which PowerShell reads as well as cmd.exe does
