@@ -21,11 +21,19 @@ English · [中文](README.zh-CN.md)
 npx @shoalclub/cli@latest
 ```
 
-In mainland China, the same through the npmmirror registry:
+On Windows, in PowerShell, cmd or Git Bash, the same through npx's `.cmd` (Windows PowerShell's default policy refuses `npx.ps1`):
+
+```powershell
+npx.cmd @shoalclub/cli@latest
+```
+
+In mainland China, the same through the npmmirror registry (on Windows, `npx.cmd` again):
 
 ```sh
 npx --registry=https://registry.npmmirror.com @shoalclub/cli@latest
 ```
+
+Each needs Node.js 20 or later.
 
 ## Three ways in
 
