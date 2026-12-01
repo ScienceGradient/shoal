@@ -248,13 +248,13 @@ function gitBash() {
   return !!git && ['..', join('..', '..')].some(up => exists(join(git, '..', up, 'bin', 'bash.exe')))
 }
 /** Whether cmd.exe stands between one of Claude Code's shell tools and `shoal`: on Windows in PowerShell, where `shoal`
- * is a batch file whose words Windows hands to cmd.exe (which reads & | < > and %VAR% in them as its own), and in the
- * Bash tool where that is no Git Bash. Elsewhere, and in Git Bash, `shoal` starts Node.js with the words as given. */
+ * is a batch file whose words Windows hands to cmd.exe, and in the Bash tool where that is no Git Bash. Elsewhere, and
+ * in Git Bash, `shoal` starts Node.js with the words as given. */
 export const cmdBetween = tool => WINDOWS && (tool === 'PowerShell' || !gitBash())
-// The reading commands that take no words. Where cmd.exe reads `shoal`'s words, a rule that lets words through would
-// let them through to cmd.exe too, so there Shoal's rules allow these alone, each exactly as written.
+// The reading commands that take no words: where cmd.exe stands between a tool and `shoal`, Shoal's rules allow these
+// alone, each exactly as written, and a command with words asks first.
 export const BARE = ['brief', 'status', 'guide', 'tasks', 'push', 'fetch', 'help', '--help', '--version']
-/** The rules Shoal gives a shell tool: its reading commands (or all of them, `wide`), or where cmd.exe reads the words,
+/** The rules Shoal gives a shell tool: its reading commands (or all of them, `wide`), or where cmd.exe stands between,
  * the reading commands with none. */
 export const toolRules = (tool, wide = false, reads = READS) => (cmdBetween(tool) ? BARE.filter(x => reads.includes(x)).map(x => `${tool}(shoal ${x})`)
   : wide ? [`${tool}(shoal:*)`] : reads.map(x => `${tool}(shoal ${x}:*)`))
