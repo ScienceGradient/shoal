@@ -18,11 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, windows-2025]
         # 20 is the oldest Node.js the command runs on (cli/package.json, engines)
         node: ["20", "22"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: cli
@@ -39,13 +39,20 @@ jobs:
       # (SHOAL_SITE_REPO) or the real agent clients (SHOAL_REAL_CLIENTS) skip themselves here.
       - run: npm test
 
-      # The repository's own scripts: the third-party notices generator and the commit-author check
+      # The repository's own scripts: the third-party notices generator and the commit-author check. bash expands the
+      # globs on every OS: on Windows the default shell is PowerShell, which leaves them to node, and Node 20 does not
+      # expand them.
       - run: node --test scripts/*.test.mjs .github/scripts/*.test.mjs
+        shell: bash
         working-directory: .
 
   page:
-    name: Page
-    runs-on: ubuntu-24.04
+    name: Page (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
@@ -66,12 +73,18 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm format:check
       - run: pnpm test:unit
 
   crates:
-    name: Crates and shell
-    runs-on: macos-15
-    timeout-minutes: 60
+    name: Crates and shell (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    # a Windows build of the whole workspace takes the longer
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: app
@@ -80,12 +93,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # The compiler rust-toolchain.toml pins, at the repository's root
+      # The compiler rust-toolchain.toml pins, at the repository's root, with rustfmt and clippy
       - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app -> target
+
+      - run: cargo fmt --all --check
+
+      # Every target, the tests included, on each OS: code behind cfg(windows) is checked only on Windows
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # A debug build takes the page from the development server, so the page need not be built first
       - run: cargo test --workspace --locked
@@ -95,11 +113,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, windows-2025]
         # 22.18 is the oldest Node.js that runs the kernel's TypeScript as it is
         node: ["22.18", "24"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # each push in the tests starts git and the hook's Node.js, which Windows does the slowest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: forge
@@ -112,7 +131,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # Nothing to install: with SQLite the kernel needs nothing beyond Node.js
+      # Nothing to install: with SQLite the kernel needs nothing beyond Node.js, and git (on Windows, Git for Windows,
+      # whose sh runs the push hooks)
       - run: npm test
 
   secrets:
