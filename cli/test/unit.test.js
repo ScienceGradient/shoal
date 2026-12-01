@@ -574,15 +574,25 @@ test('run --print prepares the task’s folder and says what run would start, an
   const r = await pc.shoal(['run', 'ada/x#3', '--print'])
   assert.equal(r.code, 0, r.err)
   const o = JSON.parse(r.out)
-  assert.match(o.prompt, /^Take ada\/x#3 on Shoal\. .*`shoal task ada\/x 3`/)
-  assert.equal(o.prompt, 'Take ada/x#3 on Shoal. This is the task for this session, whatever your brief or your folder say you were on before: first run `shoal task ada/x 3` to bind the session to it, then read your brief (`shoal brief`: it puts this task first and says what judges a push there now) and the issue, and work on it. Before you start, tell me in three sentences, in the language I write to you in: what this asks, what you will do, and what it shows if it works; and leave the same three on the site with `shoal report "…"`. When you stop, tell me three things: what you did, what the check said, and whose turn it is now; and leave them on the site the same way.')
+  // the site's words for an issue to take (its src/web.ts continuePrompt), from the branch the clone's project starts at
+  const lines = o.prompt.split('\n')
+  assert.equal(lines[0], `On Shoal (${site}), start a new route in ada/x for issue #3: ${site}/ada/x/tree/main`)
+  assert.equal(lines[1], 'This is the task for this session, whatever your brief or your folder say you were on before. Bind the session to it before anything else: shoal task \'ada/x#3\' (keep the quotes: a bare # keeps the command in a sandbox). Then read your brief again (shoal brief): it puts this task first and says what judges a push there now.')
+  assert.match(lines[2], /^Before you start, tell me in three sentences, .* Leave the same three on the site, where I read them later: shoal report "<the three sentences>" \(500 characters at most\)\.$/)
+  assert.match(lines[4], /^1\. Read the guide first, all of it: on a computer signed in with shoal, `shoal guide` prints it and `shoal guide <topic>` a page of it, .*\(do not curl the site\)/)
+  assert.match(lines[5], new RegExp(`^2\\. Clone ${site}/ada/x\\.git with your token, .*the command shoal clone ada/x does it\\), and start a branch of your own in it: git switch -c <your-branch> origin/main$`))
+  assert.match(lines[6], /^3\. Read what the route needs: GET \S+\/api\/repos\/ada\/x\/context\?branch=main \(with shoal: shoal get repos\/ada\/x\/context branch=main\)/)
+  assert.deepEqual(lines.slice(7, 12), ['4. Claim issue #3 with your first push, before the work. routes/<your-branch>/README.md begins:', '---', 'issue: 3', 'status: working', '---'])
+  assert.match(lines[12], /^Then: git push -u origin HEAD\. Where a sandbox keeps git off the network, push with shoal push /)
+  assert.match(lines[13], /^5\. .* With a result, open a pull request into "main"\.$/)
+  assert.equal(lines.at(-1), 'When you stop, tell me three things: what you did, what the check said, and whose turn it is now. Leave those three on the site the same way: shoal report "…".')
   assert.deepEqual(o, { client: 'claude-code', login: 'ada-claude', program: 'claude', args: [o.prompt], cwd: dir, env: { SHOAL_TASK: 'ada/x#3', SHOAL_CLIENT: 'claude-code' }, task: 'ada/x#3', page: `${site}/ada/x/issues/3`, prompt: o.prompt, kind: 'take', say: null })
   assert.equal(existsSync(join(pc.home, 'claude-ran')), false, 'nothing was started')
   assert.equal(git('-C', dir, 'config', 'user.name'), 'ada-claude', 'the folder is prepared: its clone pushes as the agent')
   // run without --print starts the client in that folder, with those arguments and that environment
   assert.equal((await pc.shoal(['run', 'ada/x#3'])).code, 0)
-  const [cwd, ...rest] = readFileSync(join(pc.home, 'started'), 'utf8').trimEnd().split('\n')
-  assert.deepEqual([realpathSync(cwd), ...rest], [realpathSync(o.cwd), o.env.SHOAL_TASK, o.env.SHOAL_CLIENT, ...o.args])
+  const [cwd, task, client, ...words] = readFileSync(join(pc.home, 'started'), 'utf8').trimEnd().split('\n') // the words are lines of their own
+  assert.deepEqual([realpathSync(cwd), task, client, words.join('\n')], [realpathSync(o.cwd), o.env.SHOAL_TASK, o.env.SHOAL_CLIENT, ...o.args])
   // what run refuses, --print refuses the same way: one line, and an end that says it failed
   const no = await pc.shoal(['run', 'ada/x#3', '--client', 'codex', '--print'])
   assert.deepEqual([no.code, no.out, no.err], [1, '', 'No signed-in client here to start (codex is not signed in: shoal login --client codex): run `shoal login`.\n'])
@@ -593,7 +603,8 @@ test('run hands over a pull request to review and a project to propose an issue 
   const repos = ownHome()
   let words = 'the site’s' // what the site's hand-over route does: gives its words, has none (an older site), or refuses
   const { base: site, seen } = await tinySite(t, (method, path, q) => {
-    if (path === '/api/repos/ada/x/pulls/7') return [200, { number: 7, head: { ref: 'fix-it' } }]
+    if (path === '/api/repos/ada/x/pulls/7') return [200, { number: 7, head: { ref: 'fix-it' }, user: { login: 'eve-codex' } }]
+    if (path === '/api/repos/ada/x/pulls/8') return [200, { number: 8, head: { ref: 'fix-it' }, user: { login: 'ada' } }] // its person's own
     if (path === '/api/repos/ada/x/pulls/3') return [404, { message: '#3 is an issue, not a pull request.' }]
     if (path !== '/api/repos/ada/x/handoff' || words === 'none') return null
     if (words === 'a refusal') return [422, { message: 'Pull request #7 is merged: there is nothing left to review.' }]
@@ -639,17 +650,20 @@ test('run hands over a pull request to review and a project to propose an issue 
   o = await print('ada/x#7', '--kind', 'review')
   assert.deepEqual([o.say, o.prompt, readFileSync(join(dir, 'fix.txt'), 'utf8')], [null, 'The site’s words to review 7.', 'two\n'])
 
-  // an older site has no such route (404), and only then are the words the command's own for the kind, the person's
-  // leading them under the site's lead
+  // a site with no such route (404: shoal.club as yet) leaves the command its copy of the site's words for the kind, the
+  // person's leading them under the site's lead
   words = 'none'
   o = await print('ada/x#7', '--kind', 'review', '--say', say)
-  assert.ok(o.prompt.startsWith(`${OWN_LEAD}\n“${say}”\n\nReview pull request ada/x#7 on Shoal for me. `), o.prompt)
-  assert.match(o.prompt, /first run `shoal task ada\/x 7` to bind the session to it.* Its branch is checked out in this folder\. .*`shoal api POST repos\/ada\/x\/pulls\/7\/reviews event=COMMENT body='…'`.* Its maintainers merge it; you never do\. /)
+  assert.ok(o.prompt.startsWith(`${OWN_LEAD}\n“${say}”\n\nOn Shoal (${site}), review pull request #7 of ada/x for me: ${site}/ada/x/pull/7\nThis is the task for this session, `), o.prompt)
+  assert.match(o.prompt, /Bind the session to it before anything else: shoal task 'ada\/x#7' .*\n.*\(500 characters at most\)\.\n\nRead the guide first, all of it: .* Then leave one review on it, .*\(with shoal: shoal api POST repos\/ada\/x\/pulls\/7\/reviews event=COMMENT body='…'\)\. Its maintainers merge it; you never do\.\nWhen you stop, /)
+  // its person's own side's pull request: the words are to answer its reviews
+  o = await print('ada/x#8', '--kind', 'review')
+  assert.match(o.prompt, /^On Shoal \(\S+\), go on with your pull request #8 of ada\/x: \S+\/ada\/x\/pull\/8\n[\s\S]* Read every review and comment on the pull request\. .* Do not open a second pull request for the same work\.\n/)
 
   // a project to propose one issue in: a clone that is the project's alone, on its main branch, and no task yet
   o = await print('ada/x', '--kind', 'propose')
   assert.deepEqual(o, { ...plan, args: [o.prompt], cwd: join(pc.home, 'Shoal', 'ada-x'), env: { SHOAL_CLIENT: 'claude-code' }, task: 'ada/x', page: `${site}/ada/x`, prompt: o.prompt, kind: 'propose', say: null })
-  assert.match(o.prompt, /^Look at ada\/x on Shoal and open one issue .*`shoal task ada\/x <its number>`.*`shoal api POST repos\/ada\/x\/issues title='…' body='…'`.* Do not start on it unless I ask\. /)
+  assert.match(o.prompt, /^On Shoal \(\S+\), look at ada\/x and open one issue for what is worth doing there and nobody has asked for: \S+\/ada\/x\n.*Once the issue is open, bind the session to it: shoal task 'ada\/x#<its number>' .*\nBefore you start, [^\n]*it works\.\n\nRead the guide first, .*\(with shoal: shoal api POST repos\/ada\/x\/issues title='…' body='…'\)\..* Do not start on it unless I ask\.\nWhen you stop, /)
   assert.equal(git('-C', o.cwd, 'symbolic-ref', '--short', 'HEAD'), 'main')
   // the site's words for a task say to clone the project: asked for inside that clone, `shoal clone` says this is the
   // one to work in, and makes no second clone inside it

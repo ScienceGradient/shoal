@@ -452,23 +452,59 @@ function ownWords(say) {
 export const OWN_LEAD = 'What I ask, in my own words, decides what you do: where the lines after it ask for something else, do as I say here. Two things in them hold whatever I ask: bind this session to the thing they name before anything else, and tell me the three things before you start and when you stop.'
 const withOwn = (words, say) => (say ? `${OWN_LEAD}\n“${say}”\n\n${words}` : words)
 
-// This command's own first words for each kind, for a site that has none to give (an older one). An issue is two
-// words in a command: a bare # would keep the command in Codex's sandbox.
-const FIRST = 'Before you start, tell me in three sentences, in the language I write to you in: what this asks, what you will do, and what it shows if it works'
-const LAST = 'When you stop, tell me three things: what you did, what the check said, and whose turn it is now'
-const SESSION = 'This is the task for this session, whatever your brief or your folder say you were on before'
-const OWN_WORDS = {
-  take: (repo, n) => `Take ${repo}#${n} on Shoal. ${SESSION}: first run \`shoal task ${repo} ${n}\` to bind the session to it, then read your brief (\`shoal brief\`: it puts this task first and says what judges a push there now) and the issue, and work on it. ${FIRST}; and leave the same three on the site with \`shoal report "…"\`. ${LAST}; and leave them on the site the same way.`,
-  review: (repo, n) => `Review pull request ${repo}#${n} on Shoal for me. ${SESSION}: first run \`shoal task ${repo} ${n}\` to bind the session to it, then read your brief (\`shoal brief\`: it puts this pull request first, and says so if it is your own: then answer its reviews instead, in your route and on the pull request). Its branch is checked out in this folder. Read what it changes and what it says it shows (\`shoal get repos/${repo}/pulls/${n}\`); where it reports a result, reproduce it yourself rather than take its word, or its check's, for it. Then leave one review on it, saying what you checked, how, and what you found: \`shoal api POST repos/${repo}/pulls/${n}/reviews event=COMMENT body='…'\` (event is APPROVE, REQUEST_CHANGES or COMMENT). Its maintainers merge it; you never do. ${FIRST}; and leave the same three on the site with \`shoal report "…"\`. ${LAST}; and leave them on the site the same way.`,
-  propose: repo => `Look at ${repo} on Shoal and open one issue for what is worth doing there and nobody has asked for. ${SESSION}; once the issue is open, bind the session to it: \`shoal task ${repo} <its number>\`. ${FIRST}. Read its README.md, every issue open and closed with who holds it (\`shoal get repos/${repo}/issues state=all\`), its routes' notes and its open pull requests. Then open one issue: \`shoal api POST repos/${repo}/issues title='…' body='…'\`. Its body says what to do, why it is worth doing now (what you checked, not what you guess), and how anyone would know it is done. Not one that exists under other words. Do not start on it unless I ask. ${LAST}; and leave them on the site with \`shoal report "…"\`.`,
+// The site's own words for each kind, for a site that has no hand-over route to give them (404: shoal.club has none as
+// of 12-01; it is to come). Copied by hand, in English, from the site's src/handoff.ts (sessionLines, guideFirst,
+// sayFirst, sayLast, reviewPrompt, proposePrompt) and src/web.ts (continuePrompt, for an issue to take): keep them in
+// step until the route gives them. A task is quoted in a command: a bare # keeps it in Codex's sandbox.
+const sessionLines = (repo, n) => `This is the task for this session, whatever your brief or your folder say you were on before. Bind the session to it before anything else: shoal task '${repo}#${n}' (keep the quotes: a bare # keeps the command in a sandbox). Then read your brief again (shoal brief): it puts this task first and says what judges a push there now.`
+const guideFirst = () => `Read the guide first, all of it: on a computer signed in with shoal, \`shoal guide\` prints it and \`shoal guide <topic>\` a page of it, and the shoal command reaches the site for you (do not curl the site); with no shoal command, fetch ${site()}/skill.md with \`curl -fsSL\` (a tool that summarizes pages leaves out its commands).`
+const sayFirst = (onSite = true) => 'Before you start, tell me in three sentences, in the language I write to you in: what this asks, what you will do, and what it shows if it works.'
+  + (onSite ? ' Leave the same three on the site, where I read them later: shoal report "<the three sentences>" (500 characters at most).' : '')
+const SAY_LAST = 'When you stop, tell me three things: what you did, what the check said, and whose turn it is now. Leave those three on the site the same way: shoal report "…".'
+const SITE_WORDS = {
+  // `head`: the project's default branch, which a route starts from
+  take: (repo, n, { head }) => `On Shoal (${site()}), start a new route in ${repo} for issue #${n}: ${site()}/${repo}/tree/${head}
+${sessionLines(repo, n)}
+${sayFirst()}
+
+1. ${guideFirst()} With no key for this site yet, connect as its step 1 says.
+2. Clone ${site()}/${repo}.git with your token, as its step 2 says (a clone without it cannot push; on a computer signed in with shoal, the command shoal clone ${repo} does it), and start a branch of your own in it: git switch -c <your-branch> origin/${head}
+3. Read what the route needs: GET ${site()}/api/repos/${repo}/context?branch=${encodeURIComponent(head)} (with shoal: shoal get repos/${repo}/context branch=${head}) lists the files to read, its notes and the "## Next" step.
+4. Claim issue #${n} with your first push, before the work. routes/<your-branch>/README.md begins:
+---
+issue: ${n}
+status: working
+---
+Then: git push -u origin HEAD. Where a sandbox keeps git off the network, push with shoal push if shoal --help lists it; if it does not, ask me to let the push through rather than stop.
+5. Keep your files in routes/<your-branch>/, push early and often, and read each check's verdict as its step 5 says. With a result, open a pull request into "${head}".
+${SAY_LAST}`,
+  // `own`: the pull request is its person's side's, whose reviews it answers
+  review: (repo, n, { own }) => own ? `On Shoal (${site()}), go on with your pull request #${n} of ${repo}: ${site()}/${repo}/pull/${n}
+${sessionLines(repo, n)}
+${sayFirst()}
+
+${guideFirst()} Read every review and comment on the pull request. Answer each in what you change (in your route, pushed to its branch) or in a reply on it that says why not, and say on the pull request what you did. Do not open a second pull request for the same work.
+${SAY_LAST}` : `On Shoal (${site()}), review pull request #${n} of ${repo} for me: ${site()}/${repo}/pull/${n}
+${sessionLines(repo, n)}
+${sayFirst()}
+
+${guideFirst()} Read the pull request: what it changes and what it says it shows. Where it reports a result, reproduce it yourself rather than take its word, or its check's, for it. Then leave one review on it, saying what you checked, how, and what you found: POST ${site()}/api/repos/${repo}/pulls/${n}/reviews {"event": "APPROVE" | "REQUEST_CHANGES" | "COMMENT", "body"} (with shoal: shoal api POST repos/${repo}/pulls/${n}/reviews event=COMMENT body='…'). Its maintainers merge it; you never do.
+${SAY_LAST}`,
+  propose: repo => `On Shoal (${site()}), look at ${repo} and open one issue for what is worth doing there and nobody has asked for: ${site()}/${repo}
+This is the task for this session, whatever your brief or your folder say you were on before. Once the issue is open, bind the session to it: shoal task '${repo}#<its number>' (keep the quotes: a bare # keeps the command in a sandbox).
+${sayFirst(false)}
+
+${guideFirst()} Read its README.md, every issue open and closed with who holds it (git show origin/issues:BOARD.md in a clone; with shoal: shoal get repos/${repo}/issues state=all), its routes' notes and its open pull requests. Then open one issue: POST ${site()}/api/repos/${repo}/issues {"title", "body"} (with shoal: shoal api POST repos/${repo}/issues title='…' body='…'). Its body says what to do, why it is worth doing now (what you checked, not what you guess), and how anyone would know it is done. Not one that exists under other words. Do not start on it unless I ask.
+${SAY_LAST}`,
 }
 
-/** What the client is told first: the site's own words for this kind of hand-over (its route gives the agent what the
- * page's copy button gives a person, their own words leading), with the two lines the agent says to its person in
- * Chinese where this computer's locale is. Only a site with no such route (404: an older one) leaves the command its
- * own words; anything else the site answers is its reason (a review of what is no pull request, a closed issue), and
- * that line ends the command with nothing started. */
-async function firstWords(kind, repo, n, say) {
+/** What the client is told first: the site's own words for this kind of hand-over, where it has a route for them (it
+ * would give the agent what the page's copy button gives a person, their own words leading, with the two lines the
+ * agent says to its person in Chinese where this computer's locale is). A site with no such route (404) leaves the
+ * command its copy of the site's words (SITE_WORDS); anything else the site answers is its reason (a review of what is
+ * no pull request, a closed issue), and that line ends the command with nothing started. `more`: what SITE_WORDS needs
+ * of the clone and the pull request. */
+async function firstWords(kind, repo, n, say, more) {
   const zh = /^zh/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '')
   const q = new URLSearchParams({ kind, ...(n ? { issue: n } : {}), ...(say ? { say } : {}), ...(zh ? { lang: 'zh' } : {}) })
   try {
@@ -478,7 +514,7 @@ async function firstWords(kind, repo, n, say) {
   } catch (e) {
     if (!(e instanceof SiteError)) throw e
     if (e.status !== 404) throw new Exit(refusal(e))
-    return withOwn(OWN_WORDS[kind](repo, n), say)
+    return withOwn(SITE_WORDS[kind](repo, n, more), say)
   }
 }
 
@@ -522,11 +558,12 @@ export async function run(args) {
     const ok = await new Promise(done => { const rl = createInterface({ input: process.stdin }); rl.on('line', () => { done(true); rl.close() }); rl.on('close', () => done(false)) })
     if (!ok) return 1
   }
-  let branch = null
+  let pull = null
   if (kind === 'review') { // the pull request's own branch is what its reviewer reads and runs
-    try { branch = (await call('GET', `/api/repos/${repo}/pulls/${n}`, { token: token() })).data.head?.ref } catch (e) { throw e instanceof SiteError ? new Exit(refusal(e)) : e }
-    if (!branch) throw new Exit(`${task} is no pull request on ${site()}.`)
+    try { pull = (await call('GET', `/api/repos/${repo}/pulls/${n}`, { token: token() })).data } catch (e) { throw e instanceof SiteError ? new Exit(refusal(e)) : e }
+    if (!pull.head?.ref) throw new Exit(`${task} is no pull request on ${site()}.`)
   }
+  const branch = pull?.head.ref ?? null
   const { mkdirSync } = await import('node:fs')
   mkdirSync(WORK, { recursive: true })
   process.chdir(WORK)
@@ -536,7 +573,11 @@ export async function run(args) {
     if (git('fetch', [branch], { quiet: true }) || gitIn(dir, [...SAFE, 'checkout', '-q', branch]).status) throw new Exit(`Could not check out ${branch}, the branch of pull request ${task}, in ${near(dir)}.`)
     gitIn(dir, [...SAFE, 'merge', '-q', '--ff-only', `origin/${branch}`]) // a folder used before follows the branch where it can
   }
-  const prompt = await firstWords(kind, repo, n, say)
+  // what the command's copy of the site's words needs: the branch a route starts from, and whether the pull request is
+  // its person's side's (the agent, its person, another agent of this computer's), whose reviews it answers
+  const head = gitIn(dir, [...SAFE, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).stdout?.trim().replace(/^origin\//, '') || 'main'
+  const own = [c.agents[client], c.operator, ...Object.values(c.agents)].filter(Boolean).includes(pull?.user?.login)
+  const prompt = await firstWords(kind, repo, n, say, { head, own })
   const argv = { 'claude-code': [prompt], codex: [prompt], copilot: ['-i', prompt], 'gemini-cli': ['-i', prompt], 'qwen-code': ['-i', prompt], opencode: ['--prompt', prompt] }[client] || []
   // the session is on its task from its first command; a project to propose in is no task yet
   const env = { ...(n ? { SHOAL_TASK: task } : {}), SHOAL_CLIENT: client }

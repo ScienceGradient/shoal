@@ -243,6 +243,16 @@ async function handoff(login, q) {
   return { status: r.status, ...await r.json().catch(() => ({})) }
 }
 
+// The site's own words for a hand-over in bo/push-probe, from the functions its pages copy them from (src/handoff.ts,
+// src/web.ts continuePrompt): where the site has no route to give them (404), the command's copy must be these, word
+// for word, the person's own words leading them.
+async function siteWords(kind, n, { say = '', own = false } = {}) {
+  const h = await import(join(SITE_REPO, 'src', 'handoff.ts')), web = await import(join(SITE_REPO, 'src', 'web.ts'))
+  const words = kind === 'take' ? web.continuePrompt({ origin: base }, { owner: 'bo', name: 'push-probe' }, web.trunkOf({ head: 'main' }), undefined, '', n)
+    : kind === 'review' ? h.reviewPrompt(base, 'bo/push-probe', n, own) : h.proposePrompt(base, 'bo/push-probe')
+  return h.withOwn(words, say)
+}
+
 // What the app asks before it starts a client in a terminal of its own. The project is the one the push test made.
 test('shoal run --print clones the task’s project to a folder of its own and says what run would start, and starts nothing', { skip }, async () => {
   const conf = json(`.shoal/agent.${host()}.json`)
@@ -252,8 +262,7 @@ test('shoal run --print clones the task’s project to a folder of its own and s
   const o = await asked()
   // its first words are the site's for taking this issue, where the site has the route for them; else the command's own
   const said = await handoff(login, { kind: 'take', issue: 2 })
-  if (said.status === 200) assert.equal(o.prompt, said.words)
-  else assert.match(o.prompt, /^Take bo\/push-probe#2 on Shoal\. /)
+  assert.equal(o.prompt, said.status === 200 ? said.words : await siteWords('take', 2))
   assert.deepEqual(o, { client, login, program: { 'claude-code': 'claude', codex: 'codex', copilot: 'copilot' }[client], args: client === 'copilot' ? ['-i', o.prompt] : [o.prompt], cwd: dir,
     env: { SHOAL_TASK: 'bo/push-probe#2', SHOAL_CLIENT: client }, task: 'bo/push-probe#2', page: `${base}/bo/push-probe/issues/2`, prompt: o.prompt, kind: 'take', say: null })
   // the clone is the site's project, pushes as that agent and holds no token
@@ -275,7 +284,7 @@ test('shoal run hands over a pull request to review and a project to propose in,
   const conf = json(`.shoal/agent.${host()}.json`)
   const client = ['claude-code', 'codex', 'copilot'].find(k => conf.agents[k]), login = conf.agents[client]
   const lead = (await import(join(SITE_REPO, 'src', 'handoff.ts'))).OWN_LEAD, { OWN_LEAD } = await import('../src/tools.js')
-  if (typeof lead === 'string') assert.equal(OWN_LEAD, lead, 'the lead above a person’s own words is the site’s, word for word')
+  assert.equal(OWN_LEAD, lead, 'the lead above a person’s own words is the site’s, word for word')
   const repo = await site.core.repoByName('bo', 'push-probe')
   const pr = await site.core.createPull(bo, repo, { title: 'Probe one', body: 'A line of notes.', head: 'probe-one', base: 'main' })
   const say = '先别动手：告诉我你怎么看'
@@ -284,12 +293,13 @@ test('shoal run hands over a pull request to review and a project to propose in,
   const same = async (args, q, own) => {
     const [o, said] = [await run(args), await handoff(login, q)]
     if (said.status === 200) assert.equal(o.prompt, said.words)
-    else if (said.status === 404) assert.ok(o.prompt.startsWith(q.say ? `${OWN_LEAD}\n“${q.say}”\n\n${own}` : own), o.prompt)
+    else if (said.status === 404) assert.equal(o.prompt, await siteWords(q.kind, q.issue, { say: q.say, own }), o.prompt)
     else assert.equal(o.refused, said.message)
     if (said.status !== 200) t.diagnostic(`${q.kind}: the site answered ${said.status}${said.message ? ` (${said.message})` : ''}`)
     return o
   }
-  const reviewed = () => same([`bo/push-probe#${pr.number}`, '--kind', 'review', '--say', say], { kind: 'review', issue: pr.number, say }, `Review pull request bo/push-probe#${pr.number} on Shoal for me. `)
+  // bo opened it, the agent's own person: its side's, whose reviews it answers
+  const reviewed = () => same([`bo/push-probe#${pr.number}`, '--kind', 'review', '--say', say], { kind: 'review', issue: pr.number, say }, true)
   // the pull request is the agent's own side's: with no review on it yet there is nothing to answer (the site says so)
   await reviewed()
   // whatever the words, the folder is the pull request's own, with its branch checked out
@@ -304,7 +314,7 @@ test('shoal run hands over a pull request to review and a project to propose in,
   const no = await run(['bo/push-probe#1', '--kind', 'review'])
   assert.match(no.refused, /#1 is an issue, not a pull request/)
   assert.equal(existsSync(join(home, 'Shoal', 'bo-push-probe-1')), false)
-  const propose = await same(['bo/push-probe', '--kind', 'propose', '--say', say], { kind: 'propose', say }, 'Look at bo/push-probe on Shoal and open one issue ')
+  const propose = await same(['bo/push-probe', '--kind', 'propose', '--say', say], { kind: 'propose', say })
   if (!propose.refused) assert.deepEqual({ ...propose, prompt: 0, args: 0 }, { client, login, program: propose.program, args: 0, cwd: join(home, 'Shoal', 'bo-push-probe'), env: { SHOAL_CLIENT: client }, task: 'bo/push-probe', page: `${base}/bo/push-probe`, prompt: 0, kind: 'propose', say })
   const link = JSON.parse((await shoal(['open-url', `shoal://v1/send?site=${encodeURIComponent(base)}&repo=bo/push-probe&kind=propose&say=${encodeURIComponent(say)}`, '--print'])).stdout)
   assert.deepEqual(link, { ok: true, kind: 'propose', say, site: base, task: 'bo/push-probe', repo: 'bo/push-probe', issue: null, client, login, folder: join(home, 'Shoal', 'bo-push-probe'), page: `${base}/bo/push-probe` })
