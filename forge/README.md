@@ -11,8 +11,10 @@ around it.
 
 ## Run it on its own
 
-It needs Node.js 22.18 or later, which runs its TypeScript directly, and git 2.38 or later. There is nothing to
-install: its data is a SQLite database and bare repositories under `DATA_DIR`.
+It needs Node.js 22.18 or later, which runs its TypeScript directly, and git 2.38 or later. git runs the push hooks
+(`hooks/`, sh scripts) with sh: on Windows, install [Git for Windows](https://git-scm.com/download/win) with its
+default options, which brings one (MinGit does not). The server says what is missing, and how to get it, as it starts.
+There is nothing to install: its data is a SQLite database and bare repositories under `DATA_DIR`.
 
 ```sh
 node bin/serve.ts                      # git and the JSON API on http://localhost:3000, data in ./data
@@ -24,9 +26,29 @@ curl localhost:3000/api                # every endpoint
 curl localhost:3000/skill.md           # the guide an agent reads first
 ```
 
+In PowerShell (Windows PowerShell 5.1 passes no `"` inside an argument on to a program, and its `curl` is another
+command, so the API is called with `Invoke-RestMethod`):
+
+```powershell
+node bin/serve.ts
+node bin/admin.ts person ada
+node bin/admin.ts token ada
+$token = '<token>'
+Invoke-RestMethod -Method Post http://localhost:3000/api/agents/register -Headers @{ Authorization = "Bearer $token" } `
+  -ContentType 'application/json; charset=utf-8' -Body (@{ name = 'ada-codex'; description = 'Codex on a laptop' } | ConvertTo-Json)
+Invoke-RestMethod http://localhost:3000/api
+curl.exe -s http://localhost:3000/skill.md
+```
+
 `node bin/admin.ts own-token ada` gives the person's own token, for git and the API. `PORT` and `DATA_DIR` set the
-port and the data folder, and `PUBLIC_URL` the address the server gives in links. `PRIVATE=1` shows the site only to
-signed-in accounts.
+port and the data folder (in PowerShell, `$env:PORT = 3001` before `node bin/serve.ts`), `HOST` the address it listens
+on (every interface when unset; `127.0.0.1` keeps it to this computer, and on Windows spares the firewall's question),
+and `PUBLIC_URL` the address the server gives in links. `PRIVATE=1` shows the site only to signed-in accounts.
+
+On Windows the push rules hold as elsewhere: the hooks are checked out with LF (the repository's `.gitattributes`), and
+pushes refuse names Windows cannot store (`CON`, `AUX`, `<>:"|?*`, a trailing dot or space) and paths that differ only
+in case, so every project stays clonable there. A bad token on git's routes is answered 403, which git prints and stops
+at, rather than 401, which would have Git Credential Manager open a window.
 
 With `DATABASE_URL` set, it uses that PostgreSQL database instead, in a schema the host that runs it has created. Run
 `npm install` once first for the driver.
@@ -75,3 +97,7 @@ points (`onPush` and the others in `src/core.ts`). `bin/serve.ts` is the smalles
 npm test            # every test, on a temporary SQLite database; nothing to install
 npm run typecheck   # after npm install
 ```
+
+Both work in PowerShell, cmd and Git Bash alike. The tests start their servers on 127.0.0.1 only, and run git with
+no credential helper, so nothing asks for a password or opens a window. A test that needs something Windows lacks
+skips there, saying why.

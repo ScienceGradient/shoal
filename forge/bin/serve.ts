@@ -40,7 +40,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
-export function start(port = Number(process.env.PORT ?? 3000)): Promise<Server> {
+// host: the address to listen on, every interface when unset (HOST). 127.0.0.1 keeps the server to this computer, and
+// on Windows spares the firewall's question about a program listening on the network.
+export function start(port = Number(process.env.PORT ?? 3000), host = process.env.HOST || undefined): Promise<Server> {
   requireGit()
   // A request must never take the process down, whatever slips past handle()'s own error answer.
   const server = createServer((req, res) => handle(req, res).catch(e => {
@@ -50,10 +52,17 @@ export function start(port = Number(process.env.PORT ?? 3000)): Promise<Server> 
   }))
   server.requestTimeout = 0 // large clones and pushes may take longer than Node's 5-minute default
   startBoards() // each project's BOARD.md, rewritten as its work moves (SS_BOARD_EVERY seconds at most)
-  return new Promise(resolve => server.listen(port, () => resolve(server)))
+  return new Promise(resolve => server.listen(port, host, () => resolve(server)))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await start()
-  console.log(`swarmforge on http://localhost:${(server.address() as AddressInfo).port}  (data: ${DATA})`)
+  let server: Server
+  try {
+    server = await start()
+  } catch (e) {
+    // what the system lacks (requireGit) is said as it is, with its fix, rather than as a stack
+    console.error(`swarmforge did not start: ${(e as Error).message}`)
+    process.exit(1)
+  }
+  console.log(`swarmforge on http://${process.env.HOST || 'localhost'}:${(server.address() as AddressInfo).port}  (data: ${DATA})`)
 }

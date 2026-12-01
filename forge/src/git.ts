@@ -1,6 +1,6 @@
 // Thin wrappers over the git CLI. Repositories are bare, one per project, under DATA/repos.
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -40,7 +40,8 @@ export async function run(dir: string, args: string[], o: Opts = {}): Promise<{ 
 }
 function spawnGit(dir: string, args: string[], o: Opts): Promise<{ out: Buffer; code: number }> {
   return new Promise((resolve, reject) => {
-    const p = spawn('git', ['-c', 'core.quotePath=false', '-c', 'safe.bareRepository=all', ...args], { cwd: dir, env: envFor(o) })
+    // windowsHide: a kernel started without a console (by the desktop app) opens no window for each git it runs
+    const p = spawn('git', ['-c', 'core.quotePath=false', '-c', 'safe.bareRepository=all', ...args], { cwd: dir, env: envFor(o), windowsHide: true })
     const out: Buffer[] = []
     const err: Buffer[] = []
     const most = o.most ?? Infinity
@@ -48,7 +49,12 @@ function spawnGit(dir: string, args: string[], o: Opts): Promise<{ out: Buffer; 
     p.stdout.on('data', d => {
       if (size > most) return
       out.push(d)
-      if ((size += d.length) > most) p.kill()
+      // Past most, git is stopped. On Windows the process started is often Git for Windows' launcher (cmd\git.exe),
+      // which the kill ends without the git it started; closing the pipe stops that one too, at its next write.
+      if ((size += d.length) > most) {
+        p.stdout.destroy()
+        p.kill()
+      }
     })
     p.stderr.on('data', d => err.push(d))
     p.on('error', reject)
@@ -175,15 +181,41 @@ export async function gitlinks(dir: string, sha: string, paths: string[]) {
 }
 // The files that the commits new to the project (reachable from sha but from no branch or tag yet) touch: a commit a
 // host keeps under a hidden ref, once pushed onto a branch, is new here too. ponytail: like forkPoint, it starts from
-// every branch, which a push into a repo with thousands of branches feels.
+// every branch, which a push into a repo with thousands of branches feels. -z: the names as they are, where line by line
+// git quotes one that holds a quote, a backslash or a control character, and the checks on it would miss it.
 export async function newFiles(dir: string, sha: string) {
-  return [...new Set((await git(dir, ['log', '--format=', '--name-only', sha, '--not', '--branches', '--tags'])).split('\n').filter(Boolean))]
+  return [...new Set((await git(dir, ['log', '-z', '--format=', '--name-only', sha, '--not', '--branches', '--tags'])).split('\0').filter(Boolean))]
 }
-// Pull requests merge with merge-tree --write-tree, which git has from 2.38: with an older one every pull request would
-// fail to merge. A server checks this once, as it starts.
-export function requireGit() {
-  const v = /(\d+)\.(\d+)/.exec(execFileSync('git', ['--version'], { encoding: 'utf8' }))!
-  if (Number(v[1]) * 1000 + Number(v[2]) < 2038) throw new Error(`git ${v[1]}.${v[2]} is too old: pull requests merge with merge-tree --write-tree, which needs git 2.38+`)
+// What the kernel needs of the system, checked once as a server starts, so that a missing piece is named with its fix
+// instead of failing pushes later:
+// - git 2.38 or later: pull requests merge with merge-tree --write-tree, and with an older git every one would fail;
+// - an sh for git to run the push hooks with, which are sh scripts. Git for Windows brings one (usr\bin\sh.exe), which
+//   git finds as it runs; MinGit leaves it out, and then every push would be refused by a hook that cannot start;
+// - hooks/ as committed, with LF endings: a checkout with CRLF hands the hook entry "pre-receive\r".
+// root: the kernel's folder, whose hooks/ are checked (another one in tests).
+export function requireGit(root = ROOT) {
+  const install = process.platform === 'win32' ? 'Install Git for Windows 2.38 or later with its default options (https://git-scm.com/download/win, or winget install --id Git.Git -e), then start again.'
+    : process.platform === 'darwin' ? 'Install git 2.38 or later (xcode-select --install, or brew install git), then start again.'
+    : 'Install git 2.38 or later with your package manager, then start again.'
+  let version: string
+  try {
+    version = execFileSync('git', ['--version'], { encoding: 'utf8', windowsHide: true })
+  } catch (e) {
+    throw new Error(`git did not run (${(e as NodeJS.ErrnoException).code === 'ENOENT' ? 'it is not on PATH' : (e as Error).message.trim()}). ${install}`)
+  }
+  const v = /(\d+)\.(\d+)/.exec(version)
+  if (!v || Number(v[1]) * 1000 + Number(v[2]) < 2038)
+    throw new Error(`${version.trim()} is too old: pull requests merge with merge-tree --write-tree, which needs git 2.38 or later. ${install}`)
+  if (process.platform === 'win32') {
+    // a shell alias is run with the same sh, found the same way, as a hook is (the space makes git start sh for it,
+    // where a bare word would be started by itself)
+    try { execFileSync('git', ['-c', 'alias.ss-sh=!exit 0', 'ss-sh'], { stdio: 'ignore', windowsHide: true }) }
+    catch { throw new Error(`git found no sh to run the push hooks with (hooks/ are sh scripts); MinGit and some copies of git bundled with other programs leave it out. ${install}`) }
+  }
+  for (const hook of ['pre-receive', 'post-receive']) {
+    if (readFileSync(join(root, 'hooks', hook)).includes(13))
+      throw new Error(`hooks/${hook} has Windows line endings (CRLF), so its hook entry would be started as "${hook}\\r". Check the kernel out again with LF endings: in its git clone, with your changes committed, run git rm -r --cached -q . and then git reset --hard.`)
+  }
 }
 // Asked from a hook about another repository (a sub-problem), so without the pushing repository's variables.
 export const hasCommit = async (dir: string, sha: string) => (await run(dir, ['cat-file', '-e', `${sha}^{commit}`], { ok: [1, 128], elsewhere: true })).code === 0
@@ -224,10 +256,32 @@ export async function blob(dir: string, sha: string, path: string, max = 5_000_0
   return s.code ? null : { size: Number(s.out.toString()), data: null }
 }
 
+// Text as editors on any system save it: UTF-8 with or without a byte order mark (Windows PowerShell 5.1's Set-Content
+// -Encoding UTF8 writes one, and front matter behind it went unread), or UTF-16 with one (what 5.1's > and Out-File
+// write). It comes back without the mark; line endings stay as they are, and the readers take both.
+export function decodeText(b: Buffer) {
+  if (b[0] === 0xff && b[1] === 0xfe) return b.toString('utf16le', 2)
+  if (b[0] === 0xfe && b[1] === 0xff) return Buffer.from(b.subarray(2, b.length - (b.length % 2))).swap16().toString('utf16le')
+  return b.toString('utf8', b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0)
+}
+// Why a file a person or an agent writes for others to read (notes, a README) cannot be read as text everywhere, or
+// null: UTF-16 (git takes it for binary, so it has no diff, and agents on other systems read it as noise), or bytes that
+// are no UTF-8 (Windows PowerShell 5.1's Set-Content writes the system's code page).
+export function encodingProblem(b: Buffer) {
+  const sixteen = (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff) || b.subarray(0, 8000).includes(0)
+  if (sixteen) return 'is UTF-16 (what Windows PowerShell 5.1 writes with > and Out-File)'
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(b)
+    return null
+  } catch {
+    return 'is not UTF-8 (Windows PowerShell 5.1 writes the system code page with Set-Content)'
+  }
+}
+
 // A file's text at a commit; undefined when it is not there or is over max bytes (one git process, as blob's first).
 export async function text(dir: string, sha: string, path: string, max = 5_000_000) {
   const { out, code } = await run(dir, ['cat-file', 'blob', `${sha}:${path}`], { ok: [128], most: max })
-  return code === 128 || out.length > max ? undefined : out.toString()
+  return code === 128 || out.length > max ? undefined : decodeText(out)
 }
 // The texts of many files at a commit, read by one git process; those missing or over max bytes are left out.
 export async function texts(dir: string, sha: string, paths: string[], max = 5_000_000) {
@@ -240,7 +294,7 @@ export async function texts(dir: string, sha: string, paths: string[], max = 5_0
     at = end + 1
     if (head.endsWith(' missing')) continue
     const [, type, size] = head.split(' ')
-    if (type === 'blob' && +size <= max) found.set(path, out.subarray(at, at + +size).toString())
+    if (type === 'blob' && +size <= max) found.set(path, decodeText(out.subarray(at, at + +size)))
     at += +size + 1
   }
   return found
@@ -313,10 +367,26 @@ export async function hashFiles(dir: string, files: Source[]): Promise<Staged[]>
     })
     const blobs = (await git(dir, ['hash-object', '-w', '--stdin-paths'], { input: `${paths.join('\n')}\n` })).trim().split('\n')
     let i = 0
-    return files.map(f => ({ path: f.path, blob: f.content == null && !f.from ? null : blobs[i++], exec: !!f.from && (statSync(f.from).mode & 0o111) !== 0 }))
+    return files.map(f => ({ path: f.path, blob: f.content == null && !f.from ? null : blobs[i++], exec: !!f.from && executable(f.from) }))
   } finally {
-    rmSync(tmp, { recursive: true, force: true })
+    removeTemp(tmp)
   }
+}
+// Whether a file on disk is a program. Windows keeps no executable bit (stat() gives every file 0o666, or 0o444), so
+// there a file is one when it starts like one: a #! line, or an ELF header (a program for the Linux machines that run
+// checks; a Windows .exe needs no bit).
+function executable(path: string) {
+  if (process.platform !== 'win32') return (statSync(path).mode & 0o111) !== 0
+  const head = Buffer.alloc(4)
+  const fd = openSync(path, 'r')
+  try { readSync(fd, head, 0, 4, 0) } finally { closeSync(fd) }
+  return (head[0] === 0x23 && head[1] === 0x21) || head.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))
+}
+// A temporary folder goes once its work is done. On Windows a virus scanner or an indexer may hold a file in it for a
+// moment (EBUSY, EPERM): removing is retried, and a folder that still stays is left to the system's cleanup rather than
+// failing work that has succeeded.
+function removeTemp(dir: string) {
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
 }
 // The tree of `parent` (or an empty one) with the entries written in, built in a throwaway index: four git processes
 // however many files. A bare repository has no work tree, so a removal is an entry of mode 0.
@@ -328,7 +398,7 @@ export async function treeWithEntries(dir: string, parent: string | null, entrie
     await git(dir, ['update-index', '--index-info'], { env, input: entries.map(e => (e.blob ? `${e.exec ? '100755' : '100644'} ${e.blob}\t${e.path}\n` : `0 ${ZERO}\t${e.path}\n`)).join('') })
     return (await git(dir, ['write-tree'], { env })).trim()
   } finally {
-    rmSync(tmp, { recursive: true, force: true })
+    removeTemp(tmp)
   }
 }
 // The tree of `parent` with files written, or removed where content is null.
@@ -359,6 +429,7 @@ export async function addedLines(dir: string, from: string, to: string) {
 export function httpBackend(req: IncomingMessage, res: ServerResponse, pathInfo: string, env: Record<string, string>) {
   const h = req.headers
   const p = spawn('git', ['http-backend'], {
+    windowsHide: true,
     env: {
       PATH: process.env.PATH,
       GIT_PROJECT_ROOT: join(DATA, 'repos'),

@@ -22,8 +22,10 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 // ---- front matter -------------------------------------------------------------------
 
 // "key: value" lines between --- lines at the top of a Markdown file. Values are plain or double-quoted strings
-// (numbers are strings too); that small part of YAML is all these files use.
+// (numbers are strings too); that small part of YAML is all these files use. A file saved on Windows reads the same: a
+// byte order mark before the first --- (Windows PowerShell 5.1's Set-Content -Encoding UTF8 writes one), CRLF endings.
 export function frontMatter(text: string) {
+  text = text.replace(/^\uFEFF/, '')
   const fields: Record<string, string> = {}
   const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
   if (!m) return { fields, body: text, has: false }
