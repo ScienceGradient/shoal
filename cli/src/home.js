@@ -46,6 +46,15 @@ export const age = p => { try { return Date.now() - statSync(p).mtimeMs } catch 
 const CONFIG = join(DIR, 'config.json')
 const clean = s => String(s).trim().replace(/\/+$/, '')
 
+/** A site's address as this computer keeps it: an http or https origin and nothing more (no path, query, user or
+ * fragment). It goes into every request, every page opened and every clone, so anything else is refused. */
+export function origin(s) {
+  let u = null
+  try { u = new URL(clean(s)) } catch {}
+  if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password || u.pathname !== '/' || u.search || u.hash) throw new Exit(`${String(s).trim() || 'That'} is not a site's address: give it as https://<host> (http:// for one on this computer).`)
+  return u.origin
+}
+
 /** The site this computer uses: --site (cli.js puts it in SHOAL_SITE), then what login saved, then the site an earlier
  * kit was written for, then shoal.club. */
 export function site() {
@@ -55,7 +64,7 @@ export function site() {
   const kit = /^SITE = "([^"]+)"/m.exec(read(join(DIR, 'shoal.py')))
   return kit && kit[1] !== '__SITE__' ? clean(kit[1]) : DEFAULT_SITE
 }
-export const useSite = s => save(CONFIG, { ...(readJson(CONFIG) || {}), site: clean(s) })
+export const useSite = s => save(CONFIG, { ...(readJson(CONFIG) || {}), site: origin(s) })
 export const host = () => new URL(site()).host
 // A local site's port follows a colon, which Windows takes as the start of a stream's name in a file name.
 export const slug = () => (WINDOWS ? host().replace(':', '_') : host())

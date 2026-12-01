@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const home = mkdtempSync(join(tmpdir(), 'shoal-unit-'))
 process.env.HOME = home
@@ -335,7 +336,7 @@ test('shoal guide prints the page under a note short enough that both fit what a
 // `site` as these agents, and a PATH that is one folder in that home, with nothing of the person's on it. `shoal` runs
 // the command there; `stub` puts a stand-in for a program on that PATH, which leaves <name>-ran in the home if started.
 // These homes go when the tests end.
-const CLI = new URL('../bin/shoal.js', import.meta.url).pathname
+const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url)) // a path on every system (a URL's pathname is none on Windows)
 const homes = []
 const ownHome = () => homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unit-pc-'))) - 1]
 after(() => { for (const h of [home, ...homes]) rmSync(h, { recursive: true, force: true }) })
@@ -872,4 +873,23 @@ test('a session bound to a task hears what happens to what it delivered there, a
   assert.equal(seen.slice(before).some(x => x.path.includes('/changes')), false, 'the site is not asked about it again')
   // the skill says what to do with such a line
   assert.match(readFileSync(new URL('../plugin/SKILL.md', import.meta.url), 'utf8'), /Lines headed `Shoal: news of what you delivered`[^\n]*Read what it points to, fix what it asks for, push[^\n]*Three rounds at most: after the third, stop and say whose turn it is with `shoal report "…"`/)
+})
+
+test('a site’s address is an http or https origin and nothing more, and the browser is only ever asked to open such an address', async () => {
+  const { origin } = await import('../src/home.js')
+  assert.equal(origin('https://shoal.club/'), 'https://shoal.club')
+  assert.equal(origin(' http://127.0.0.1:3300 '), 'http://127.0.0.1:3300')
+  for (const bad of ['shoal.club', 'file:///C:/Windows/System32/calc.exe', 'https://shoal.club/x&calc', 'https://shoal.club?a=1|b', 'https://user:pw@shoal.club', 'javascript:alert(1)', 'https://shoal.club/#x', '']) assert.throws(() => origin(bad), /is not a site's address/, bad)
+  const { openUrl } = await import('../src/login.js')
+  for (const bad of ['file:///C:/Windows/System32/calc.exe', 'C:\Windows\System32\calc.exe', 'javascript:alert(1)', 'shoal://v1/run', 'not a url']) assert.equal(await openUrl(bad), false, bad)
+  // and the command takes no other: `login --site` refuses it before anything is written or asked
+  const r = await computer('https://shoal.example', {}).shoal(['login', '--site', 'https://shoal.example/&calc', '--no-open'])
+  assert.deepEqual([r.code, r.err.trim()], [1, 'https://shoal.example/&calc is not a site\'s address: give it as https://<host> (http:// for one on this computer).'])
+})
+
+test('this command’s git runs no hook: its hooks folder is one that cannot exist (on Windows a path inside a file, where /dev/null would be a folder anyone may make on the drive)', async () => {
+  const { NO_HOOKS } = await import('../src/tools.js')
+  if (process.platform !== 'win32') return assert.equal(NO_HOOKS, '/dev/null')
+  assert.ok(statSync(dirname(NO_HOOKS)).isFile(), NO_HOOKS)
+  assert.doesNotMatch(NO_HOOKS, /^\/dev\/null/)
 })

@@ -213,9 +213,16 @@ export async function status(args) {
   return rows.every(r => r.ok) ? 0 : 1
 }
 
-/** Open a page in this computer's browser. */
+/** Open a page in this computer's browser: an http or https address, and nothing else (a file or another program's
+ * scheme would be started, not shown), handed to the system's own opener with no shell reading it on the way. On
+ * Windows that is the URL handler Windows itself has (rundll32 url.dll, by its full path). Whether a browser was asked
+ * to open it. */
 export async function openUrl(url) {
+  let u = null
+  try { u = new URL(url) } catch {}
+  if (!u || !/^https?:$/.test(u.protocol)) return false
   const { spawn } = await import('node:child_process')
-  const [cmd, ...a] = process.platform === 'darwin' ? ['open', url] : process.platform === 'win32' ? ['cmd', '/c', 'start', '""', url] : ['xdg-open', url]
-  try { spawn(cmd, a, { stdio: 'ignore', detached: true }).unref() } catch {}
+  const rundll32 = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'rundll32.exe')
+  const [cmd, ...a] = process.platform === 'darwin' ? ['open', u.href] : process.platform === 'win32' ? [rundll32, 'url.dll,FileProtocolHandler', u.href] : ['xdg-open', u.href]
+  try { spawn(cmd, a, { stdio: 'ignore', detached: true, windowsHide: true }).on('error', () => {}).unref(); return true } catch { return false }
 }
