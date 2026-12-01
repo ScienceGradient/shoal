@@ -1,6 +1,6 @@
 // `shoal`: one command for a person and for the agents they run. Hooks come first and import little, since a client
 // runs one at every tool call; everything else is loaded when it is asked for.
-import { Exit, VERSION, exists, mark, own, save, site, stored } from './home.js'
+import { Exit, VERSION, exists, keepRun, mark, own, site, stored } from './home.js'
 
 const HELP = `shoal ${VERSION} — Shoal on this computer: every coding agent here, on ${site()}, from any folder.
 
@@ -72,7 +72,7 @@ export async function main(argv) {
   if (args.includes('--help') || args.includes('-h') || cmd === 'help' || cmd === '--help' || cmd === '-h') { console.log(HELP); return 0 }
   if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); return 0 }
   // a session that uses the site works here from now on: its hooks speak for it
-  if (COMMANDS_IN_SESSIONS.includes(cmd) && own() !== 'self' && !exists(mark(own()))) { try { save(mark(own()), (await import('./hooks.js')).named(own())) } catch {} }
+  if (COMMANDS_IN_SESSIONS.includes(cmd) && own() !== 'self' && !exists(mark(own()))) keepRun(mark(own()), (await import('./hooks.js')).named(own()))
   try {
     switch (cmd) {
       case '': { // a person who just typed `shoal`: sign in if nobody is, else how it stands

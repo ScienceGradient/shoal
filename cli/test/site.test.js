@@ -132,7 +132,7 @@ test('a session that works here reports through the plugin’s hooks: the brief 
   const state = async () => ({ ...await site.db.one('SELECT s.state, s.reason, s.kit, s.client FROM agent_sessions s JOIN users u ON u.id = s.user_id WHERE u.name = ? AND s.session = ?', name, 'cli-s1') })
   assert.equal((await state()).state, 'idle')
   await launched(['hook', 'UserPromptSubmit', client], { session_id: 'cli-s1', cwd: home })
-  assert.deepEqual(await state(), { state: 'working', reason: null, kit: '10', client })
+  assert.deepEqual(await state(), { state: 'working', reason: null, kit: '11', client })
   await launched(['hook', 'Notification', client], { session_id: 'cli-s1', cwd: home, notification_type: 'permission_prompt' })
   assert.equal((await state()).state, 'waiting')
   await launched(['hook', 'Stop', client], { session_id: 'cli-s1', cwd: home })

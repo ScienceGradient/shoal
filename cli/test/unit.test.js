@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -13,6 +13,9 @@ const home = mkdtempSync(join(tmpdir(), 'shoal-unit-'))
 process.env.HOME = home
 process.env.USERPROFILE = home // what Node reads for the home folder on Windows
 process.env.SHOAL_SITE = 'https://shoal.example'
+// temporary files (a run folder's stand-in among them) in this test's own home, which goes when the tests end
+mkdirSync(join(home, 'tmp'))
+process.env.TMPDIR = process.env.TEMP = process.env.TMP = join(home, 'tmp')
 const { stateOf } = await import('../src/hooks.js')
 const clients = await import('../src/clients.js')
 const { theApp } = await import('../src/install.js')
@@ -341,11 +344,11 @@ const ownHome = () => homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unit-pc
 after(() => { for (const h of [home, ...homes]) rmSync(h, { recursive: true, force: true }) })
 function computer(site, agents) {
   const h = ownHome(), host = new URL(site).host, bin = join(h, 'bin')
-  for (const d of [bin, join(h, '.shoal'), join(h, '.config', host)]) mkdirSync(d, { recursive: true })
+  for (const d of [bin, join(h, '.shoal'), join(h, '.config', host), join(h, 'tmp')]) mkdirSync(d, { recursive: true })
   writeFileSync(join(h, '.shoal', 'config.json'), JSON.stringify({ site }))
   writeFileSync(join(h, '.shoal', `agent.${host}.json`), JSON.stringify({ device: 'mac', operator: 'ada', agents }))
   for (const name of Object.values(agents)) writeFileSync(join(h, '.config', host, `${name}.json`), JSON.stringify({ token: 't' }))
-  const env = { HOME: h, USERPROFILE: h, PATH: bin }
+  const env = { HOME: h, USERPROFILE: h, PATH: bin, TMPDIR: join(h, 'tmp'), TEMP: join(h, 'tmp') }
   const shoal = (args, { env: more = {}, input = '', cwd = h } = {}) => new Promise(done => {
     const p = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...env, ...more } })
     let out = '', err = ''
@@ -872,4 +875,56 @@ test('a session bound to a task hears what happens to what it delivered there, a
   assert.equal(seen.slice(before).some(x => x.path.includes('/changes')), false, 'the site is not asked about it again')
   // the skill says what to do with such a line
   assert.match(readFileSync(new URL('../plugin/SKILL.md', import.meta.url), 'utf8'), /Lines headed `Shoal: news of what you delivered`[^\n]*Read what it points to, fix what it asks for, push[^\n]*Three rounds at most: after the third, stop and say whose turn it is with `shoal report "…"`/)
+})
+
+// ---- what the site's agent UX of 12-01 (its kit 11) asks of the command ---------------------------------------------
+
+// 286 real sessions (12-01): `shoal task` printed nothing, and they read their brief again to see whether it bound.
+test('shoal task says what the session is bound to now, and to what before; one the site refuses is said and changes nothing; the site hears kit 11', async t => {
+  const things = { 4: { title: 'Count it', state: 'open' }, 7: { title: 'The second way', state: 'closed', merged: true, pull_request: {} } }
+  const { base: site, seen } = await tinySite(t, (method, path, q, body) => {
+    const n = /^\/api\/repos\/ada\/x\/issues\/(\d+)$/.exec(path)?.[1]
+    if (n) return things[n] ? [200, { ...things[n], html_url: `${site}/ada/x/${things[n].pull_request ? 'pull' : 'issues'}/${n}` }] : null
+    if (path === '/api/report') return [200, body.task === 'ada/x#99' ? { refused: 'task: ada/x#99 names no issue or pull request you can read on this site.' } : {}]
+  })
+  const pc = computer(site, { codex: 'ada-codex' })
+  const task = (...a) => pc.shoal(['task', ...a], { env: { CODEX_THREAD_ID: 's-b' } })
+  assert.deepEqual(Object.values(await task('ada/x#4', 'count-it')), [0, `This session is bound to ada/x#4 on route count-it now, the issue “Count it” (${site}/ada/x/issues/4).\n`, ''])
+  assert.equal((await task('ada/x', '7')).out, `This session is bound to ada/x#7 now, the pull request “The second way” (merged) (${site}/ada/x/pull/7); before, it was bound to ada/x#4.\n`)
+  // one the site says nothing of (here, none it has): bound all the same, the line without its title
+  assert.equal((await task('ada/x#9')).out, 'This session is bound to ada/x#9 now; before, it was bound to ada/x#7.\n')
+  const refused = await task('ada/x#99')
+  assert.deepEqual([refused.code, refused.out, refused.err], [1, '', 'shoal: task: ada/x#99 names no issue or pull request you can read on this site. The binding is as it was.\n'])
+  assert.equal((await task('off')).out, 'This session is bound to nothing now; before, it was bound to ada/x#9.\n')
+  assert.equal((await task('off')).out, 'This session is bound to nothing now.\n')
+  // the site's kit 11: a session's brief no longer says the kit is out of date, and a new agent's "Start here" shows
+  assert.deepEqual([...new Set(seen.filter(x => x.path === '/api/report').map(x => x.body.kit))], ['11'])
+})
+
+// Codex's workspace-write sandbox keeps the home read-only, with the network on too (`--sandbox workspace-write -c
+// sandbox_workspace_write.network_access=true`): `shoal task` failed after the site had taken the binding, and the hooks
+// then took it off again (12-01).
+test('where a sandbox keeps the run folder read-only, task and state bind and tell all the same, and the hooks find the binding where it was kept and keep it', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async t => {
+  const { base: site, seen } = await tinySite(t, (method, path) => [200, path === '/api/repos/ada/x/issues/4' ? { title: 'Count it', state: 'open', html_url: 'the-page' } : {}])
+  const pc = computer(site, { codex: 'ada-codex' })
+  const run = join(pc.home, '.shoal', 'run'), boxed = { env: { CODEX_THREAD_ID: 's-box' } }
+  mkdirSync(run, { recursive: true })
+  chmodSync(run, 0o500)
+  try {
+    let r = await pc.shoal(['task', 'ada/x#4'], boxed)
+    assert.deepEqual([r.code, r.out, r.err], [0, 'This session is bound to ada/x#4 now, the issue “Count it” (the-page).\n', ''])
+    r = await pc.shoal(['state', 'working'], boxed)
+    assert.deepEqual([r.code, r.err], [0, ''])
+    assert.deepEqual(readdirSync(run), [], 'nothing could be written there')
+  } finally { chmodSync(run, 0o700) }
+  // a folder of this user's alone, beside the temporary files: the session's binding and mark are there
+  const spare = join(pc.home, 'tmp', `shoal-${process.getuid()}`)
+  assert.equal(statSync(spare).mode & 0o777, 0o700)
+  const [kept] = readdirSync(spare)
+  assert.deepEqual(readdirSync(join(spare, kept)).map(f => f.replace(/^[0-9a-f]{16}/, '')).sort(), ['.json', '.task'])
+  // the session's hook, outside the sandbox, finds it there: the site keeps hearing the task, never null
+  await pc.shoal(['hook', 'Stop', 'codex'], { input: JSON.stringify({ session_id: 's-box', cwd: pc.home }) })
+  assert.deepEqual(seen.filter(x => x.path === '/api/report').map(x => [x.body.task, x.body.state]), [['ada/x#4', 'working'], ['ada/x#4', 'working'], ['ada/x#4', 'idle']])
+  // and from then on the mark is written where it belongs again, where the app reads it
+  assert.ok(readdirSync(run).some(f => /^[0-9a-f]{16}\.json$/.test(f)))
 })

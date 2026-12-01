@@ -9,7 +9,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, openSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { HOME, KIT, RUN, age, exists, gone, mark, me, readJson, save, sid, site, stored, taskMark, token } from './home.js'
+import { HOME, KIT, RUN, age, exists, gone, keepRun, mark, markName, me, readJson, save, sid, site, stored, taskMark, taskWords, token } from './home.js'
 import { call } from './site.js'
 
 // ---- a hook's event, as one of four states ---------------------------------------------------------------------------
@@ -56,39 +56,48 @@ const kept = last => (last?.said ? { said: last.said } : {})
 
 /** Tell the site a session's state when it changed (again: whatever it heard last). What the site answered, if told. */
 export async function reportState(session, state, reason = null, model = null, again = false, cwd = null) {
-  const f = mark(session), now = Date.now() / 1000
-  const last = readJson(f) || {}
+  const now = Date.now() / 1000
+  const last = readJson(mark(session)) || {}
   // This computer's own record comes first, whether the site hears it or not: the app reads it. "at" is when the state
-  // began, and for work when the session last showed it.
+  // began, and for work when the session last showed it. Written where it can be (a sandbox keeps a home read-only).
   const same = last.state === state && last.reason === reason
   const m = { ...named(session, cwd || last.cwd), state, reason, at: same && state !== 'working' ? last.at ?? now : now, told: last.told ?? null, ...kept(last) }
-  save(f, 'tried' in last ? { ...m, tried: last.tried } : m)
+  keepRun(mark(session), 'tried' in last ? { ...m, tried: last.tried } : m)
   const target = binding(session), told = m.told || {}
   // only a change is news to the site; a session at work says so again after five minutes, so it knows it still is
   if (!again && sameTarget(told.target, target) && told.state === state && told.reason === reason && (state !== 'working' || now - (told.at ?? 0) < 300)) return null
   if (!again && now - (last.tried ?? 0) < 60) return null // the site did not answer a moment ago: not at every tool
-  save(f, { ...m, tried: now })
+  keepRun(mark(session), { ...m, tried: now })
   const body = { task: null, ...target, session, client: me().client, kit: KIT, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}) }
   const { data } = await call('POST', '/api/report', { body, token: token(), timeout: 4000 }) // a site that does not answer holds a tool up no longer
-  save(f, { ...m, ...kept(readJson(f)), told: { state, reason, at: now, target } }) // a line left while the site was asked stays
+  keepRun(mark(session), { ...m, ...kept(readJson(mark(session))), told: { state, reason, at: now, target } }) // a line left while the site was asked stays
   return data
 }
 
-/** Bind this session to an issue (or `off`). The site checks the task before a working binding is replaced. */
+/** Bind this session to an issue or a pull request (or `off`), and say in one line what it is bound to now and what it
+ * was before: run and answered with nothing, sessions could not tell whether it took (12-01). The site checks the task
+ * before a working binding is replaced. */
 export async function bindTask(session, args) {
-  // `owner/repo 12` is the same as `owner/repo#12`: a bare # keeps a command in Codex's sandbox (it may be glob syntax)
-  if (/^[\w.-]+\/[\w.-]+$/.test(args[0] || '') && /^[1-9]\d*$/.test(args[1] || '')) args = [`${args[0]}#${args[1]}`, ...args.slice(2)]
+  args = taskWords(args)
   if (!args.length || args.length > 2 || (args[0] !== 'off' && !/^[\w.-]+\/[\w.-]+#[1-9]\d*$/.test(args[0]))) throw new Error('task \'owner/repo#n\' [branch] binds this session to an issue (owner/repo n works too), and task off unbinds it.')
   if (session === 'self') throw new Error('task binds a session to an issue: run it inside your client’s session (Claude Code and Codex name theirs).')
   const off = args[0] === 'off'
   const [task, route] = off ? [] : args
   const target = !task ? {} : route ? { task, route } : { task }
+  const was = binding(session).task
   const { data } = await call('POST', '/api/report', { body: { session, client: me().client, kit: KIT, state: off ? 'ended' : 'working', task: null, ...target }, token: token() })
   if (data.refused) throw new Error(`${data.refused} The binding is as it was.`)
-  save(taskMark(session), target)
+  keepRun(taskMark(session), target) // the site has it: nothing here may fail now
   // the mark forgets what the site heard, so the session's next state is told whatever it is; its state stays as it was
   const { told, tried, ...last } = readJson(mark(session)) || {}
-  save(mark(session), { ...last, ...named(session) })
+  keepRun(mark(session), { ...last, ...named(session) })
+  const before = was && was !== task ? `; before, it was bound to ${was}.` : '.'
+  if (off) return console.log(`This session is bound to nothing now${before}`)
+  let what = {}
+  try { what = (await call('GET', `/api/repos/${task.replace('#', '/issues/')}`, { token: token() })).data } catch {} // bound all the same: the line goes without the title
+  const state = what.merged ? 'merged' : what.state || 'open'
+  const about = what.title ? `, the ${what.pull_request ? 'pull request' : 'issue'} “${what.title}”${state === 'open' ? '' : ` (${state})`} (${what.html_url})` : ''
+  console.log(`This session is bound to ${task}${route ? ` on route ${route}` : ''} now${about}${before}`)
 }
 
 // ---- whose session it is ---------------------------------------------------------------------------------------------
@@ -173,7 +182,7 @@ export async function listen(argv, stdin) {
   // An unattended run (claude -p, the Agent SDK) ends when its turn does: nobody idles there to be woken, and the client
   // waits for this hook before it exits.
   if (process.env.CLAUDE_CODE_SESSION_ATTENDED === '0' || (process.env.CLAUDE_CODE_ENTRYPOINT || '').startsWith('sdk')) return 0
-  const since = Date.now() / 1000, me_ = mark(session).replace(/\.json$/, '.listen')
+  const since = Date.now() / 1000, me_ = join(RUN, markName(session) + '.listen') // one place, wherever the marks are
   save(me_, String(process.pid)) // one listener a session: the next Stop's takes this one's place
   const mine = () => readJson(me_) === String(process.pid)
   const pid = Number(process.env.CLAUDE_PID || 0)
@@ -217,9 +226,9 @@ export async function brief(session = '', model = null, start = true, cwd = null
   const target = session && start ? binding(session) : {}
   const q = session ? '?' + new URLSearchParams({ ...target, session, client: me().client, kit: KIT, ...(start ? { state: 'idle' } : {}), ...(model ? { model } : {}) }) : ''
   const m = { ...(session && start ? { ...named(session, cwd), ...kept(readJson(mark(session))) } : {}), state: 'idle', reason: null, at: Date.now() / 1000, told: null }
-  if (session && start) save(mark(session), m) // the session is here whether or not the site answers
+  if (session && start) keepRun(mark(session), m) // the session is here whether or not the site answers
   const { data } = await call('GET', '/api/brief' + q, { token: token(), text: true })
-  if (session && start) save(mark(session), { ...m, told: { state: 'idle', reason: null, at: m.at } })
+  if (session && start) keepRun(mark(session), { ...m, told: { state: 'idle', reason: null, at: m.at } })
   return data
 }
 
@@ -310,7 +319,7 @@ export async function hook(argv, stdin) {
   if (['sessionstart', 'stop', 'afteragent', 'agentstop', 'sessionend'].includes(e)) {
     const due = join(RUN, 'usage-at') // the plan's usage, at most every ten minutes, in the background
     if (age(due) > 600_000) {
-      save(due, {})
+      try { save(due, {}) } catch { return } // a run folder that cannot be written would start it at every event
       spawn(process.execPath, [process.argv[1], 'usage'], { detached: true, stdio: 'ignore', env: { ...process.env } }).unref()
     }
   }

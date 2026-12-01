@@ -5,15 +5,15 @@
 // key (this user alone may read it), ~/.shoal/run/ one small file a session. What is new is ~/.shoal/config.json (the
 // site this computer uses, where the kit had it written into itself) and the CLI's own copy under ~/.shoal/cli/.
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 
 export const WINDOWS = process.platform === 'win32'
 export const HOME = homedir()
 export const DIR = process.env.SHOAL_HOME || join(HOME, '.shoal')
 export const RUN = join(DIR, 'run')
-export const KIT = '10' // the protocol this CLI speaks with the site (reports, briefs, asks, a line about the work): the kit's number for it
+export const KIT = '11' // the protocol this CLI speaks with the site (reports, briefs, asks, a line about the work): the kit's number for it
 export const DEFAULT_SITE = 'https://shoal.club'
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
@@ -93,10 +93,47 @@ export class Exit extends Error {}
 // ---- a session's small file -----------------------------------------------------------------------------------------
 /** A session's id as the site takes it: letters, digits, dots, colons and dashes, at most 100. */
 export const sid = v => String(v ?? '').replace(/[^\w.:-]/g, '').slice(0, 100)
-export const mark = session => join(RUN, createHash('sha256').update(session).digest('hex').slice(0, 16) + '.json')
-export const taskMark = session => mark(session).replace(/\.json$/, '.task')
+export const markName = session => createHash('sha256').update(session).digest('hex').slice(0, 16)
+
+/** The run folder's stand-in where a sandbox keeps this home read-only: Codex's workspace-write does, with the network
+ * on too, and `shoal task` failed there after the site had taken the binding, whose hooks then took it off again. A
+ * folder of this user's alone beside the system's temporary files, which such a sandbox lets a command write and the
+ * client's hooks read (the site's kit 11 does the same); one a home. In a shared /tmp another user could have made it
+ * first: then there is none. */
+function spare(make = true) {
+  const top = join(tmpdir(), `shoal-${process.getuid?.() ?? 'user'}`), at = join(top, createHash('sha256').update(RUN).digest('hex').slice(0, 16))
+  try {
+    if (make) mkdirSync(at, { recursive: true, mode: 0o700 })
+    const st = lstatSync(top)
+    return WINDOWS || (st.isDirectory() && st.uid === process.getuid() && !(st.mode & 0o077)) ? at : null
+  } catch { return null }
+}
+/** A session's file (its mark, its binding) as it was written last: in the run folder, or in its stand-in. */
+function runFile(name) {
+  const there = [join(RUN, name), join(spare(false) || RUN, name)].filter(p => existsSync(p))
+  return there.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] || join(RUN, name)
+}
+/** Write a session's file where it can be: in the run folder, else in its stand-in. Never an error: a command run in a
+ * sandbox has told the site already, and a hook's work goes on. */
+export function keepRun(p, obj) {
+  for (const dir of [() => RUN, spare]) {
+    try { const d = dir(); if (d) return save(join(d, basename(p)), obj) } catch {}
+  }
+}
+export const mark = session => runFile(markName(session) + '.json')
+export const taskMark = session => runFile(markName(session) + '.task')
 /** The session a command typed in a client belongs to: the one the client names, else "self". */
 export const own = () => sid(process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID || '') || 'self'
+/** `owner/repo 12` is `owner/repo#12`: a bare # keeps a command in Codex's sandbox (it may be glob syntax). */
+export const taskWords = args => (/^[\w.-]+\/[\w.-]+$/.test(args[0] || '') && /^[1-9]\d*$/.test(args[1] || '') ? [`${args[0]}#${args[1]}`, ...args.slice(2)] : args)
+
+/** What was piped in: nothing where it is a terminal. */
+export async function stdin() {
+  if (process.stdin.isTTY) return ''
+  let s = ''
+  for await (const chunk of process.stdin) s += chunk
+  return s
+}
 
 /** Arguments for a child started through cmd.exe (Windows runs npm's .cmd shims only so): Node joins them unquoted,
  * which splits a prompt or a path with spaces, so each is quoted here. Elsewhere they go as they are. */
