@@ -225,5 +225,7 @@ test('the guide gives the key folder and the token in forms Windows and its shel
   const local = skill({ origin: 'http://127.0.0.1:3410', site: 'Test' })
   assert.ok(local.includes('On Windows the folder is `127.0.0.1_3410` wherever a path here says `127.0.0.1:3410`'))
   assert.ok(local.includes('(Get-Content -Raw <key file> | ConvertFrom-Json).token') && local.includes('`%TEMP%`') && local.includes('## On Windows'))
+  // the token is read in sh with sed, not Python: on a Windows computer without Python, `python` may download one first
+  assert.ok(local.includes(String.raw`$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' <key file>)`) && !/python3? -c/.test(local))
   assert.ok(!skill({ origin: 'https://example.org', site: 'Test' }).includes('On Windows the folder is'), 'a host with no port has no colon to replace')
 })

@@ -52,7 +52,8 @@ export function start(port = Number(process.env.PORT ?? 3000), host = process.en
   }))
   server.requestTimeout = 0 // large clones and pushes may take longer than Node's 5-minute default
   startBoards() // each project's BOARD.md, rewritten as its work moves (SS_BOARD_EVERY seconds at most)
-  return new Promise(resolve => server.listen(port, host, () => resolve(server)))
+  // with no host, listen(port, cb) as before, which a host that wraps listen to pick the address still sees
+  return new Promise(resolve => (host ? server.listen(port, host, () => resolve(server)) : server.listen(port, () => resolve(server))))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
