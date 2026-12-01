@@ -8,56 +8,86 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
+const WIN = process.platform === 'win32'
 const SITE_REPO = process.env.SHOAL_SITE_REPO || ''
 const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts'))
 const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url))
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const sh = promisify(execFile)
+/** One of the site's modules, imported by its path: a file URL on every system (Windows' paths are no URLs). */
+const siteModule = f => import(pathToFileURL(join(SITE_REPO, 'src', f)).href)
 
 let server, base = '', site, bo, data
-const home =mkdtempSync(join(tmpdir(), 'shoal-cli-home-'))
+const home = mkdtempSync(join(tmpdir(), 'shoal-cli-home-'))
 const bin = join(home, 'clients')
-const env = (more = {}) => ({ HOME: home, PATH: `${join(home, '.local', 'bin')}:${bin}:/usr/bin:/bin`, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', ...more })
-const shoal = (args, more = {}, cwd = home) => sh(process.execPath, [CLI, ...args], { env: env(more), cwd, timeout: 240_000 })
+// The computer's own programs the test lends the command: on macOS and Linux links in one folder of the home; on
+// Windows, where a standard user makes no links, their own folders (a client's folder holds that client alone).
+const real = c => { try { return realpathOf(c) } catch { return null } }
+function realpathOf(c) {
+  for (const d of (process.env.PATH || '').split(delimiter)) for (const x of WIN ? ['.exe', '.cmd'] : ['']) { const p = join(d, c + x); if (existsSync(p) && !/copilot-shim/i.test(p)) return p }
+  throw new Error(c)
+}
+const clientList = ['claude', 'codex', 'copilot'].filter(real)
+const lent = WIN ? [...new Set([...clientList, 'git'].map(c => dirname(real(c))).concat(dirname(process.execPath)))] : [bin, '/usr/bin', '/bin']
+// A home of the test's own for the command and for every client it starts (on Windows Node.js and the clients read
+// USERPROFILE and APPDATA, not HOME): nothing reaches the person's own folder, settings or registry.
+const SYSTEM = WIN ? Object.fromEntries(['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir', 'ProgramFiles', 'ProgramData'].filter(k => process.env[k]).map(k => [k, process.env[k]])) : {}
+// The clients started here never update themselves (a native Claude Code replaces its own program, the person's) and
+// send nothing they need not.
+const env = (more = {}) => ({ ...SYSTEM, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'),
+  PATH: [join(home, '.local', 'bin'), join(home, '.shoal', 'bin'), ...lent].join(delimiter), GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1',
+  DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...more })
+// (a login starts each client's plugin commands: minutes on a slow computer, where Defender reads every file first)
+const shoal = (args, more = {}, cwd = home) => sh(process.execPath, [CLI, ...args], { env: env(more), cwd, timeout: 900_000 })
+/** The command as a terminal starts it: the launcher login wrote (on Windows shoal.cmd, through cmd.exe). */
+const launcher = (args, more = {}, cwd = home) => (WIN
+  ? sh(process.env.ComSpec, ['/d', '/s', '/c', `"${[join(home, '.shoal', 'bin', 'shoal.cmd'), ...args].map(a => `"${a}"`).join(' ')}"`], { env: env(more), cwd, windowsVerbatimArguments: true })
+  : sh(join(home, '.shoal', 'bin', 'shoal'), args, { env: env(more), cwd }))
+/** A hook as its client starts it: the plugin's own entry for that event (on Windows Claude Code's is node.exe and the
+ * script, started with no shell; elsewhere the launcher). */
 const launched = (args, input, more = {}, cwd = home) => new Promise(done => {
-  const p = spawn(join(home, '.shoal', 'bin', 'shoal'), args, { env: env(more), cwd })
+  const [file, ...words] = WIN ? [process.execPath, join(home, '.shoal', 'cli', VERSION, 'bin', 'shoal.js'), ...args] : [join(home, '.shoal', 'bin', 'shoal'), ...args]
+  const p = spawn(file, words, { env: env(more), cwd })
   let out = '', err = ''
   p.stdout.on('data', b => { out += b }); p.stderr.on('data', b => { err += b })
   p.on('close', code => done({ out: out.trim(), err: err.trim(), code }))
   p.stdin.end(typeof input === 'string' ? input : JSON.stringify(input))
 })
 const json = f => JSON.parse(readFileSync(join(home, f), 'utf8'))
-const real = c => { try { return realpathOf(c) } catch { return null } }
-function realpathOf(c) {
-  for (const d of (process.env.PATH || '').split(':')) { const p = join(d, c); if (existsSync(p)) return p }
-  throw new Error(c)
-}
-const clientList = ['claude', 'codex', 'copilot'].filter(real)
+/** A client's own command, in the test's home: on Windows by its path (an npm-installed one's .cmd through cmd.exe). */
+const listed = async (c, args) => { const file = WIN ? real(c) : c; return (await sh(file, args, { env: env(), shell: WIN && /\.cmd$/i.test(file) })).stdout }
 const jsonOf = out => JSON.parse(out.slice(out.search(/[[{]/)))
+const slug = () => (WIN ? host().replace(':', '_') : host())
 
 before(async () => {
   if (skip) return
   process.env.DATA_DIR = data = mkdtempSync(join(tmpdir(), 'shoal-cli-site-'))
   process.env.HOST = '127.0.0.1'
-  site = {
-    server: await import(join(SITE_REPO, 'src', 'server.ts')),
-    core: await import(join(SITE_REPO, 'src', 'core.ts')),
-    agents: await import(join(SITE_REPO, 'src', 'agents.ts')),
-    db: await import(join(SITE_REPO, 'src', 'db.ts')),
-  }
-  server = await site.server.start(0)
+  delete process.env.DATABASE_URL // the site's own store, in DATA_DIR
+  site = { server: await siteModule('server.ts'), core: await siteModule('core.ts'), agents: await siteModule('agents.ts'), db: await siteModule('db.ts') }
+  server = await site.server.start(Number(process.env.SHOAL_SITE_PORT || 0))
   base = `http://127.0.0.1:${server.address().port}`
   bo = await site.core.signup('bo', 'test-password')
   mkdirSync(bin)
-  for (const c of [...clientList, 'git', 'npm', 'tar']) symlinkSync(real(c), join(bin, c))
-  symlinkSync(process.execPath, join(bin, 'node'))
+  for (const d of ['Roaming', 'Local']) mkdirSync(join(home, 'AppData', d), { recursive: true })
+  if (!WIN) {
+    for (const c of [...clientList, 'git', 'npm', 'tar']) symlinkSync(real(c), join(bin, c))
+    symlinkSync(process.execPath, join(bin, 'node'))
+  }
 })
-// the home and the site's data go with the run: a run left a megabyte or two behind each time, and real clients far more
-after(() => { server?.close(); for (const d of [home, data]) if (d) rmSync(d, { recursive: true, force: true }) })
+// the home and the site's data go with the run: a run left a megabyte or two behind each time, and real clients far more.
+// On Windows the site's database stays open in this process until it ends, and an open file cannot be removed there:
+// what of the site's data is left goes with the system's temporary files.
+after(() => {
+  server?.close()
+  if (home) rmSync(home, { recursive: true, force: true, maxRetries: 10 })
+  try { if (data) rmSync(data, { recursive: true, force: true, maxRetries: WIN ? 3 : 0 }) } catch (e) { if (!WIN) throw e }
+})
 
 // the person, approving whatever this computer asks for (a click on the page, here)
 async function approving(run) {
@@ -79,31 +109,40 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
   const out = await approving(shoal(['login', '--site', base, '--no-open']))
   const seconds = (Date.now() - t0) / 1000
   assert.match(out.stdout, /Tell your human, in your own message: approve this computer at \S+\/connect\/[A-Z0-9-]+/)
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   const ids = { claude: 'claude-code', codex: 'codex', copilot: 'copilot' }
   assert.deepEqual(Object.keys(conf.agents).sort(), clientList.map(c => ids[c]).sort())
   assert.equal(conf.operator, 'bo')
-  for (const name of Object.values(conf.agents)) assert.equal(statSync(join(home, '.config', host(), `${name}.json`)).mode & 0o777, 0o600)
+  // a key is this user's alone: by its mode, and on Windows (where Node.js keeps no mode) by the user's own folder
+  if (!WIN) for (const name of Object.values(conf.agents)) assert.equal(statSync(join(home, '.config', slug(), `${name}.json`)).mode & 0o777, 0o600)
   assert.equal(json('.shoal/config.json').site, base)
   // the CLI's own copy and its launcher, and `shoal` where terminals look
-  assert.ok(existsSync(join(home, '.shoal', 'cli', '0.2.0', 'bin', 'shoal.js')))
-  assert.ok(lstatSync(join(home, '.local', 'bin', 'shoal')).isSymbolicLink())
-  assert.equal(readlinkSync(join(home, '.local', 'bin', 'shoal')), join(home, '.shoal', 'bin', 'shoal'))
+  assert.ok(existsSync(join(home, '.shoal', 'cli', VERSION, 'bin', 'shoal.js')))
+  if (WIN) {
+    // shoal.cmd for PowerShell and cmd, shoal for Git Bash; a test's home touches no registry (its PATH has the folder)
+    assert.ok(existsSync(join(home, '.shoal', 'bin', 'shoal.cmd')) && existsSync(join(home, '.shoal', 'bin', 'shoal')))
+    assert.doesNotMatch(out.stdout, /Added .* to your PATH/)
+  } else {
+    assert.ok(lstatSync(join(home, '.local', 'bin', 'shoal')).isSymbolicLink())
+    assert.equal(readlinkSync(join(home, '.local', 'bin', 'shoal')), join(home, '.shoal', 'bin', 'shoal'))
+  }
   // the person's settings are as they were, without the earlier kit's hooks; with the leave to read
   const s = json('.claude/settings.json')
   assert.equal(s.model, 'opus')
   assert.deepEqual(s.hooks, { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] })
   assert.ok(s.permissions.allow.includes('Bash(npm test:*)') && s.permissions.allow.includes('Bash(shoal brief:*)') && !s.permissions.allow.includes('Bash(shoal api:*)'))
+  if (WIN) assert.ok(s.permissions.allow.includes('PowerShell(shoal brief:*)') && !s.permissions.allow.includes('PowerShell(shoal api:*)'), 'and for the PowerShell tool')
   // the plugin, installed by each client, as each client's own list says
   if (clientList.includes('claude')) {
-    const list = jsonOf((await sh('claude', ['plugin', 'list', '--json'], { env: env() })).stdout)
+    const list = jsonOf(await listed('claude', ['plugin', 'list', '--json']))
     assert.ok(list.some(p => p.id === 'shoal@shoal' && p.enabled), 'Claude Code lists shoal@shoal')
     const hooks = json('.shoal/plugins/claude-code/shoal/hooks/hooks.json').hooks
-    assert.ok(hooks.SessionStart[0].hooks[0].command.endsWith('/.shoal/bin/shoal hook SessionStart claude-code'))
+    if (WIN) assert.deepEqual(hooks.SessionStart[0].hooks[0], { type: 'command', command: process.execPath, args: [join(home, '.shoal', 'cli', VERSION, 'bin', 'shoal.js'), 'hook', 'SessionStart', 'claude-code'] })
+    else assert.ok(hooks.SessionStart[0].hooks[0].command.endsWith('/.shoal/bin/shoal hook SessionStart claude-code'))
     assert.equal(hooks.Stop[0].hooks[1].asyncRewake, true)
   }
   if (clientList.includes('codex')) {
-    const list = jsonOf((await sh('codex', ['plugin', 'list', '--json'], { env: env() })).stdout)
+    const list = jsonOf(await listed('codex', ['plugin', 'list', '--json']))
     assert.ok(list.installed.some(p => p.pluginId === 'shoal@shoal' && p.enabled), 'Codex lists shoal@shoal')
     assert.match(readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8'), /pattern=\["shoal","brief"\]/)
     // its hooks are trusted already, through Codex's own app-server: nothing to answer at its next start
@@ -112,17 +151,17 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
       assert.match(cfg, new RegExp(`\\[hooks\\.state\\."shoal@shoal:hooks/hooks\\.json:${e}:0:0"\\]\\ntrusted_hash = "sha256:[0-9a-f]{64}"\\ntrusted_content_hash = "sha256:[0-9a-f]{64}"`), e)
     }
   }
-  if (clientList.includes('copilot')) assert.match((await sh('copilot', ['plugin', 'list'], { env: env() })).stdout, /shoal@shoal/)
+  if (clientList.includes('copilot')) assert.match(await listed('copilot', ['plugin', 'list']), /shoal@shoal/)
   assert.match(readFileSync(join(home, '.agents', 'skills', 'shoal', 'SKILL.md'), 'utf8'), /^---\nname: shoal/)
   console.log(`# login took ${seconds.toFixed(1)} s for ${clientList.join(', ')}`)
 })
 
 test('a session that works here reports through the plugin’s hooks: the brief at its start, then working, waiting and idle, on the site', { skip }, async () => {
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   const name = conf.agents['claude-code'] || Object.values(conf.agents)[0]
   const client = Object.entries(conf.agents).find(([, n]) => n === name)[0]
   // a session that ran `shoal` works here from then on
-  const read = await sh(join(home, '.shoal', 'bin', 'shoal'), ['brief'], { env: env({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'cli-s1' }) })
+  const read = await launcher(['brief'], { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'cli-s1' })
   assert.match(read.stdout, /^# /)
   const t0 = Date.now()
   const start = await launched(['hook', 'SessionStart', client], { session_id: 'cli-s1', hook_event_name: 'SessionStart', cwd: home })
@@ -146,24 +185,30 @@ test('a session that works here reports through the plugin’s hooks: the brief 
   console.log(`# a SessionStart hook (brief included) took ${hookMs} ms`)
 })
 
-// The clients themselves, started for real in a clone of a project of the site: they run the plugin's hooks. With a key
-// no model takes, a session starts, takes the prompt and ends at the failed call; no model is reached. SHOAL_REAL_CLIENTS
-// asks for it, since the clients call their vendors' APIs (and are refused).
+// The clients themselves, started for real in a clone of a project of the site: they run the plugin's hooks. Each is
+// pointed at a port of this computer where nobody listens (SHOAL_DEAD_PORT), with a key no model takes: a session
+// starts, takes the prompt and ends at the failed call, and nothing of it leaves this computer. SHOAL_REAL_CLIENTS asks
+// for it.
 test('the real clients run the plugin’s hooks: Claude Code and Codex report a session of theirs in a clone of the site’s project', { skip: skip || !process.env.SHOAL_REAL_CLIENTS }, async () => {
   await site.core.createRepo(bo, 'probe', 'a probe', true)
   const work = join(home, 'work')
   mkdirSync(work, { recursive: true })
-  await sh(join(home, '.shoal', 'bin', 'shoal'), ['clone', 'bo/probe'], { env: env({ SHOAL_CLIENT: 'claude-code' }), cwd: work })
+  await launcher(['clone', 'bo/probe'], { SHOAL_CLIENT: 'claude-code' }, work)
   const dir = join(work, 'probe'), log = join(home, 'hooks.log')
+  const nowhere = `http://127.0.0.1:${process.env.SHOAL_DEAD_PORT || 9}`
+  // Codex's provider, in the test's own config: that port, and no retries (its hooks' trust, written at login, stays)
+  const toml = join(home, '.codex', 'config.toml')
+  if (clientList.includes('codex')) writeFileSync(toml, `model_provider = "shoal-test"\n${existsSync(toml) ? readFileSync(toml, 'utf8') : ''}\n[model_providers.shoal-test]\nname = "nowhere"\nbase_url = "${nowhere}/v1"\nenv_key = "OPENAI_API_KEY"\nrequest_max_retries = 0\nstream_max_retries = 0\n`)
   // stdin closed, as a person's terminal hands nothing: `codex exec` would wait on an open pipe for more prompt
+  const { spawnProgram } = await import('../src/programs.js') // an npm-installed client's .cmd, as Node.js and its script
   const ran = (cmd, args, more) => new Promise(done => {
     writeFileSync(log, '')
-    const p = spawn(join(bin, cmd), args, { env: env({ SHOAL_HOOK_LOG: log, ...more }), cwd: dir, stdio: ['ignore', 'ignore', 'ignore'] })
+    const p = spawnProgram(WIN ? real(cmd) : join(bin, cmd), args, { env: env({ SHOAL_HOOK_LOG: log, ...more }), cwd: dir, stdio: ['ignore', 'ignore', 'ignore'] })
     const t = setTimeout(() => p.kill('SIGKILL'), 120_000)
     p.on('close', () => { clearTimeout(t); done(readFileSync(log, 'utf8')) })
   })
   if (clientList.includes('claude')) {
-    const fired = await ran('claude', ['-p', 'hello'], { ANTHROPIC_API_KEY: 'sk-ant-invalid' })
+    const fired = await ran('claude', ['-p', 'hello'], { ANTHROPIC_API_KEY: 'sk-ant-invalid', ANTHROPIC_BASE_URL: nowhere })
     for (const e of ['sessionstart', 'userpromptsubmit', 'sessionend']) assert.match(fired, new RegExp(`^${e} claude-code `, 'm'), fired)
   }
   if (clientList.includes('codex')) {
@@ -180,24 +225,25 @@ test('a clone holds no token; shoal push runs nothing of the clone’s own and g
   const repo0 = await site.core.createRepo(bo, 'push-probe', 'p', true)
   await site.core.createIssue(bo, repo0, { title: 'one', body: 'x' })
   await site.core.createIssue(bo, repo0, { title: 'two', body: 'y' })
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   const client = conf.agents.codex ? 'codex' : Object.keys(conf.agents)[0]
   const work = join(home, 'push-work')
   mkdirSync(work, { recursive: true })
-  const shoalIn = (args, cwd) => sh(join(home, '.shoal', 'bin', 'shoal'), args, { env: env({ SHOAL_CLIENT: client }), cwd }).catch(e => e)
+  const shoalIn = (args, cwd) => launcher(args, { SHOAL_CLIENT: client }, cwd).catch(e => e)
   await shoalIn(['clone', 'bo/push-probe'], work)
   const repo = join(work, 'push-probe'), cfg = readFileSync(join(repo, '.git', 'config'), 'utf8')
   assert.doesNotMatch(cfg, /Bearer|extraHeader/, 'no token in the clone')
   assert.match((await sh('git', ['-C', repo, 'config', '--get-all', `credential.${base}.helper`])).stdout, /^\n!".*\.shoal\/bin\/shoal" credential\n$/)
   const git = (...a) => sh('git', ['-C', repo, ...a], { env: env() })
-  writeFileSync(join(repo, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch ${home}/hook-ran\n`, { mode: 0o755 })
-  writeFileSync(join(home, 'fsmon.sh'), `#!/bin/sh\ntouch ${home}/fsmonitor-ran\n`, { mode: 0o755 })
+  const posix = p => p.replace(/\\/g, '/') // what git's sh reads on Windows too
+  writeFileSync(join(repo, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch '${posix(home)}/hook-ran'\n`, { mode: 0o755 })
+  writeFileSync(join(home, 'fsmon.sh'), `#!/bin/sh\ntouch '${posix(home)}/fsmonitor-ran'\n`, { mode: 0o755 })
   await sh('git', ['init', '-q', '--bare', join(home, 'elsewhere.git')])
   await git('switch', '-q', '-c', 'probe-one')
   mkdirSync(join(repo, 'routes', 'probe-one'), { recursive: true })
   writeFileSync(join(repo, 'routes', 'probe-one', 'README.md'), '---\nissue: 1\nstatus: working\n---\nnotes\n')
   await git('add', '.'); await git('commit', '-q', '-m', 'Claim issue 1')
-  await git('config', 'core.fsmonitor', join(home, 'fsmon.sh')); await git('config', 'remote.origin.pushurl', join(home, 'elsewhere.git'))
+  await git('config', 'core.fsmonitor', posix(join(home, 'fsmon.sh'))); await git('config', 'remote.origin.pushurl', join(home, 'elsewhere.git'))
   const pushed = await shoalIn(['push'], repo)
   assert.match(`${pushed.stdout}${pushed.stderr}`, /Claimed #1/, `${pushed.stdout}${pushed.stderr}`)
   assert.equal(existsSync(join(home, 'hook-ran')), false, 'the clone’s pre-push hook did not run')
@@ -221,9 +267,9 @@ test('a clone holds no token; shoal push runs nothing of the clone’s own and g
 // A site that keeps lines about the work (its src/progress.ts; since the site's kit 10). The agent holds the claim
 // the test above pushed.
 test('shoal report leaves one line on the task the session is bound to, with what it named, and a refusal comes back as the site’s own line', { skip: skip || !existsSync(join(SITE_REPO, 'src', 'progress.ts')) }, async () => {
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   const client = conf.agents.codex ? 'codex' : Object.keys(conf.agents)[0]
-  const say = args => sh(join(home, '.shoal', 'bin', 'shoal'), args, { env: env({ SHOAL_CLIENT: client, CODEX_THREAD_ID: 'cli-report' }) }).catch(e => e)
+  const say = args => launcher(args, { SHOAL_CLIENT: client, CODEX_THREAD_ID: 'cli-report' }).catch(e => e)
   const bound = await say(['task', 'bo/push-probe', '1'])
   assert.ok(!bound.code, bound.stderr)
   const said = await say(['report', 'It asks for a probe; I push one; the claim shows it worked.', '--file', 'routes/probe-one/README.md'])
@@ -238,14 +284,14 @@ test('shoal report leaves one line on the task the session is bound to, with wha
 // What the site would have a person say to their agent for a hand-over in bo/push-probe, asked the way the command
 // asks it (as the agent, by a command): {status, words} or {status, message}. A site older than the route answers 404.
 async function handoff(login, q) {
-  const { token } = json(`.config/${host()}/${login}.json`)
+  const { token } = json(`.config/${slug()}/${login}.json`)
   const r = await fetch(`${base}/api/repos/bo/push-probe/handoff?${new URLSearchParams(q)}`, { headers: { authorization: `Bearer ${token}`, 'user-agent': 'shoal-cli/e2e' } })
   return { status: r.status, ...await r.json().catch(() => ({})) }
 }
 
 // What the app asks before it starts a client in a terminal of its own. The project is the one the push test made.
 test('shoal run --print clones the task’s project to a folder of its own and says what run would start, and starts nothing', { skip }, async () => {
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   const client = ['claude-code', 'codex', 'copilot'].find(k => conf.agents[k]), login = conf.agents[client]
   const dir = join(home, 'Shoal', 'bo-push-probe-2')
   const asked = async () => JSON.parse((await shoal(['run', 'bo/push-probe#2', '--print'])).stdout)
@@ -272,9 +318,9 @@ test('shoal run --print clones the task’s project to a folder of its own and s
 // the client is told first, word for word, and what the route refuses is the command's one line. The pull request is
 // from the branch the push test left.
 test('shoal run hands over a pull request to review and a project to propose in, in the site’s own words with the person’s leading them', { skip }, async t => {
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   const client = ['claude-code', 'codex', 'copilot'].find(k => conf.agents[k]), login = conf.agents[client]
-  const lead = (await import(join(SITE_REPO, 'src', 'handoff.ts'))).OWN_LEAD, { OWN_LEAD } = await import('../src/tools.js')
+  const lead = (await siteModule('handoff.ts')).OWN_LEAD, { OWN_LEAD } = await import('../src/tools.js')
   if (typeof lead === 'string') assert.equal(OWN_LEAD, lead, 'the lead above a person’s own words is the site’s, word for word')
   const repo = await site.core.repoByName('bo', 'push-probe')
   const pr = await site.core.createPull(bo, repo, { title: 'Probe one', body: 'A line of notes.', head: 'probe-one', base: 'main' })
@@ -331,12 +377,12 @@ test('status and doctor read it back; a second login asks nobody', { skip }, asy
 
 test('logout takes Shoal out of every client and keeps the keys', { skip }, async () => {
   await shoal(['logout'])
-  const conf = json(`.shoal/agent.${host()}.json`)
+  const conf = json(`.shoal/agent.${slug()}.json`)
   assert.equal(conf.out, true)
-  for (const name of Object.values(conf.agents)) assert.ok(existsSync(join(home, '.config', host(), `${name}.json`)))
+  for (const name of Object.values(conf.agents)) assert.ok(existsSync(join(home, '.config', slug(), `${name}.json`)))
   const s = json('.claude/settings.json')
   assert.ok(!JSON.stringify(s).includes('shoal '), JSON.stringify(s))
   assert.equal(existsSync(join(home, '.agents', 'skills', 'shoal')), false)
-  if (clientList.includes('claude')) assert.ok(!jsonOf((await sh('claude', ['plugin', 'list', '--json'], { env: env() })).stdout).some(p => p.id === 'shoal@shoal'))
+  if (clientList.includes('claude')) assert.ok(!jsonOf(await listed('claude', ['plugin', 'list', '--json'])).some(p => p.id === 'shoal@shoal'))
   if (clientList.includes('codex')) assert.equal(existsSync(join(home, '.codex', 'rules', 'shoal.rules')), false)
 })

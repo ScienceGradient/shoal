@@ -8,21 +8,26 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
+const WIN = process.platform === 'win32'
 const SITE_REPO = process.env.SHOAL_SITE_REPO || ''
 const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts'))
 const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url))
 const sh = promisify(execFile)
+const siteModule = f => import(pathToFileURL(join(SITE_REPO, 'src', f)).href) // a file URL: Windows' paths are no URLs
 
 let server, base = '', core, data, ada, bo, eve, agent, repo
 const home = mkdtempSync(join(tmpdir(), 'shoal-watch-home-'))
 const run = join(home, '.shoal', 'run'), clone = join(home, 'work', 'probe')
-// git is all this computer has on its PATH: no client of the person's is there to be started
-const env = session => ({ HOME: home, PATH: '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_CLIENT: 'claude-code', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session })
+// git is all this computer has on its PATH: no client of the person's is there to be started (on Windows git's own
+// folder, and what Windows' programs need to start); the home is the test's for Node.js on every system
+const gitDir = WIN ? dirname((process.env.PATH || '').split(delimiter).map(d => join(d, 'git.exe')).find(existsSync) || 'git.exe') : null
+const SYSTEM = WIN ? Object.fromEntries(['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir'].filter(k => process.env[k]).map(k => [k, process.env[k]])) : {}
+const env = session => ({ ...SYSTEM, HOME: home, USERPROFILE: home, PATH: WIN ? gitDir : '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_CLIENT: 'claude-code', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session })
 const shoal = (session, args, cwd = home) => sh(process.execPath, [CLI, ...args], { env: env(session), cwd })
 const started = (session, args, ms = 0) => new Promise(done => {
   const p = spawn(process.execPath, [CLI, ...args], { env: env(session), cwd: home })
@@ -45,8 +50,10 @@ before(async () => {
   if (skip) return
   process.env.DATA_DIR = data = mkdtempSync(join(tmpdir(), 'shoal-watch-site-'))
   process.env.HOST = '127.0.0.1'
-  core = await import(join(SITE_REPO, 'src', 'core.ts'))
-  server = await (await import(join(SITE_REPO, 'src', 'server.ts'))).start(0)
+  delete process.env.DATABASE_URL // the site's own store, in DATA_DIR
+  core = await siteModule('core.ts')
+  // the port after site.test.js's, where one is named: node --test runs the two files at once
+  server = await (await siteModule('server.ts')).start(process.env.SHOAL_SITE_PORT ? Number(process.env.SHOAL_SITE_PORT) + 1 : 0)
   base = `http://127.0.0.1:${server.address().port}`
   // ada owns the project (its maintainer), bo is the agent's person, eve is neither
   ;[ada, bo, eve] = [await core.signup('ada', 'test-password'), await core.signup('bo', 'test-password'), await core.signup('eve', 'test-password')]
@@ -55,13 +62,19 @@ before(async () => {
   repo = await core.createRepo(ada, 'probe', 'a probe', true)
   await core.createIssue(ada, repo, { title: 'TITLE-ONE', body: 'x' })
   await core.createIssue(ada, repo, { title: 'TITLE-TWO', body: 'y' })
-  const host = new URL(base).host
+  const host = WIN ? new URL(base).host.replace(':', '_') : new URL(base).host // Windows takes a colon in a name for a stream's
   for (const d of [run, join(home, '.config', host), join(home, 'work')]) mkdirSync(d, { recursive: true })
   writeFileSync(join(home, '.shoal', 'config.json'), JSON.stringify({ site: base }))
   writeFileSync(join(home, '.shoal', `agent.${host}.json`), JSON.stringify({ device: 'mac', operator: 'bo', agents: { 'claude-code': 'bo-claude' } }))
   writeFileSync(join(home, '.config', host, 'bo-claude.json'), JSON.stringify({ token }), { mode: 0o600 })
 })
-after(() => { server?.close(); server?.closeAllConnections?.(); for (const d of [home, data]) if (d) rmSync(d, { recursive: true, force: true }) })
+// (on Windows the site's database stays open in this process until it ends, so what of its data is left goes with the
+// system's temporary files)
+after(() => {
+  server?.close(); server?.closeAllConnections?.()
+  if (home) rmSync(home, { recursive: true, force: true, maxRetries: 10 })
+  try { if (data) rmSync(data, { recursive: true, force: true, maxRetries: WIN ? 3 : 0 }) } catch (e) { if (!WIN) throw e }
+})
 
 test('a session bound to a task hears of what it delivered: a check’s verdict, a review that asks for changes, a maintainer’s and its person’s comments, the merge; never anyone’s text, nothing of a stranger’s comment, and nothing after the merge', { skip }, async () => {
   const s = 'w-1'

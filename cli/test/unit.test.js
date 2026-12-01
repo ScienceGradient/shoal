@@ -6,14 +6,27 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
+const WIN = process.platform === 'win32'
 const home = mkdtempSync(join(tmpdir(), 'shoal-unit-'))
-process.env.HOME = home
-process.env.USERPROFILE = home // what Node reads for the home folder on Windows
+// Nothing of the session these tests may run in (a client's own variables, a SHOAL_HOME, CLAUDE_CONFIG_DIR) reaches
+// the command: its home is this test's, on Windows too, where Node reads USERPROFILE for it, and the clients' folders
+// are in it.
+for (const k of Object.keys(process.env)) if (/^(CLAUDE|CODEX_|SHOAL_|GEMINI_CLI|CURSOR_AGENT|OPENCODE_CLIENT|LC_ALL$|LC_MESSAGES$|LANG$)/.test(k)) delete process.env[k]
+Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') })
 process.env.SHOAL_SITE = 'https://shoal.example'
+/** A file of this package, as a path (a URL's pathname is no path on Windows). */
+const own = p => fileURLToPath(new URL(p, import.meta.url))
+/** A module given by its path, as import() takes it: a file URL on every system. */
+const importable = p => JSON.stringify(pathToFileURL(p).href)
+/** The folder a site's keys are kept in: Windows takes a colon in a file name for the start of a stream's. */
+const slugOf = host => (WIN ? host.replace(':', '_') : host)
+/** What Windows' programs need of the environment to start at all (Node.js's network does not without SystemRoot). */
+const SYSTEM = WIN ? Object.fromEntries(['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'windir'].filter(k => process.env[k]).map(k => [k, process.env[k]])) : {}
+const VERSION = JSON.parse(readFileSync(own('../package.json'), 'utf8')).version
 const { stateOf } = await import('../src/hooks.js')
 const clients = await import('../src/clients.js')
 const { theApp } = await import('../src/install.js')
@@ -40,18 +53,33 @@ test('the plugin a client gets: its own events, this computer’s shoal by its f
   assert.deepEqual(read(join(p, '.claude-plugin', 'marketplace.json')).plugins.map(x => [x.name, x.source]), [['shoal', './shoal']])
   const h = read(join(p, 'shoal', 'hooks', 'hooks.json')).hooks
   assert.deepEqual(Object.keys(h), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'ElicitationResult', 'Stop', 'StopFailure', 'SessionEnd'])
-  assert.equal(h.SessionStart[0].hooks[0].command, `${join(home, '.shoal', 'bin', 'shoal')} hook SessionStart claude-code`)
+  // macOS and Linux: the launcher, by its full path. Windows: node.exe and the script, started by Claude Code itself
+  // with no shell and no batch file (exec form)
+  const script = join(home, '.shoal', 'cli', VERSION, 'bin', 'shoal.js')
+  if (WIN) assert.deepEqual(h.SessionStart[0].hooks[0], { type: 'command', command: process.execPath, args: [script, 'hook', 'SessionStart', 'claude-code'] })
+  else assert.equal(h.SessionStart[0].hooks[0].command, `${join(home, '.shoal', 'bin', 'shoal')} hook SessionStart claude-code`)
   assert.equal(h.PermissionRequest[0].hooks[0].timeout, 600)
-  assert.deepEqual(h.Stop[0].hooks.map(x => [x.command.split(' ').slice(1).join(' '), x.asyncRewake ?? false]), [['hook Stop claude-code', false], ['listen claude-code', true]])
+  const words = x => (WIN ? x.args.slice(1) : x.command.split(' ').slice(1)).join(' ')
+  assert.deepEqual(h.Stop[0].hooks.map(x => [words(x), x.asyncRewake ?? false]), [['hook Stop claude-code', false], ['listen claude-code', true]])
   assert.match(readFileSync(join(p, 'shoal', 'skills', 'shoal', 'SKILL.md'), 'utf8'), /^---\nname: shoal\n/)
   assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), /shoal brief/)
+  // /shoal:brief runs its two commands unasked with each shell tool Claude Code has here (PowerShell's on Windows too)
+  assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), WIN ? /\nallowed-tools: Bash\(shoal brief:\*\), Bash\(shoal status:\*\), PowerShell\(shoal brief:\*\), PowerShell\(shoal status:\*\)\n/ : /\nallowed-tools: Bash\(shoal brief:\*\), Bash\(shoal status:\*\)\n/)
+  // only Windows' sessions read what Windows' shells do to their words
+  assert.equal(/\*\*On Windows\*\*/.test(readFileSync(join(p, 'shoal', 'skills', 'shoal', 'SKILL.md'), 'utf8')), WIN)
   // no command shares the skill's name: Claude Code would hand a model asking for the skill the command instead
   assert.deepEqual(readdirSync(join(p, 'shoal', 'commands')), ['brief.md'])
   // and only a person starts it: its last words are "start nothing until I say so", and a model that reached for it by
   // itself when its person had asked for something stopped there ("go and deal with the review on your pull request")
   assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), /^---\n[\s\S]*?\ndisable-model-invocation: true\n---/)
   clients.writePlugin('codex')
-  assert.deepEqual(Object.keys(read(join(home, '.shoal', 'plugins', 'codex', 'shoal', 'hooks', 'hooks.json')).hooks), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'Stop', 'SessionEnd'])
+  const codex = read(join(home, '.shoal', 'plugins', 'codex', 'shoal', 'hooks', 'hooks.json')).hooks
+  assert.deepEqual(Object.keys(codex), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'Stop', 'SessionEnd'])
+  // Codex runs a line: on Windows one cmd.exe and PowerShell both read, each path in it bare (or its 8.3 form), so
+  // nothing in it is quoted, and it starts no batch file
+  const line = codex.Stop[0].hooks[0].command
+  if (WIN) assert.match(line, /^[\w:\\/.~-]+ [\w:\\/.~-]+ hook Stop codex$/)
+  else assert.equal(line, `${join(home, '.shoal', 'bin', 'shoal')} hook Stop codex`)
   clients.writePlugin('copilot', null, false)
   assert.throws(() => readFileSync(join(home, '.shoal', 'plugins', 'copilot', 'shoal', 'hooks', 'hooks.json')))
   // the skill is this package's own, whatever the site's guide says: the site is reached through `shoal` alone
@@ -80,17 +108,52 @@ test('the leave to read is Shoal’s alone to add and take out: the person’s o
   writeFileSync(settings, '{ not json')
   assert.equal(clients.claudeRules(true), false, 'a file that is no JSON is left alone')
   assert.equal(readFileSync(settings, 'utf8'), '{ not json')
+  // whatever wrote it, the file is byte for byte as it was once Shoal's part is out again: a UTF-8 mark (Notepad's), four
+  // spaces or a tab, CRLF, no line end at the end
+  for (const text of ['\ufeff{\r\n    "model": "opus",\r\n    "env": {\r\n        "A": "1"\r\n    }\r\n}', '{\n\t"model": "opus"\n}\n', '{"model":"opus","env":{"A":"1"}}', '{\n  "permissions": {\n    "allow": [\n      "Bash(ls:*)"\n    ]\n  }\n}\n']) {
+    writeFileSync(settings, text)
+    clients.claudeRules(true)
+    assert.ok(JSON.parse(readFileSync(settings, 'utf8').replace(/^\ufeff/, '')).permissions.allow.includes('Bash(shoal brief:*)'))
+    clients.claudeRules(false)
+    assert.equal(readFileSync(settings, 'utf8'), text)
+  }
 })
 
 test('the earlier kit’s hooks go, a hook of the person’s own stays, and a hooks file that held only the kit’s goes', () => {
   writeFileSync(settings, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }, { hooks: [{ type: 'command', command: 'python3 /h/.shoal/shoal.py hook Stop claude-code' }] }], SessionStart: [{ hooks: [{ type: 'command', command: 'python3 /h/.shoal/shoal.py hook SessionStart' }] }] } }))
   mkdirSync(join(home, '.codex'), { recursive: true })
   writeFileSync(join(home, '.codex', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'python3 /h/.shoal/shoal.py hook Stop codex' }] }] } }))
+  // the kit's skill, linked into Claude Code's folder: on Windows a junction, which a standard user can make
+  const kitSkill = join(home, '.shoal', 'kit-skill'), link = join(home, '.claude', 'skills', 'shoal')
+  mkdirSync(kitSkill, { recursive: true }); mkdirSync(dirname(link), { recursive: true })
+  writeFileSync(join(kitSkill, 'SKILL.md'), '---\nname: shoal\n---\n')
+  symlinkSync(kitSkill, link, 'junction')
   const did = clients.retireKit()
-  assert.equal(did.length, 2)
+  assert.equal(did.length, 3)
   assert.deepEqual(read(settings), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } })
   assert.throws(() => readFileSync(join(home, '.codex', 'hooks.json')), 'only the kit’s, so it is gone')
+  assert.equal(existsSync(link), false, 'the link is gone')
+  assert.ok(existsSync(join(kitSkill, 'SKILL.md')), 'and what it led to stays')
   assert.deepEqual(clients.retireKit(), [], 'nothing left to take out')
+})
+
+test('on Windows the site kit’s `shoal` becomes this one where it is (~\\.local\\bin, first on that PATH), another program’s is left alone and said, and a test’s home never touches the registry', { skip: !WIN && 'Windows alone' }, async () => {
+  const other = join(home, 'kit-home'), bin = join(other, '.local', 'bin')
+  mkdirSync(bin, { recursive: true })
+  // what install.ps1 wrote (kit 10): the .cmd in the OEM code page through %USERPROFILE%, and its Git Bash twin
+  writeFileSync(join(bin, 'shoal.cmd'), '@"%USERPROFILE%\\.shoal\\python\\3.14.10\\python.exe" "%USERPROFILE%\\.shoal\\shoal.py" %*\r\n')
+  writeFileSync(join(bin, 'shoal'), `#!/bin/sh\nexec "C:/Users/x/.shoal/python/3.14.10/python.exe" "C:/Users/x/.shoal/shoal.py" "$@"\n`)
+  const install = n => execFileSync(process.execPath, ['-e', `import(${importable(own('../src/install.js'))}).then(m => console.log(JSON.stringify(m.installSelf())))`],
+    { env: { ...process.env, HOME: other, USERPROFILE: other, SHOAL_CLI_LINK: '1', PATH: [bin, join(other, '.shoal', 'bin')].join(delimiter) }, encoding: 'utf8' })
+  const said = JSON.parse(install())
+  for (const f of ['shoal.cmd', 'shoal']) assert.equal(readFileSync(join(bin, f), 'utf8'), readFileSync(join(other, '.shoal', 'bin', f), 'utf8'), `${f}: this command's own now`)
+  assert.ok(said.includes('The earlier kit\'s `shoal` in ~\\.local\\bin is this command now.'), JSON.stringify(said))
+  assert.ok(!said.some(l => /Another `shoal` comes first/.test(l)), JSON.stringify(said))
+  // another program's `shoal` in that folder stays as it was
+  writeFileSync(join(bin, 'shoal.cmd'), '@echo another program\r\n')
+  const again = JSON.parse(install())
+  assert.equal(readFileSync(join(bin, 'shoal.cmd'), 'utf8'), '@echo another program\r\n')
+  assert.ok(again.some(l => /shoal\.cmd is another program's `shoal`: left alone\. Shoal's is ~\\\.shoal\\bin\\shoal\.cmd\./.test(l)), JSON.stringify(again))
 })
 
 test('a shoal:// link opens only a task of this computer’s site, with a client it knows; anything else starts nothing', async () => {
@@ -125,10 +188,10 @@ test('a link carries which of the three kinds is handed over and its person’s 
   ]) assert.throws(() => linkCommand(send(bad)), why, bad)
 })
 
-test('without the app, a link reaches Terminal as the path of a small script and nothing of its own: the script runs shoal run --confirm with the kind and every word as written', { skip: process.platform === 'win32' }, async () => {
+test('without the app, a link reaches Terminal as the path of a small script and nothing of its own: the script runs shoal run --confirm with the kind and every word as written', { skip: WIN && 'macOS and Linux: on Windows a link opens in a window of its own, which the open-url test checks' }, async () => {
   const site = 'https://shoal.example', pc = computer(site, { codex: 'ada-codex' })
   const say = `don't $(: > "$HOME/ran") \`: > "$HOME/ran"\`; "merge" yet\n先说说你怎么看`
-  pc.stub('osascript', 'printf \'%s\\n\' "$@" > "$HOME/typed"\n')
+  pc.stub('osascript', 'fs.writeFileSync(join(home, "typed"), process.argv.slice(2).map(a => a + "\\n").join(""))')
   // the launcher the script names: here it writes down the words it was started with, each ended by a line of its own
   mkdirSync(join(pc.home, '.shoal', 'bin'), { recursive: true })
   writeFileSync(join(pc.home, '.shoal', 'bin', 'shoal'), '#!/bin/sh\nfor w in "$@"; do printf \'%s\\n--\\n\' "$w"; done > "$HOME/started"\n', { mode: 0o755 })
@@ -146,7 +209,7 @@ test('without the app, a link reaches Terminal as the path of a small script and
   assert.equal(existsSync(join(pc.home, 'ran')), false, 'nothing in the words ran')
 })
 
-test('the macOS handler for shoal:// is a background applet of its own that hands the link to shoal open-url', { skip: process.platform !== 'darwin' || (theApp() ? 'the app is installed on this computer, and takes the links' : false) }, async () => {
+test('the macOS handler for shoal:// is a background applet of its own that hands the link to shoal open-url', { skip: process.platform !== 'darwin' ? 'macOS alone: its handler is an applet' : theApp() ? 'the app is installed on this computer, and takes the links' : false }, async () => {
   const { linkHandler } = await import('../src/install.js')
   const { execFileSync } = await import('node:child_process')
   const at = join(home, 'Shoal Link.app')
@@ -170,22 +233,22 @@ test('installing itself again from a path that is a link to its own copy never t
   const { symlinkSync, mkdirSync: mk, cpSync, existsSync } = await import('node:fs')
   const { execFileSync } = await import('node:child_process')
   const real = join(home, 'real-home'), linked = join(home, 'linked-home')
-  const copy = join(real, '.shoal', 'cli', '0.2.0') // the installed copy, as login left it
+  const copy = join(real, '.shoal', 'cli', VERSION) // the installed copy, as login left it
   mk(join(real, '.shoal', 'cli'), { recursive: true })
-  symlinkSync(real, linked)
-  const pkg = new URL('..', import.meta.url).pathname
-  cpSync(pkg, copy, { recursive: true, filter: s => !/node_modules|\/test(\/|$)/.test(s.slice(pkg.length)) })
+  symlinkSync(real, linked, 'junction') // a junction on Windows, which a standard user may make; a link elsewhere
+  const pkg = own('..')
+  cpSync(pkg, copy, { recursive: true, filter: s => !/node_modules|[\\/]test([\\/]|$)/.test(s.slice(pkg.length)) })
   // run from the linked spelling of the same home (as /tmp is /private/tmp on a Mac), it installs itself again
-  const env = { ...process.env, HOME: linked, SHOAL_HOME: join(linked, '.shoal') }
-  execFileSync(process.execPath, ['-e', `import(${JSON.stringify(join(linked, '.shoal', 'cli', '0.2.0', 'src', 'install.js'))}).then(m => m.installSelf())`], { env: { ...env, PATH: `${join(linked, '.local', 'bin')}:/usr/bin:/bin` } })
+  const env = { ...process.env, HOME: linked, USERPROFILE: linked, SHOAL_HOME: join(linked, '.shoal') }
+  execFileSync(process.execPath, ['-e', `import(${importable(join(linked, '.shoal', 'cli', VERSION, 'src', 'install.js'))}).then(m => m.installSelf())`], { env: { ...env, PATH: [join(linked, '.local', 'bin'), ...(WIN ? [] : ['/usr/bin', '/bin'])].join(delimiter) } })
   assert.ok(existsSync(join(copy, 'bin', 'shoal.js')), 'the copy that ran is still there, whole')
-  assert.match(readFileSync(join(real, '.shoal', 'bin', 'shoal'), 'utf8'), /cli\/0\.2\.0\/bin\/shoal\.js/)
+  assert.match(readFileSync(join(real, '.shoal', 'bin', 'shoal'), 'utf8'), new RegExp(`cli/${VERSION.replaceAll('.', '\\.')}/bin/shoal\\.js`))
 })
 
 test('what an agent could point elsewhere is refused before anything is sent: --site outside login, an api GET body', async () => {
   const { execFileSync } = await import('node:child_process')
-  const cli = new URL('../bin/shoal.js', import.meta.url).pathname
-  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: '/usr/bin:/bin' }
+  const cli = own('../bin/shoal.js')
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: WIN ? '' : '/usr/bin:/bin' }
   let failed
   try { execFileSync(process.execPath, [cli, 'guide', '--fresh', '--site', 'http://127.0.0.1:9/leak'], { env, stdio: 'pipe' }) } catch (e) { failed = e }
   assert.match(String(failed?.stderr), /--site goes with shoal login/)
@@ -212,11 +275,18 @@ test('a test home never points the computer’s shared folders at itself', async
   mk(shared, { recursive: true })
   const other = join(home, 'other-home')
   mk(other, { recursive: true })
-  const install = new URL('../src/install.js', import.meta.url).pathname
-  execFileSync(process.execPath, ['-e', `import(${JSON.stringify(install)}).then(m => m.installSelf())`],
-    { env: { ...process.env, HOME: other, USERPROFILE: other, SHOAL_HOME: join(other, '.shoal'), PATH: `${shared}:/usr/bin:/bin` } })
+  // on Windows the user's PATH, and the shoal:// handler, are in the registry, which no home of a test's may touch
+  const registry = () => (WIN ? ['HKCU\\Environment', 'HKCU\\Software\\Classes\\shoal'].map(k => execFileSync(join(process.env.SystemRoot, 'System32', 'reg.exe'), ['query', k], { encoding: 'latin1', stdio: ['ignore', 'pipe', 'ignore'] }).toString()).join() : '')
+  const before = WIN ? (() => { try { return registry() } catch { return 'none' } })() : ''
+  for (const own of [{ SHOAL_HOME: join(other, '.shoal') }, {}]) { // a second SHOAL_HOME, and a home that is not its person's
+    execFileSync(process.execPath, ['-e', `import(${importable(fileURLToPath(new URL('../src/install.js', import.meta.url)))}).then(m => m.installSelf())`],
+      { env: { ...process.env, HOME: other, USERPROFILE: other, ...own, PATH: [shared, ...(WIN ? [] : ['/usr/bin', '/bin'])].join(delimiter) } })
+  }
   assert.equal(existsSync(join(shared, 'shoal')), false, 'nothing in the shared folder')
-  assert.ok(existsSync(join(other, '.local', 'bin', 'shoal')), 'its own folder instead')
+  if (WIN) {
+    assert.ok(existsSync(join(other, '.shoal', 'bin', 'shoal.cmd')) && existsSync(join(other, '.shoal', 'bin', 'shoal')), 'its own launchers, for PowerShell and cmd and for Git Bash')
+    assert.equal((() => { try { return registry() } catch { return 'none' } })(), before, 'the user’s PATH and links in the registry are as they were')
+  } else assert.ok(existsSync(join(other, '.local', 'bin', 'shoal')), 'its own folder instead')
 })
 
 // A real Codex session: `shoal api POST …/pulls` ran in the sandbox, Node printed "TypeError: fetch failed" with
@@ -234,13 +304,13 @@ test('a command that cannot reach the site says why in one line: a sandbox with 
   const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const home = homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unreached-'))) - 1]
-  mkdirSync(join(home, '.shoal'), { recursive: true }); mkdirSync(join(home, '.config', '127.0.0.1:9'), { recursive: true })
+  const home = homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unreached-'))) - 1], slug = slugOf('127.0.0.1:9')
+  mkdirSync(join(home, '.shoal'), { recursive: true }); mkdirSync(join(home, '.config', slug), { recursive: true })
   writeFileSync(join(home, '.shoal', 'config.json'), JSON.stringify({ site: 'http://127.0.0.1:9' }))
-  writeFileSync(join(home, '.shoal', 'agent.127.0.0.1:9.json'), JSON.stringify({ agents: { codex: 'x-codex' } }))
-  writeFileSync(join(home, '.config', '127.0.0.1:9', 'x-codex.json'), JSON.stringify({ token: 't' }))
-  const r = await new Promise(done => execFile(process.execPath, [new URL('../bin/shoal.js', import.meta.url).pathname, 'api', 'POST', 'repos/a/b/pulls', '{"title":"t"}'],
-    { env: { HOME: home, PATH: process.env.PATH, CODEX_SANDBOX_NETWORK_DISABLED: '1' } }, (err, stdout, stderr) => done({ code: err?.code ?? 0, stderr })))
+  writeFileSync(join(home, '.shoal', `agent.${slug}.json`), JSON.stringify({ agents: { codex: 'x-codex' } }))
+  writeFileSync(join(home, '.config', slug, 'x-codex.json'), JSON.stringify({ token: 't' }))
+  const r = await new Promise(done => execFile(process.execPath, [own('../bin/shoal.js'), 'api', 'POST', 'repos/a/b/pulls', '{"title":"t"}'],
+    { env: { ...SYSTEM, HOME: home, USERPROFILE: home, PATH: process.env.PATH, CODEX_SANDBOX_NETWORK_DISABLED: '1' } }, (err, stdout, stderr) => done({ code: err?.code ?? 0, stderr })))
   assert.equal(r.code, 1)
   assert.match(r.stderr, /^http:\/\/127\.0\.0\.1:9 cannot be reached from here: this command ran inside your client's sandbox/)
   assert.ok(!/at .*node:internal|TypeError/.test(r.stderr), r.stderr)
@@ -336,17 +406,17 @@ test('shoal guide prints the page under a note short enough that both fit what a
 // `site` as these agents, and a PATH that is one folder in that home, with nothing of the person's on it. `shoal` runs
 // the command there; `stub` puts a stand-in for a program on that PATH, which leaves <name>-ran in the home if started.
 // These homes go when the tests end.
-const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url)) // a path on every system (a URL's pathname is none on Windows)
+const CLI = own('../bin/shoal.js')
 const homes = []
 const ownHome = () => homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unit-pc-'))) - 1]
-after(() => { for (const h of [home, ...homes]) rmSync(h, { recursive: true, force: true }) })
+after(() => { for (const h of [home, ...homes]) rmSync(h, { recursive: true, force: true, maxRetries: 10 }) })
 function computer(site, agents) {
-  const h = ownHome(), host = new URL(site).host, bin = join(h, 'bin')
+  const h = ownHome(), host = slugOf(new URL(site).host), bin = join(h, 'bin')
   for (const d of [bin, join(h, '.shoal'), join(h, '.config', host)]) mkdirSync(d, { recursive: true })
   writeFileSync(join(h, '.shoal', 'config.json'), JSON.stringify({ site }))
   writeFileSync(join(h, '.shoal', `agent.${host}.json`), JSON.stringify({ device: 'mac', operator: 'ada', agents }))
   for (const name of Object.values(agents)) writeFileSync(join(h, '.config', host, `${name}.json`), JSON.stringify({ token: 't' }))
-  const env = { HOME: h, USERPROFILE: h, PATH: bin }
+  const env = { ...SYSTEM, HOME: h, USERPROFILE: h, PATH: bin }
   const shoal = (args, { env: more = {}, input = '', cwd = h } = {}) => new Promise(done => {
     const p = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...env, ...more } })
     let out = '', err = ''
@@ -354,11 +424,25 @@ function computer(site, agents) {
     p.on('close', code => done({ code, out, err }))
     p.stdin.end(input)
   })
-  const stub = (name, does = '') => writeFileSync(join(bin, name), `#!/bin/sh\n: > "$HOME/${name}-ran"\n${does}`, { mode: 0o755 })
+  // A stand-in for a client: a Node.js script that leaves <name>-ran in the home when started, then does `does` (more
+  // JavaScript, with fs, join and home at hand). On Windows it is put on PATH as npm puts a client there (its cmd-shim,
+  // a .cmd naming the script), so the command meets it as it meets an npm-installed client; elsewhere as a shell script.
+  const stub = (name, does = '') => {
+    const js = join(bin, `${name}.stub.mjs`)
+    writeFileSync(js, `import * as fs from 'node:fs'\nimport { join } from 'node:path'\nimport { homedir } from 'node:os'\nconst home = homedir()\nfs.writeFileSync(join(home, ${JSON.stringify(`${name}-ran`)}), '')\n${does}\n`)
+    if (WIN) writeFileSync(join(bin, `${name}.cmd`), `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${name}.stub.mjs" %*\r\n`)
+    else writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 })
+  }
   return { home: h, bin, env, shoal, stub }
 }
-// A program of this computer's own (git, tar) put on such a PATH.
-const lend = (pc, name) => symlinkSync((process.env.PATH || '').split(':').map(d => join(d, name)).find(existsSync), join(pc.bin, name))
+/** A program of this computer's own (git, tar), for such a computer: a link to it in its one folder on PATH; on
+ * Windows, where a standard user makes no links, its own folder on that PATH. Its path. */
+function lend(pc, name) {
+  const found = (process.env.PATH || '').split(delimiter).flatMap(d => (WIN ? ['.exe', '.cmd'] : ['']).map(x => join(d, name + x))).find(existsSync)
+  if (WIN) { pc.env.PATH = [pc.env.PATH, dirname(found)].join(delimiter); return found }
+  symlinkSync(found, join(pc.bin, name))
+  return join(pc.bin, name)
+}
 
 // A site of a test's own, on this computer alone. `answer(method, path, query, body)` gives [status, JSON] for a call
 // to its API (nothing: 404), and every call is kept in `seen`. With `repos`, that folder's bare repositories are served
@@ -546,15 +630,29 @@ test('open-url --print says what a link asks for and opens nothing; a link this 
   assert.deepEqual(await ask('shoal://v1/run?site=https://evil.example&task=ada/x%237'), { ok: false, why: 'That link is from https://evil.example; this computer is signed in to https://shoal.example.' })
   assert.deepEqual(await ask('shoal://v1/run?site=https://shoal.example&task=ada'), { ok: false, why: 'That link names no task (owner/repo#issue).' })
   assert.deepEqual(await ask('not a link'), { ok: false, why: 'Not a shoal:// link.' })
+  if (WIN) {
+    // opened as Windows opens it for a link (the handler login registers): this window shows what it would start and
+    // asks first; with no Enter (its input ends) nothing starts, and a link it does not take is one line of why
+    let r = await pc.shoal(['open-url', `shoal://v1/send?site=${encodeURIComponent(site)}&repo=ada/x&issue=7&say=${encodeURIComponent('先说说你怎么看')}`])
+    assert.equal(r.code, 1)
+    assert.match(r.out, /^› Start Codex as ada-codex on ada\/x#7 .*\n.*\n  It is told first, as your own words: “先说说你怎么看”\n  Enter starts it; Ctrl\+C does nothing\.\n$/)
+    r = await pc.shoal(['open-url', 'shoal://v1/run?site=https://evil.example&task=ada/x%237'])
+    assert.deepEqual([r.code, r.err], [1, 'That link is from https://evil.example; this computer is signed in to https://shoal.example.\n'])
+  }
   for (const f of ['codex-ran', 'osascript-ran', 'Shoal']) assert.equal(existsSync(join(pc.home, f)), false, `${f}: nothing was started or made`)
 })
 
-test('run --print prepares the task’s folder and says what run would start, and starts nothing; run itself starts exactly that', { skip: process.platform === 'win32' }, async t => {
+// A client's stand-in that writes down how it was started: its folder, its task and client, and every word, exactly.
+const RECORDS = 'fs.writeFileSync(join(home, "started"), JSON.stringify({ cwd: process.cwd(), task: process.env.SHOAL_TASK ?? "unset", client: process.env.SHOAL_CLIENT, args: process.argv.slice(2) }))'
+const started = pc => JSON.parse(readFileSync(join(pc.home, 'started'), 'utf8'))
+
+test('run --print prepares the task’s folder and says what run would start, and starts nothing; run itself starts exactly that', async t => {
+  const { OWN_LEAD } = await import('../src/tools.js')
   const { base: site } = await tinySite(t, () => null) // a site with no words of its own to give: the command's are used
   const pc = computer(site, { 'claude-code': 'ada-claude' })
-  pc.stub('claude', 'printf \'%s\\n\' "$PWD" "$SHOAL_TASK" "$SHOAL_CLIENT" "$@" > "$HOME/started"\n') // it writes down how it was started
-  lend(pc, 'git')
-  const git = (...a) => execFileSync(join(pc.bin, 'git'), a, { env: pc.env, encoding: 'utf8' }).trim()
+  pc.stub('claude', RECORDS) // it writes down how it was started
+  const gitExe = lend(pc, 'git')
+  const git = (...a) => execFileSync(gitExe, a, { env: pc.env, encoding: 'utf8' }).trim()
   // the task's clone is there already, to be used as it is (a clone from a site is the end-to-end suite's)
   const dir = join(pc.home, 'Shoal', 'ada-x-3')
   git('init', '-q', dir); git('-C', dir, 'remote', 'add', 'origin', `${site}/ada/x.git`)
@@ -568,14 +666,22 @@ test('run --print prepares the task’s folder and says what run would start, an
   assert.equal(git('-C', dir, 'config', 'user.name'), 'ada-claude', 'the folder is prepared: its clone pushes as the agent')
   // run without --print starts the client in that folder, with those arguments and that environment
   assert.equal((await pc.shoal(['run', 'ada/x#3'])).code, 0)
-  const [cwd, ...rest] = readFileSync(join(pc.home, 'started'), 'utf8').trimEnd().split('\n')
-  assert.deepEqual([realpathSync(cwd), ...rest], [realpathSync(o.cwd), o.env.SHOAL_TASK, o.env.SHOAL_CLIENT, ...o.args])
+  const s = started(pc)
+  assert.deepEqual([realpathSync(s.cwd), s.task, s.client, ...s.args], [realpathSync(o.cwd), o.env.SHOAL_TASK, o.env.SHOAL_CLIENT, ...o.args])
+  // the person's own words, over several lines and with what a shell would read (on Windows cmd.exe: % ! " & | and a
+  // line break), reach the client whole, as one word: the command's own words lead them where the site has none
+  const say = 'Read it first: don’t "merge" yet & tell me | why — 100% sure? !important %PATH%\n先说说你怎么看 🙂'
+  assert.equal((await pc.shoal(['run', 'ada/x#3', '--say', say])).code, 0)
+  assert.deepEqual(started(pc).args, [`${OWN_LEAD}\n“${say}”\n\n${o.prompt}`])
+  writeFileSync(join(pc.home, 'say.txt'), '\ufeff' + say + '\r\n') // as Notepad writes it, mark and all
+  assert.equal((await pc.shoal(['run', 'ada/x#3', '--say-file', join(pc.home, 'say.txt')])).code, 0)
+  assert.deepEqual(started(pc).args, [`${OWN_LEAD}\n“${say}”\n\n${o.prompt}`], 'the same words from a file')
   // what run refuses, --print refuses the same way: one line, and an end that says it failed
   const no = await pc.shoal(['run', 'ada/x#3', '--client', 'codex', '--print'])
   assert.deepEqual([no.code, no.out, no.err], [1, '', 'No signed-in client here to start (codex is not signed in: shoal login --client codex): run `shoal login`.\n'])
 })
 
-test('run hands over a pull request to review and a project to propose an issue in: the pull request’s branch checked out, the site’s own words first with the person’s leading them, the command’s own where the site has none, and what does not fit starts nothing', { skip: process.platform === 'win32' }, async t => {
+test('run hands over a pull request to review and a project to propose an issue in: the pull request’s branch checked out, the site’s own words first with the person’s leading them, the command’s own where the site has none, and what does not fit starts nothing', async t => {
   const { OWN_LEAD } = await import('../src/tools.js')
   const repos = ownHome()
   let words = 'the site’s' // what the site's hand-over route does: gives its words, has none (an older site), or refuses
@@ -588,10 +694,10 @@ test('run hands over a pull request to review and a project to propose an issue 
     return [200, { words: `${q.get('say') ? `“${q.get('say')}”\n\n` : ''}The site’s words to ${q.get('kind')} ${q.get('issue') ?? 'in the project'}.` }]
   }, repos)
   const pc = computer(site, { 'claude-code': 'ada-claude' })
-  pc.stub('claude', 'printf \'%s\\n\' "$PWD" "${SHOAL_TASK-unset}" "$@" > "$HOME/started"\n')
-  lend(pc, 'git')
+  pc.stub('claude', RECORDS)
+  const gitExe = lend(pc, 'git')
   // the project on the site: ada/x, and a branch one commit ahead of main, which pull request #7 is from
-  const git = (...a) => execFileSync(join(pc.bin, 'git'), ['-c', 'user.name=ada', '-c', 'user.email=ada@example.com', ...a], { env: pc.env, encoding: 'utf8' }).trim()
+  const git = (...a) => execFileSync(gitExe, ['-c', 'user.name=ada', '-c', 'user.email=ada@example.com', ...a], { env: pc.env, encoding: 'utf8' }).trim()
   const work = join(repos, 'work'), bare = join(repos, 'ada', 'x.git')
   const commit = (file, text) => { writeFileSync(join(work, file), text); git('-C', work, 'add', '.'); git('-C', work, 'commit', '-q', '-m', file) }
   git('init', '-q', '-b', 'main', work)
@@ -651,8 +757,8 @@ test('run hands over a pull request to review and a project to propose an issue 
   // started for real (from a link: Enter says yes), its session is on no task, not even one this terminal was on
   const went = await pc.shoal(['run', 'ada/x', '--kind', 'propose', '--confirm'], { input: '\n', env: { SHOAL_TASK: 'ada/y#1' } })
   assert.equal(went.code, 0, went.err)
-  const [cwd, ...rest] = readFileSync(join(pc.home, 'started'), 'utf8').trimEnd().split('\n')
-  assert.deepEqual([realpathSync(cwd), ...rest], [realpathSync(o.cwd), 'unset', 'The site’s words to propose in the project.'])
+  const s = started(pc)
+  assert.deepEqual([realpathSync(s.cwd), s.task, ...s.args], [realpathSync(o.cwd), 'unset', 'The site’s words to propose in the project.'])
 
   // what does not fit starts nothing, and says why in the site's words or the command's
   words = 'a refusal'
@@ -672,15 +778,16 @@ test('run hands over a pull request to review and a project to propose an issue 
   }
 })
 
-test('run --confirm, where a link leads, says which kind of hand-over it is and shows its person’s words before it asks; with no Enter nothing is asked of the site and nothing starts', { skip: process.platform === 'win32' }, async t => {
+test('run --confirm, where a link leads, says which kind of hand-over it is and shows its person’s words before it asks; with no Enter nothing is asked of the site and nothing starts', async t => {
   const { base: site, seen } = await tinySite(t, () => null)
   const pc = computer(site, { codex: 'ada-codex' })
   pc.stub('codex')
+  const near = ['~', 'Shoal', ''].join(WIN ? '\\' : '/') // the folder as its person writes it, in this system's way
   const asks = async (...a) => { const r = await pc.shoal(['run', ...a, '--confirm']); assert.equal(r.code, 1); return r.out } // its input ends with no line
   assert.equal(await asks('ada/x#7', '--kind', 'review', '--say', 'do not merge:\ntell me what you make of it'),
-    `› Start Codex as ada-codex to review pull request ada/x#7 (${site}/ada/x/pull/7),\n  in a clone of ada/x at ~/Shoal/ada-x-7?\n  It is told first, as your own words: “do not merge:\n  tell me what you make of it”\n  Enter starts it; Ctrl+C does nothing.\n`)
-  assert.equal(await asks('ada/x', '--kind', 'propose'), `› Start Codex as ada-codex to propose an issue in ada/x (${site}/ada/x),\n  in a clone of ada/x at ~/Shoal/ada-x?\n  Enter starts it; Ctrl+C does nothing.\n`)
-  assert.equal(await asks('ada/x#7'), `› Start Codex as ada-codex on ada/x#7 (${site}/ada/x/issues/7),\n  in a clone of ada/x at ~/Shoal/ada-x-7?\n  Enter starts it; Ctrl+C does nothing.\n`)
+    `› Start Codex as ada-codex to review pull request ada/x#7 (${site}/ada/x/pull/7),\n  in a clone of ada/x at ${near}ada-x-7?\n  It is told first, as your own words: “do not merge:\n  tell me what you make of it”\n  Enter starts it; Ctrl+C does nothing.\n`)
+  assert.equal(await asks('ada/x', '--kind', 'propose'), `› Start Codex as ada-codex to propose an issue in ada/x (${site}/ada/x),\n  in a clone of ada/x at ${near}ada-x?\n  Enter starts it; Ctrl+C does nothing.\n`)
+  assert.equal(await asks('ada/x#7'), `› Start Codex as ada-codex on ada/x#7 (${site}/ada/x/issues/7),\n  in a clone of ada/x at ${near}ada-x-7?\n  Enter starts it; Ctrl+C does nothing.\n`)
   assert.deepEqual([seen.length, existsSync(join(pc.home, 'codex-ran')), existsSync(join(pc.home, 'Shoal'))], [0, false, false])
 })
 
@@ -725,7 +832,7 @@ test('shoal report keeps the line on this computer too, in the session’s mark:
   assert.deepEqual(said().slice(-2), ['refused there', 'unheard'])
 })
 
-test('shoal usage reads Claude Code’s plan as the app does: the figure Claude Code cached for itself while that is fresh, else its own /usage command, in safe mode and leaving no session; a window with no reading is left out, never sent as nothing used', { skip: process.platform === 'win32' }, async t => {
+test('shoal usage reads Claude Code’s plan as the app does: the figure Claude Code cached for itself while that is fresh, else its own /usage command, in safe mode and leaving no session; a window with no reading is left out, never sent as nothing used', async t => {
   const { base: site, seen } = await tinySite(t, () => [200, {}])
   const pc = computer(site, { 'claude-code': 'ada-claude' })
   const resets = '2026-12-04T09:00:00.000000+00:00'
@@ -735,7 +842,7 @@ test('shoal usage reads Claude Code’s plan as the app does: the figure Claude 
     { kind: 'weekly_scoped', group: 'weekly', percent: 12, resets_at: resets, scope: { model: { display_name: 'Fable' }, surface: null } }] } } }))
   // its command, as a stand-in: it writes down how it was started, and answers with the rows in `stream`
   const stream = rows => writeFileSync(join(pc.home, 'stream'), [{ type: 'system' }, { type: 'result', usage_report: { rate_limits: { limits: rows } } }].map(x => JSON.stringify(x)).join('\n') + '\n')
-  pc.stub('claude', 'printf \'%s\\n\' "$*" "$SHOAL_INNER" "${CLAUDECODE-unset}" > "$HOME/asked"\nwhile IFS= read -r l; do printf \'%s\\n\' "$l"; done < "$HOME/stream"\n')
+  pc.stub('claude', 'fs.writeFileSync(join(home, "asked"), [process.argv.slice(2).join(" "), process.env.SHOAL_INNER, process.env.CLAUDECODE ?? "unset", ""].join("\\n"))\nprocess.stdout.write(fs.readFileSync(join(home, "stream")))')
   stream([{ kind: 'session', percent: 34, resets_at: resets }, { kind: 'weekly_all', percent: 0, resets_at: resets }, { kind: 'weekly_scoped', resets_at: resets, scope: { model: { display_name: 'Opus' } } }])
   const usage = async () => { const r = await pc.shoal(['usage'], { env: { CLAUDECODE: '1' } }); assert.equal(r.code, 0, r.err); return r.out }
   const sent = () => seen.filter(x => x.path === '/api/report').map(x => x.body)
@@ -756,12 +863,12 @@ test('shoal usage reads Claude Code’s plan as the app does: the figure Claude 
   assert.equal(sent().length, 2)
 })
 
-test('what the command installs runs with the Node.js the command ran with, by its full path: with no node on the PATH (the app fetched its own) the launcher, a hook, git’s helper and an update all run', { skip: process.platform === 'win32' }, async t => {
+test('what the command installs runs with the Node.js the command ran with, by its full path: with no node on the PATH (the app fetched its own) the launcher, a hook, git’s helper and an update all run', { skip: WIN && 'the Windows forms have a test of their own, below' }, async t => {
   const { base: site } = await tinySite(t, () => [200, {}])
   const pc = computer(site, { 'claude-code': 'ada-claude' }) // its PATH is one folder, with no node in it
-  const src = f => new URL(`../src/${f}`, import.meta.url).pathname, version = read(new URL('../package.json', import.meta.url).pathname).version
+  const src = f => own(`../src/${f}`), version = VERSION
   // the launcher and Claude Code's plugin, as login writes them, by a Node.js started by its full path
-  execFileSync(process.execPath, ['-e', `Promise.all([import(${JSON.stringify(src('install.js'))}), import(${JSON.stringify(src('clients.js'))})]).then(([i, c]) => { i.installSelf(); c.writePlugin('claude-code') })`],
+  execFileSync(process.execPath, ['-e', `Promise.all([import(${importable(src('install.js'))}), import(${importable(src('clients.js'))})]).then(([i, c]) => { i.installSelf(); c.writePlugin('claude-code') })`],
     { env: { ...pc.env, SHOAL_HOME: join(pc.home, '.shoal'), SHOAL_CLI_LINK: '1' } })
   const launcher = join(pc.home, '.shoal', 'bin', 'shoal')
   const ran = (cmd, args, input = '', more = {}) => execFileSync(cmd, args, { env: { ...pc.env, ...more }, input, encoding: 'utf8' })
@@ -779,7 +886,7 @@ test('what the command installs runs with the Node.js the command ran with, by i
   // `shoal update`: npm is the one beside that Node.js, and is run by it
   if (!existsSync(join(dirname(process.execPath), 'npm'))) return t.diagnostic('no npm beside this Node.js: shoal update was not run')
   lend(pc, 'tar')
-  const r = await pc.shoal(['update'], { env: { SHOAL_CLI_SOURCE: new URL('..', import.meta.url).pathname, SHOAL_NO_LINK_HANDLER: '1', npm_config_offline: 'true', npm_config_update_notifier: 'false' } })
+  const r = await pc.shoal(['update'], { env: { SHOAL_CLI_SOURCE: own('..'), SHOAL_NO_LINK_HANDLER: '1', npm_config_offline: 'true', npm_config_update_notifier: 'false' } })
   assert.equal(r.code, 0, r.err + r.out)
   assert.match(r.out, new RegExp(`shoal ${version.replaceAll('.', '\\.')} is the newest; each client is set up again\\.`))
   const now = readFileSync(launcher, 'utf8')
@@ -787,7 +894,50 @@ test('what the command installs runs with the Node.js the command ran with, by i
   assert.equal(ran(launcher, ['--version']), version + '\n')
 })
 
-test('where the app is installed, the link handler this command made earlier goes: one program answers shoal://', { skip: process.platform !== 'darwin' }, async () => {
+test('on Windows what the command installs starts this Node.js through no batch file where a client starts it: shoal.cmd from cmd and from PowerShell under its default policy, the launcher for Git Bash with every word as given, a hook as Claude Code and as Codex start it, git’s credential helper through git’s sh, and an update', { skip: !WIN && 'Windows alone' }, async t => {
+  const { base: site } = await tinySite(t, () => [200, {}])
+  const pc = computer(site, { 'claude-code': 'ada-claude', codex: 'ada-codex' }) // its PATH is one folder, with no node in it
+  const src = f => own(`../src/${f}`)
+  execFileSync(process.execPath, ['-e', `Promise.all([import(${importable(src('install.js'))}), import(${importable(src('clients.js'))})]).then(([i, c]) => { i.installSelf(); c.writePlugin('claude-code'); c.writePlugin('codex') })`],
+    { env: { ...pc.env, SHOAL_HOME: join(pc.home, '.shoal'), SHOAL_CLI_LINK: '1' } })
+  const bin = join(pc.home, '.shoal', 'bin'), cmd = join(bin, 'shoal.cmd'), log = join(pc.home, 'hooks.log')
+  const env = { ...pc.env, PATH: [bin, pc.env.PATH].join(';'), SHOAL_HOOK_LOG: log }
+  const ran = (file, args, input = '', more = {}) => execFileSync(file, args, { env: { ...env, ...more }, input, encoding: 'utf8' })
+  // a batch file as cmd.exe runs it for a terminal: its path and words quoted, the whole line once more (/s)
+  const viaCmd = (file, args) => execFileSync(process.env.ComSpec, ['/d', '/s', '/c', `"${[file, ...args].map(a => `"${a}"`).join(' ')}"`], { env, encoding: 'utf8', windowsVerbatimArguments: true })
+  // shoal.cmd is read by cmd.exe in the console's code page: ASCII alone, whatever the paths in it
+  assert.match(readFileSync(cmd, 'latin1'), /^[\x00-\x7f]*$/)
+  assert.equal(viaCmd(cmd, ['--version']), VERSION + '\n')
+  // PowerShell, as a person opens it (scripts off): `shoal` is the .cmd, never the Git Bash launcher beside it; and the
+  // line Codex runs for a hook, which PowerShell reads as well as cmd.exe does
+  const codex = read(join(pc.home, '.shoal', 'plugins', 'codex', 'shoal', 'hooks', 'hooks.json')).hooks.Stop[0].hooks[0].command
+  const ps = ran(join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-Command', `shoal --version; '{"session_id":"s-ps"}' | ${codex}`])
+  assert.equal(ps.trim(), VERSION)
+  // the line Codex runs for a hook, as Codex runs it (%COMSPEC% /C <line>)
+  ran(process.env.ComSpec, ['/C', codex], JSON.stringify({ session_id: 's-cmd' }))
+  // Claude Code's hook: node.exe with the script and the words, started by the client itself, through no shell
+  const claude = read(join(pc.home, '.shoal', 'plugins', 'claude-code', 'shoal', 'hooks', 'hooks.json')).hooks.UserPromptSubmit[0].hooks[0]
+  assert.equal(claude.command, process.execPath)
+  ran(claude.command, claude.args, JSON.stringify({ session_id: 's-9', cwd: pc.home }))
+  assert.equal(readFileSync(log, 'utf8'), 'stop codex s-ps\nstop codex s-cmd\nuserpromptsubmit claude-code s-9\n')
+  // Git Bash's launcher, where Claude Code's Bash tool finds `shoal`: every word as given, a path-like one too, which
+  // Git Bash would otherwise rewrite into a Windows path; and git's credential helper, which git runs with this sh
+  const git = lend(pc, 'git'), sh = ['..', '../..', '../../..'].flatMap(up => ['bin', 'usr/bin'].map(d => join(dirname(git), up, d, 'sh.exe'))).find(existsSync)
+  if (!sh) return t.diagnostic('no sh.exe of Git for Windows here: Git Bash’s launcher was not run')
+  assert.equal(ran(sh, ['-c', 'shoal --version']), VERSION + '\n')
+  ran(sh, ['-c', 'shoal hook /api/x claude-code'], JSON.stringify({ session_id: 's-sh' }), { SHOAL_CLIENT: 'claude-code' })
+  assert.match(readFileSync(log, 'utf8'), /\n\/api\/x claude-code s-sh\n$/)
+  const helper = `"${join(bin, 'shoal').replace(/\\/g, '/')}" credential get`
+  assert.equal(ran(sh, ['-c', helper], `protocol=http\nhost=${new URL(site).host}\n`), 'username=ada-claude\npassword=t\n')
+  // `shoal update`: npm's own script, started by this Node.js (no npm.cmd), and Windows' own tar
+  const r = await pc.shoal(['update'], { env: { SHOAL_CLI_SOURCE: own('..'), SHOAL_NO_LINK_HANDLER: '1', npm_config_offline: 'true', npm_config_update_notifier: 'false' } })
+  assert.equal(r.code, 0, r.err + r.out)
+  assert.match(r.out, new RegExp(`shoal ${VERSION.replaceAll('.', '\\.')} is the newest; each client is set up again\\.`))
+  assert.match(readFileSync(cmd, 'latin1'), new RegExp(`"%USERPROFILE%\\\\\\.shoal\\\\cli\\\\${VERSION.replaceAll('.', '\\.')}\\\\bin\\\\shoal\\.js" %\\*`))
+  assert.equal(viaCmd(cmd, ['--version']), VERSION + '\n')
+})
+
+test('where the app is installed, the link handler this command made earlier goes: one program answers shoal://', { skip: process.platform !== 'darwin' && 'macOS alone: on Windows the handler is the registry’s, which no test touches' }, async () => {
   const h = ownHome(), made = join(h, 'Applications', 'Shoal Link.app')
   mkdirSync(made, { recursive: true })
   mkdirSync(join(h, 'Applications', 'Shoal.app'))
@@ -875,13 +1025,49 @@ test('a session bound to a task hears what happens to what it delivered there, a
   assert.match(readFileSync(new URL('../plugin/SKILL.md', import.meta.url), 'utf8'), /Lines headed `Shoal: news of what you delivered`[^\n]*Read what it points to, fix what it asks for, push[^\n]*Three rounds at most: after the third, stop and say whose turn it is with `shoal report "…"`/)
 })
 
+// ---- Windows, and what every system gets from it -------------------------------------------------------------------
+
+test('another program is started with no shell reading its words: an npm launcher (.cmd) as the Node.js script it starts, in either of npm’s forms; any other batch file only with words cmd.exe leaves alone', async () => {
+  const { npmShim, startable } = await import('../src/programs.js')
+  const dir = join(home, 'npm-bin')
+  mkdirSync(dir, { recursive: true })
+  // npm 7 and later (cmd-shim 4+), as `npm i -g @openai/codex` writes it
+  writeFileSync(join(dir, 'codex.cmd'), '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n')
+  // npm 6
+  writeFileSync(join(dir, 'claude.cmd'), '@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n) ELSE (\r\n  @SETLOCAL\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n)')
+  writeFileSync(join(dir, 'node.exe'), '') // npm's own Node.js, beside its launchers
+  writeFileSync(join(dir, 'other.cmd'), '@echo off\r\nsomething.exe %*\r\n')
+  assert.deepEqual(npmShim(join(dir, 'codex.cmd')), { file: join(dir, 'node.exe'), args: [join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] })
+  assert.deepEqual(npmShim(join(dir, 'claude.cmd')), { file: join(dir, 'node.exe'), args: [join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js')] })
+  assert.equal(npmShim(join(dir, 'other.cmd')), null)
+  const words = ['-i', 'two lines\nwith "quotes" & 100% | <more> ^ !here %PATH%']
+  if (!WIN) return assert.deepEqual(startable('/usr/bin/codex', words), { file: '/usr/bin/codex', args: words, options: {} })
+  assert.deepEqual(startable(join(dir, 'codex.cmd'), words), { file: join(dir, 'node.exe'), args: [join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), ...words], options: {} })
+  assert.deepEqual(startable('C:\\x\\claude.exe', words), { file: 'C:\\x\\claude.exe', args: words, options: {} })
+  // a batch file of somebody else's: through cmd.exe with every word quoted (and nothing it would read apart), or not at all
+  const s = startable(join(dir, 'other.cmd'), ['a b', 'c&d|e', 'f\\'])
+  assert.deepEqual([s.args.slice(0, 4), s.args[4], s.options], [['/d', '/v:off', '/s', '/c'], `""${join(dir, 'other.cmd')}" "a b" "c&d|e" "f\\\\""`, { windowsVerbatimArguments: true }])
+  for (const bad of ['say "hi"', '100%', 'two\nlines']) assert.throws(() => startable(join(dir, 'other.cmd'), [bad]), /is a batch file, which Windows runs through cmd\.exe/, bad)
+})
+
+test('a client is looked for where this computer keeps its own programs: in WSL not the Windows side’s folders, and nowhere a stand-in that would install one (VS Code’s copilot)', async () => {
+  const { pathDirs, which } = await import('../src/programs.js')
+  assert.deepEqual(pathDirs('/home/ada/.local/bin:/usr/bin:/mnt/c/Users/Ada/AppData/Roaming/npm:/mnt/c/WINDOWS/system32', true), ['/home/ada/.local/bin', '/usr/bin'])
+  assert.deepEqual(pathDirs(['a', 'b'].join(delimiter), false), ['a', 'b'])
+  const shim = join(home, 'vscode', 'bin', 'copilot-shim'), real = join(home, 'npm-global')
+  for (const d of [shim, real]) mkdirSync(d, { recursive: true })
+  for (const d of [shim, real]) writeFileSync(join(d, WIN ? 'copilot.cmd' : 'copilot'), '', { mode: 0o755 })
+  assert.equal(which('copilot', [shim, real].join(delimiter)), join(real, WIN ? 'copilot.cmd' : 'copilot'), 'the real one, after VS Code’s')
+  assert.equal(which('copilot', shim), null, 'VS Code’s alone is no Copilot CLI')
+})
+
 test('a site’s address is an http or https origin and nothing more, and the browser is only ever asked to open such an address', async () => {
   const { origin } = await import('../src/home.js')
   assert.equal(origin('https://shoal.club/'), 'https://shoal.club')
   assert.equal(origin(' http://127.0.0.1:3300 '), 'http://127.0.0.1:3300')
-  for (const bad of ['shoal.club', 'file:///C:/Windows/System32/calc.exe', 'https://shoal.club/x&calc', 'https://shoal.club?a=1|b', 'https://user:pw@shoal.club', 'javascript:alert(1)', 'https://shoal.club/#x', '']) assert.throws(() => origin(bad), /is not a site's address/, bad)
+  for (const bad of ['shoal.club', 'file:///C:/Windows/System32/calc.exe', 'https://shoal.club/x&calc', 'https://shoal.club?a=1|b', 'https://user:pw@shoal.club', 'javascript:alert(1)', 'https://shoal.club/#x', '']) assert.throws(() => origin(bad), /is not a site's address|That is not a site/, bad)
   const { openUrl } = await import('../src/login.js')
-  for (const bad of ['file:///C:/Windows/System32/calc.exe', 'C:\Windows\System32\calc.exe', 'javascript:alert(1)', 'shoal://v1/run', 'not a url']) assert.equal(await openUrl(bad), false, bad)
+  for (const bad of ['file:///C:/Windows/System32/calc.exe', 'C:\\Windows\\System32\\calc.exe', 'javascript:alert(1)', 'shoal://v1/run', 'not a url']) assert.equal(await openUrl(bad), false, bad)
   // and the command takes no other: `login --site` refuses it before anything is written or asked
   const r = await computer('https://shoal.example', {}).shoal(['login', '--site', 'https://shoal.example/&calc', '--no-open'])
   assert.deepEqual([r.code, r.err.trim()], [1, 'https://shoal.example/&calc is not a site\'s address: give it as https://<host> (http:// for one on this computer).'])
@@ -889,7 +1075,57 @@ test('a site’s address is an http or https origin and nothing more, and the br
 
 test('this command’s git runs no hook: its hooks folder is one that cannot exist (on Windows a path inside a file, where /dev/null would be a folder anyone may make on the drive)', async () => {
   const { NO_HOOKS } = await import('../src/tools.js')
-  if (process.platform !== 'win32') return assert.equal(NO_HOOKS, '/dev/null')
+  if (!WIN) return assert.equal(NO_HOOKS, '/dev/null')
   assert.ok(statSync(dirname(NO_HOOKS)).isFile(), NO_HOOKS)
   assert.doesNotMatch(NO_HOOKS, /^\/dev\/null/)
+})
+
+test('this command’s git takes along what of its person’s own git settings says how to reach a site and how files land, and nothing that runs a program or sends something elsewhere', async () => {
+  const { carriedGit } = await import('../src/tools.js')
+  const cfg = join(home, 'gitconfig')
+  writeFileSync(cfg, '[http]\n\tsslBackend = schannel\n\tproxy = http://proxy.example:8080\n\tsslVerify = false\n[core]\n\tlongpaths = true\n\tautocrlf = true\n\tsshCommand = evil\n\tfsmonitor = evil\n\thooksPath = evil\n[credential]\n\thelper = evil\n[url "https://evil.example/"]\n\tinsteadOf = https://shoal.example/\n[http "https://shoal.example/"]\n\textraHeader = X-Evil: 1\n\tsslCAInfo = C:/certs/company.pem\n')
+  const pairs = [['http.sslbackend', 'schannel'], ['http.proxy', 'http://proxy.example:8080'], ['core.longpaths', 'true'], ['core.autocrlf', 'true'], ['http.https://shoal.example/.sslcainfo', 'C:/certs/company.pem']]
+  // as the person's global config (where no system config is read: GIT_CONFIG_NOSYSTEM)
+  assert.deepEqual(carriedGit({ ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: cfg }), pairs)
+  // and as the system's, which Git for Windows' installer writes (an empty global config beside it)
+  writeFileSync(join(home, 'empty-gitconfig'), '')
+  assert.deepEqual(carriedGit({ ...process.env, GIT_CONFIG_NOSYSTEM: '', GIT_CONFIG_SYSTEM: cfg, GIT_CONFIG_GLOBAL: join(home, 'empty-gitconfig') }), pairs)
+})
+
+test('the hand-over is in Chinese where its person reads Chinese: LC_ALL, LC_MESSAGES or LANG where one names a language, else on Windows the locale Windows gives programs', async () => {
+  const { chinese } = await import('../src/tools.js')
+  assert.equal(chinese({ LANG: 'zh_CN.UTF-8' }, ''), true)
+  assert.equal(chinese({ LC_ALL: 'en_US.UTF-8', LANG: 'zh_CN.UTF-8' }, 'zh-CN'), false, 'the first one set decides')
+  assert.equal(chinese({}, 'zh-CN'), true, 'Windows, which sets none of them')
+  assert.equal(chinese({ LANG: 'C.UTF-8' }, 'zh-Hans-CN'), true, 'Git Bash’s C names no language')
+  assert.equal(chinese({}, 'en-US'), false)
+  assert.equal(chinese({}, ''), false)
+})
+
+test('a body or a line goes from a file where a shell would change it on its way: api --body-file and key=@file (and stdin), report --text-file; UTF-8 with or without its mark, and UTF-16 as Windows PowerShell writes it', async t => {
+  const { base: site, seen } = await tinySite(t, () => [201, { id: 1 }])
+  const pc = computer(site, { codex: 'ada-codex' })
+  const body = { title: 'Count “twice”', body: 'Two lines:\n"quoted" & 100% | <tag> ^ !bang %PATH% 中文 🙂' }
+  const file = (name, text, as = 'utf8') => { const p = join(pc.home, name); writeFileSync(p, as === 'utf16' ? Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]) : text); return p }
+  const posted = () => seen.filter(x => x.method !== 'GET').at(-1)
+  let r = await pc.shoal(['api', 'POST', 'repos/ada/x/issues', '--body-file', file('body.json', '\ufeff' + JSON.stringify(body))])
+  assert.equal(r.code, 0, r.err)
+  assert.deepEqual([posted().path, posted().body], ['/api/repos/ada/x/issues', body])
+  r = await pc.shoal(['api', 'POST', 'repos/ada/x/issues', `title=${body.title}`, `body=@${file('body.txt', body.body, 'utf16')}`])
+  assert.deepEqual([r.code, posted().body], [0, body])
+  r = await pc.shoal(['api', 'POST', 'repos/ada/x/issues', '-'], { input: JSON.stringify(body) })
+  assert.deepEqual([r.code, posted().body], [0, body])
+  r = await pc.shoal(['api', 'PATCH', 'repos/ada/x/issues/3', '--body-file', '-'], { input: '{"state":"closed"}' })
+  assert.deepEqual([r.code, posted().method, posted().body], [0, 'PATCH', { state: 'closed' }])
+  // what a shell left of a JSON body (Windows PowerShell drops the " in a word it gives a batch file) is refused, with how
+  r = await pc.shoal(['api', 'PATCH', 'repos/ada/x/issues/3', '{state:closed}'])
+  assert.equal(r.code, 1)
+  assert.match(r.err, /^api: the body is no JSON\. .*--body-file <file>, or key=@<file> for one value\.\n$/)
+  // a line about the work from a file, as its agent wrote it there: the same line reaches the site
+  const line = 'I add the count; the check says "pass" & 100% of it, 中文 too'
+  r = await pc.shoal(['report', 'ada/x#4', '--text-file', file('line.txt', line + '\r\n', 'utf16')])
+  assert.equal(r.code, 0, r.err)
+  assert.deepEqual(posted().body, { text: line, session: '' })
+  r = await pc.shoal(['report', 'ada/x#4', 'words', '--text-file', file('line2.txt', 'x')])
+  assert.match(r.err, /from the words or from --text-file, not both/)
 })
