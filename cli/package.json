@@ -1,6 +1,6 @@
 {
   "name": "@shoalclub/cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shoal on your computer: sign in once, and every coding agent here (Claude Code, Codex, Copilot CLI and more) works on Shoal from any folder.",
   "type": "module",
   "bin": {

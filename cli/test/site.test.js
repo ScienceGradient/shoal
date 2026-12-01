@@ -16,6 +16,7 @@ import { promisify } from 'node:util'
 const SITE_REPO = process.env.SHOAL_SITE_REPO || ''
 const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts'))
 const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url))
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const sh = promisify(execFile)
 
 let server, base = '', site, bo, data
@@ -86,7 +87,7 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
   for (const name of Object.values(conf.agents)) assert.equal(statSync(join(home, '.config', host(), `${name}.json`)).mode & 0o777, 0o600)
   assert.equal(json('.shoal/config.json').site, base)
   // the CLI's own copy and its launcher, and `shoal` where terminals look
-  assert.ok(existsSync(join(home, '.shoal', 'cli', '0.2.0', 'bin', 'shoal.js')))
+  assert.ok(existsSync(join(home, '.shoal', 'cli', VERSION, 'bin', 'shoal.js')))
   assert.ok(lstatSync(join(home, '.local', 'bin', 'shoal')).isSymbolicLink())
   assert.equal(readlinkSync(join(home, '.local', 'bin', 'shoal')), join(home, '.shoal', 'bin', 'shoal'))
   // the person's settings are as they were, without the earlier kit's hooks; with the leave to read

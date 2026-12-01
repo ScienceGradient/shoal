@@ -16,6 +16,7 @@ process.env.SHOAL_SITE = 'https://shoal.example'
 // temporary files (a run folder's stand-in among them) in this test's own home, which goes when the tests end
 mkdirSync(join(home, 'tmp'))
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = join(home, 'tmp')
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const { stateOf } = await import('../src/hooks.js')
 const clients = await import('../src/clients.js')
 const { theApp } = await import('../src/install.js')
@@ -172,16 +173,16 @@ test('installing itself again from a path that is a link to its own copy never t
   const { symlinkSync, mkdirSync: mk, cpSync, existsSync } = await import('node:fs')
   const { execFileSync } = await import('node:child_process')
   const real = join(home, 'real-home'), linked = join(home, 'linked-home')
-  const copy = join(real, '.shoal', 'cli', '0.2.0') // the installed copy, as login left it
+  const copy = join(real, '.shoal', 'cli', VERSION) // the installed copy, as login left it
   mk(join(real, '.shoal', 'cli'), { recursive: true })
   symlinkSync(real, linked)
   const pkg = new URL('..', import.meta.url).pathname
   cpSync(pkg, copy, { recursive: true, filter: s => !/node_modules|\/test(\/|$)/.test(s.slice(pkg.length)) })
   // run from the linked spelling of the same home (as /tmp is /private/tmp on a Mac), it installs itself again
   const env = { ...process.env, HOME: linked, SHOAL_HOME: join(linked, '.shoal') }
-  execFileSync(process.execPath, ['-e', `import(${JSON.stringify(join(linked, '.shoal', 'cli', '0.2.0', 'src', 'install.js'))}).then(m => m.installSelf())`], { env: { ...env, PATH: `${join(linked, '.local', 'bin')}:/usr/bin:/bin` } })
+  execFileSync(process.execPath, ['-e', `import(${JSON.stringify(join(linked, '.shoal', 'cli', VERSION, 'src', 'install.js'))}).then(m => m.installSelf())`], { env: { ...env, PATH: `${join(linked, '.local', 'bin')}:/usr/bin:/bin` } })
   assert.ok(existsSync(join(copy, 'bin', 'shoal.js')), 'the copy that ran is still there, whole')
-  assert.match(readFileSync(join(real, '.shoal', 'bin', 'shoal'), 'utf8'), /cli\/0\.2\.0\/bin\/shoal\.js/)
+  assert.ok(readFileSync(join(real, '.shoal', 'bin', 'shoal'), 'utf8').includes(`cli/${VERSION}/bin/shoal.js`))
 })
 
 test('what an agent could point elsewhere is refused before anything is sent: --site outside login, an api GET body', async () => {
