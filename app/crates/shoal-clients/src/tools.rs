@@ -7598,12 +7598,13 @@ mod tests {
         let mut path: Vec<u16> = r"C:\shoal-workbench-path-test;C:\".encode_utf16().collect();
         path.push(0xD800); // Unpaired UTF-16 surrogate.
         path.extend(r";D:\shoal-workbench-path-test".encode_utf16());
+        // this test again, by the name the test binary knows it by (its module's path without the crate's name)
+        let name = format!(
+            "{}::effective_path_keeps_process_entries_with_non_unicode_path",
+            module_path!().split_once("::").unwrap().1
+        );
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "commands::misc::tests::effective_path_keeps_process_entries_with_non_unicode_path",
-                "--nocapture",
-            ])
+            .args(["--exact", &name, "--nocapture"])
             .env(CHILD, "1")
             .env("PATH", std::ffi::OsString::from_wide(&path))
             .output()
@@ -7862,7 +7863,8 @@ mod tests {
                 &canonical,
                 &["models"],
                 &path,
-                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(10))),
+                // a guard against a hang only: two cmd.exe that Defender looks at first take seconds on a busy machine
+                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(60))),
                 &[("SHOAL_WORKBENCH_CAPTURE_TEST", "preserved".into())],
                 root.path(),
             )

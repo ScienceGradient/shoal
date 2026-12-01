@@ -1861,6 +1861,9 @@ mod tests {
                 "0199-abc"
             ]
         );
+        // the folder as a launch names it: on Windows without the `\\?\` the test's home has
+        #[cfg(target_os = "windows")]
+        let folder = windows_shell_compatible_path(&folder);
         assert_eq!(launch.cwd.as_deref(), Some(folder.as_path()));
         // a later resume starts from what the card was opened with, and the recording goes on
         assert_eq!(launch.source, Some(source.clone()));

@@ -90,26 +90,13 @@ HOME=/tmp/wb-home CFFIXED_USER_HOME=/tmp/wb-home SHOAL_WORKBENCH_TEST_HOME=/tmp/
 
 ### On Windows
 
-You need, on Windows 10 22H2 or 11 (x64), none of it as an administrator:
+To build the app and run its tests on Windows (we do, on Windows 11 x64, as a standard user), you need, none of it as
+an administrator:
 
-- Rust with rustup's MSVC toolchain, and Visual Studio Build Tools with the "Desktop development with C++" workload
-  and a Windows SDK. (A portable MSVC with a Windows SDK, unpacked in your user folder, works too.)
-- WebView2, which Windows 11 and an updated Windows 10 have.
-- Node.js 22 and pnpm 10: `corepack enable`, or `npm i -g pnpm@10.12.3` where corepack would need an administrator.
-- Git for Windows, whose `sh` runs the kernel's hooks and a local project's POSIX check.
-
-In PowerShell:
-
-```powershell
-cd app
-pnpm install
-pnpm tauri build --bundles nsis
-& ".\target\release\bundle\nsis\Shoal Workbench_0.2.0_x64-setup.exe"
-```
-
-The installer is for your account alone; Tauri fetches NSIS for it on the first build. `pnpm dev` works as on macOS;
-a debug build registers `shoal://` to itself (`target\debug`), so the installed app takes links again only after it
-is installed once more.
+- Rust with rustup's MSVC toolchain, and the MSVC build tools with a Windows SDK: Visual Studio Build Tools'
+  "Desktop development with C++" workload, or a portable MSVC unpacked in your user folder.
+- Node.js 22 and pnpm 10. `corepack pnpm …` needs no `corepack enable`, which writes into Node.js's own folder.
+- Git for Windows, whose `git` and `sh` the tests use.
 
 ## Test
 
@@ -121,10 +108,10 @@ pnpm test:unit                # the page (vitest)
 ```
 
 The Rust tests work in temporary homes (`SHOAL_WORKBENCH_TEST_HOME`). The few that need something real (a forge, a
-client's own sessions, Windows with WSL) are marked `#[ignore]`. On Windows the same commands run in PowerShell; a
-test that needs symbolic links skips itself, saying so, where the account may not make them (without Developer Mode
-or an administrator), and a few skip without Git for Windows or Node.js on the `PATH`. CI
-(`.github/workflows/ci.yml`) runs these same commands and the command's tests.
+client's own sessions, Windows with WSL) are marked `#[ignore]`. On Windows the same commands run in PowerShell, with
+Git for Windows and Node.js on the `PATH`; a test that needs a symbolic link skips itself, saying so, where the
+account may not make one (without Developer Mode or an administrator). CI (`.github/workflows/ci.yml`) runs these
+same commands and the command's tests.
 
 ## What it reads and writes on your computer
 
