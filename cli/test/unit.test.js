@@ -807,6 +807,7 @@ test('what the command installs runs with the Node.js the command ran with, by i
   // `shoal update`: npm is the one beside that Node.js, and is run by it
   if (!existsSync(join(dirname(process.execPath), 'npm'))) return t.diagnostic('no npm beside this Node.js: shoal update was not run')
   lend(pc, 'tar')
+  if (process.platform === 'linux') lend(pc, 'gzip') // GNU tar runs gzip for -z; macOS's bsdtar has it built in
   const r = await pc.shoal(['update'], { env: { SHOAL_CLI_SOURCE: new URL('..', import.meta.url).pathname, SHOAL_NO_LINK_HANDLER: '1', npm_config_offline: 'true', npm_config_update_notifier: 'false' } })
   assert.equal(r.code, 0, r.err + r.out)
   assert.match(r.out, new RegExp(`shoal ${version.replaceAll('.', '\\.')} is the newest; each client is set up again\\.`))
