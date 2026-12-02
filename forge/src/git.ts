@@ -191,7 +191,9 @@ export async function newFiles(dir: string, sha: string) {
 // - git 2.38 or later: pull requests merge with merge-tree --write-tree, and with an older git every one would fail;
 // - an sh for git to run the push hooks with, which are sh scripts. Git for Windows brings one (usr\bin\sh.exe), which
 //   git finds as it runs; MinGit leaves it out, and then every push would be refused by a hook that cannot start;
-// - hooks/ as committed, with LF endings: a checkout with CRLF hands the hook entry "pre-receive\r".
+// - hooks/ that git runs as written. Hooks with CRLF endings run as written only where the sh git runs them with drops
+//   the CR at line ends, as Git for Windows' does (checked with 2.56.1); macOS's and Linux's keep it. When a hook has
+//   CRLF, git itself is asked (runsCrlfHooks).
 // root: the kernel's folder, whose hooks/ are checked (another one in tests).
 export function requireGit(root = ROOT) {
   const install = process.platform === 'win32' ? 'Install Git for Windows 2.38 or later with its default options (https://git-scm.com/download/win, or winget install --id Git.Git -e), then start again.'
@@ -212,9 +214,23 @@ export function requireGit(root = ROOT) {
     try { execFileSync('git', ['-c', 'alias.ss-sh=!exit 0', 'ss-sh'], { stdio: 'ignore', windowsHide: true }) }
     catch { throw new Error(`git found no sh to run the push hooks with (hooks/ are sh scripts); MinGit and some copies of git bundled with other programs leave it out. ${install}`) }
   }
-  for (const hook of ['pre-receive', 'post-receive']) {
-    if (readFileSync(join(root, 'hooks', hook)).includes(13))
-      throw new Error(`hooks/${hook} has Windows line endings (CRLF), so its hook entry would be started as "${hook}\\r". Check the kernel out again with LF endings: in its git clone, with your changes committed, run git rm -r --cached -q . and then git reset --hard.`)
+  const crlf = ['pre-receive', 'post-receive'].filter(hook => readFileSync(join(root, 'hooks', hook)).includes(13))
+  if (crlf.length && !runsCrlfHooks())
+    throw new Error(`hooks/${crlf[0]} has Windows line endings (CRLF), and git here does not run a hook with CRLF as written (the sh it runs hooks with keeps the CR at line ends; Git for Windows' drops it). Check the kernel out again with LF endings: in its git clone, with your changes committed, run git rm -r --cached -q . and then git reset --hard.`)
+}
+// Whether git here runs a hook script with CRLF endings as written: it is given one that holds only "exit 0", in a
+// repository of its own. Where the CR stays, the script fails, or does not start at all (#!/bin/sh followed by a CR).
+export function runsCrlfHooks() {
+  const dir = mkdtempSync(join(tmpdir(), 'ss-crlf-'))
+  try {
+    writeFileSync(join(dir, 'pre-receive'), '#!/bin/sh\r\nexit 0\r\n', { mode: 0o755 })
+    execFileSync('git', ['init', '-q', '--bare', join(dir, 'probe.git')], { stdio: 'ignore', windowsHide: true })
+    execFileSync('git', ['--git-dir', join(dir, 'probe.git'), '-c', `core.hooksPath=${dir}`, 'hook', 'run', 'pre-receive'], { stdio: 'ignore', windowsHide: true })
+    return true
+  } catch {
+    return false
+  } finally {
+    removeTemp(dir)
   }
 }
 // Asked from a hook about another repository (a sub-problem), so without the pushing repository's variables.

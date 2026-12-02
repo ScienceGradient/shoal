@@ -187,7 +187,7 @@ test('a wrong bearer token fails git at once: a 403, which asks no credential he
   assert.equal((await fetch(`${base}/api/user`, { headers: { authorization: 'Bearer ss_not_a_token' } })).status, 401, 'the API still answers 401')
 })
 
-test('the hook entry started as "pre-receive\\r" (a hook checked out with CRLF) keeps the push rules; another phase refuses', async () => {
+test('the hook entry started as "pre-receive\\r" (what an sh that keeps the CR hands over) keeps the push rules; another phase refuses', async () => {
   const user = (await core.userByName('ada-w'))!
   const repo = (await core.repoByName('ada', 'win'))!
   const main = (await g.resolve(repo.dir, 'refs/heads/main'))!
@@ -208,12 +208,15 @@ test('the hook entry started as "pre-receive\\r" (a hook checked out with CRLF) 
   assert.match(other.err, /hook entry was started as "pre-receive-x"/)
 })
 
-test('the kernel names what the system lacks as it starts: hooks with CRLF, with the fix', () => {
+test('hooks with CRLF: the kernel starts where git runs them as written, and elsewhere names the fix', () => {
   assert.doesNotThrow(() => g.requireGit(), 'this checkout has what it needs')
   const copy = mkdtempSync(join(tmpdir(), 'swarmforge-hooks-'))
   mkdirSync(join(copy, 'hooks'))
   for (const hook of ['pre-receive', 'post-receive']) writeFileSync(join(copy, 'hooks', hook), readFileSync(join(FORGE, 'hooks', hook), 'utf8').replace(/\n/g, '\r\n'))
-  assert.throws(() => g.requireGit(copy), /hooks\/pre-receive has Windows line endings \(CRLF\).*git rm -r --cached -q \. and then git reset --hard/)
+  // Git for Windows' sh drops the CR at line ends; macOS's and Linux's keep it
+  assert.equal(g.runsCrlfHooks(), process.platform === 'win32')
+  if (process.platform === 'win32') assert.doesNotThrow(() => g.requireGit(copy), 'Git for Windows runs these hooks as written')
+  else assert.throws(() => g.requireGit(copy), /hooks\/pre-receive has Windows line endings \(CRLF\), and git here does not run a hook with CRLF as written.*git rm -r --cached -q \. and then git reset --hard/)
 })
 
 test('the hooks in this checkout are LF, as an installer must carry them', () => {

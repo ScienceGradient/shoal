@@ -9,9 +9,9 @@ export async function runHook(phase: string) {
 }
 
 async function receive(given: string) {
-  // A hook script checked out with CRLF (Git for Windows' core.autocrlf=true, before .gitattributes kept them LF) hands
-  // over "pre-receive\r": read as post-receive, the push rules were skipped and the post-receive work ran twice. Any
-  // other phase refuses the push rather than letting it through unchecked.
+  // An sh that keeps the CR at line ends hands a hook script with CRLF endings over as "pre-receive\r", which is taken
+  // as pre-receive (requireGit refuses to start where git runs such scripts that way; Git for Windows' sh drops the CR).
+  // Any other phase refuses the push.
   const phase = given?.trim()
   if (phase !== 'pre-receive' && phase !== 'post-receive') {
     console.error(`✗ Push refused: the server's hook entry was started as ${JSON.stringify(given)}, not as pre-receive or post-receive. Its hooks/ scripts are damaged; the server's operator reinstalls them.`)
