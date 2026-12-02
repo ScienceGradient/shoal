@@ -235,7 +235,9 @@ is unpacked, and nothing is put on your `PATH`.
   used to ask its vendor only for a client you turned that on for, and is never renewed or written;
 - your login shell's environment, when a client is started;
 - your `PATH`, to find a client as your shell would, passing over VS Code's `copilot` in its `copilot-shim` folder,
-  which fetches and installs Copilot CLI when it finds none;
+  which fetches and installs Copilot CLI when it finds none. On Windows, Copilot CLI is also looked for where that
+  launcher installs it (GitHub's per-user installer, in `%LOCALAPPDATA%\GitHubCopilotCLI`), as the official
+  installers' folders of Claude Code and Codex are;
 - what the `shoal` command keeps: `~/.shoal/` and each agent's key in `~/.config/<site's host>/`, read at the moment
   of a call to the site and kept nowhere else.
 

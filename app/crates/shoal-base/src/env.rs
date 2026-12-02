@@ -997,6 +997,12 @@ pub fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 // Antigravity CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
+            if tool == "copilot" {
+                // GitHub's per-user MSI (`copilot-x64.msi`), as VS Code's `copilot` launcher installs it: the
+                // launcher looks there after PATH (`copilot_shim/src/setup/windows.rs`, `cli_install_directory`).
+                // Found here, never through the launcher, which the lookups pass over (`terminal::stand_in`).
+                push_unique_path(&mut search_paths, local_data.join("GitHubCopilotCLI"));
+            }
         }
         if let Some(appdata) = dirs::data_dir() {
             push_unique_path(&mut search_paths, appdata.join("npm"));
@@ -1757,6 +1763,11 @@ mod tests {
 
         let claude_paths = build_tool_search_paths("claude");
         assert!(claude_paths.contains(&local_data.join("Programs").join("claude")));
+
+        // GitHub's per-user MSI of Copilot CLI, which VS Code's launcher installs
+        let copilot_paths = build_tool_search_paths("copilot");
+        assert!(copilot_paths.contains(&local_data.join("GitHubCopilotCLI")));
+        assert!(!claude_paths.contains(&local_data.join("GitHubCopilotCLI")));
 
         // The standalone Codex dir is codex-specific; it must not pollute other tools.
         assert!(!build_tool_search_paths("gemini").contains(
