@@ -246,7 +246,9 @@ is unpacked, and nothing is put on your `PATH`.
   `trustedFolders.json`). A "no" you gave in the client stays a no. Copilot CLI's is not written: Copilot keeps the
   folders it trusts in its own state file (`config.json`), whose entries its documentation does not describe, so a
   task sent to Copilot CLI waits at Copilot's trust question until you answer it in the task's terminal, as the send
-  sheet says;
+  sheet says. Copilot skips that question only when `COPILOT_ALLOW_ALL` is exactly `true`, which also lets it use
+  every tool without asking and loads the folder's plugins, MCP servers and hooks; the app does not set it, and a
+  task is not started that way. Set in your own environment, it reaches the client, and Copilot then does not ask;
 - once, at its first start where an earlier version of the app ran: a client's file that still points at that
   version's local router is put back from the copy it kept.
 

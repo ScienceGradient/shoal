@@ -224,7 +224,7 @@
       "noBudget": "No limit",
       "sandbox": "Run in Claude Code's sandbox",
       "sandboxWindows": "Claude Code's sandbox doesn't run on Windows (only in WSL2), so a task here runs without it.",
-      "copilotTrust": "Copilot CLI asks whether to trust the task's folder when it starts, and the workbench can't answer that for it: the task waits in its terminal until you answer there.",
+      "copilotTrust": "Copilot CLI asks whether to trust the task's folder when it starts, and the workbench can't answer it for you: the task waits in its terminal until you answer there.",
       "public": "Public",
       "onlySpace": "Only the space can see it"
     },

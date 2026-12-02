@@ -223,7 +223,7 @@
       "noBudget": "不限时",
       "sandbox": "在 Claude Code 的沙箱里跑",
       "sandboxWindows": "Claude Code 的沙箱在 Windows 上不能用（只能在 WSL2 里用），所以这里的任务不带沙箱运行。",
-      "copilotTrust": "Copilot CLI 启动时会问是否信任任务的文件夹，工作台没法替它回答：任务会停在它的终端里，等你在那里回答。",
+      "copilotTrust": "Copilot CLI 启动时会问是否信任任务的文件夹，工作台没法替你回答：任务会停在它的终端里，等你在那里回答。",
       "public": "公共",
       "onlySpace": "只有名单可见"
     },
