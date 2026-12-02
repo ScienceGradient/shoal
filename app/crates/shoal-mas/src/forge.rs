@@ -219,6 +219,10 @@ fn admin(node: &Path, swarmforge: &Path, args: &[&str]) -> Result<String, String
         .to_string())
 }
 
+/// How long a starting forge is waited for to listen: it loads its TypeScript and opens its database first, which
+/// took longer than 15 s on a busy Windows machine. One that ends at its start is not waited for.
+const START_WAIT: Duration = Duration::from_secs(60);
+
 /// The forge, started if it is not running: the same port and accounts as last time, the person made on the first
 /// start. Blocking: call it off the async runtime.
 pub fn ensure() -> Result<Forge, String> {
@@ -281,7 +285,7 @@ pub fn ensure() -> Result<Forge, String> {
     while !listening(keys.port) {
         // it ended at its start (git too old, say) or never came up: its log says why, and none is left half-started
         let ended = !matches!(owned.child.try_wait(), Ok(None));
-        if ended || started.elapsed() > Duration::from_secs(15) {
+        if ended || started.elapsed() > START_WAIT {
             owned.stop();
             let log = dir.join("forge.log");
             return Err(say("forgeNotUp", &[("log", &log.display())]));
