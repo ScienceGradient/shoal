@@ -1,6 +1,7 @@
 # Line endings are LF in the repository and in every checkout, whatever core.autocrlf says, so a clone made with Git
 # for Windows' defaults (core.autocrlf=true) holds the same bytes as one made on macOS:
-# - the kernel's hooks (forge/hooks/) are sh scripts: with CRLF, sh passes "pre-receive\r" to the kernel's entry;
+# - the kernel's hooks (forge/hooks/) are sh scripts: with CRLF they run as written only where sh drops the CR at line
+#   ends, as Git for Windows' does, and not where it keeps it (macOS, Linux, WSL reading a Windows checkout);
 # - the desktop app's installer carries those hooks as they are checked out;
 # - Prettier and the command's tests read files as LF (front matter, SKILL.md).
 # Git decides which files are text; the binary ones are named below as well, so that none is ever converted.
