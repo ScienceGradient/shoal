@@ -29,6 +29,7 @@ import {
   type ShoalSpace,
   type ShoalTask,
 } from "@/lib/api/shoal";
+import { isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { countdown, eatsIntoKeep, homePath, type QuotaWindow } from "./agents";
@@ -399,8 +400,10 @@ function SendSheet({
   // a sentence of the person's own, as in the site's hand block: it leads what the agent is told first
   const [own, setOwn] = useState(came ?? "");
   const ownId = useId();
-  // only Claude Code's sandbox is one the workbench can turn on and trust to refuse to run without
-  const canSandbox = agent.app === "claude";
+  // only Claude Code's sandbox is one the workbench can turn on and trust to refuse to run without, and it does not
+  // run on Windows (only in WSL2): there the sheet says so instead of offering it
+  const noSandboxHere = agent.app === "claude" && isWindows();
+  const canSandbox = agent.app === "claude" && !noSandboxHere;
   const window = spare?.app === agent.app ? spare : null;
   // the folder as the backend will name it (jobs::next_job_id), not a copy of its rule here
   const { data: folder } = useQuery({
@@ -586,6 +589,11 @@ function SendSheet({
               />
               {t("shoal.send.sandbox")}
             </label>
+          )}
+          {noSandboxHere && (
+            <p className="text-caption text-fg-3">
+              {t("shoal.send.sandboxWindows")}
+            </p>
           )}
         </div>
         {(refused ?? error) && (

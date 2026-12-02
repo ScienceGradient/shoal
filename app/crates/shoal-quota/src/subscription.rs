@@ -437,27 +437,47 @@ pub(crate) fn client_command(
     program: &str,
     base_env: Vec<(String, String)>,
 ) -> tokio::process::Command {
+    let env = client_env(base_env);
     #[cfg(windows)]
-    let mut command = {
-        // The clients are .cmd shims on Windows, which only the shell resolves; a console program started from
-        // a windowed one opens a console window unless told not to.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut command = tokio::process::Command::new("cmd");
-        command
-            .args(["/C", program])
-            .creation_flags(CREATE_NO_WINDOW);
-        command
-    };
+    let mut command = windows_client(program, &env);
     #[cfg(not(windows))]
     let mut command = tokio::process::Command::new(program);
     command
         .env_clear()
-        .envs(client_env(base_env))
+        .envs(env)
         .env("SHOAL_INNER", "1")
         .current_dir(std::env::temp_dir())
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
+    command
+}
+
+/// A client on Windows: found on the PATH it is given, as cmd would find it, and started without cmd where it can
+/// be, as its own `.exe` or as the script behind npm's launcher, with Node.js. Through cmd, a client that is not
+/// installed would start all the same (cmd does) and read as one that answered nothing, and a reading that runs out
+/// of time would end cmd alone. Any other batch file is started as Rust starts one, through cmd; a client that is not
+/// there is named alone, and does not start. No console window opens for it.
+#[cfg(windows)]
+fn windows_client(program: &str, env: &[(String, String)]) -> tokio::process::Command {
+    use shoal_core::terminal::{find_program, is_batch, npm_launcher};
+    let path = env
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map(|(_, value)| std::ffi::OsString::from(value));
+    let mut command = match find_program(program, path.as_deref()) {
+        Some(file) if is_batch(&file) => match npm_launcher(&file, path.as_deref()) {
+            Some((node, words)) => {
+                let mut command = tokio::process::Command::new(node);
+                command.args(words);
+                command
+            }
+            None => tokio::process::Command::new(file),
+        },
+        Some(file) => tokio::process::Command::new(file),
+        None => tokio::process::Command::new(program),
+    };
+    shoal_core::process::no_window_async(&mut command);
     command
 }
 
@@ -556,7 +576,13 @@ async fn claude_usage_with(
             "stream-json",
             "--verbose",
         ]);
-    let output = match tokio::time::timeout(CLAUDE_USAGE_TIMEOUT, command.output()).await {
+    let Ok(child) = command.stdout(std::process::Stdio::piped()).spawn() else {
+        return Ok(SubscriptionQuota::not_found("claude"));
+    };
+    // on Windows the client is cmd with Node.js behind it: a reading that ends, or runs out of time, leaves none of
+    // them behind
+    let _tree = shoal_core::process::Tree::of(&child);
+    let output = match tokio::time::timeout(CLAUDE_USAGE_TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(_)) => return Ok(SubscriptionQuota::not_found("claude")),
         Err(_) => return Err("Claude Code usage query timed out".to_string()),
@@ -1978,11 +2004,6 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    #[cfg_attr(
-        windows,
-        ignore = "on Windows a client is started through cmd, which starts whether the client is there or not: \
-                  one that is not installed reads as one that answered nothing (shoal#2 item 26, fixed after this)"
-    )]
     async fn a_client_that_is_not_installed_has_nothing_to_read() {
         // An empty home: Claude Code has cached nothing there
         let home = tempfile::tempdir().unwrap();

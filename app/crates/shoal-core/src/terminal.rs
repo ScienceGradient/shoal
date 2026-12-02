@@ -426,17 +426,110 @@ fn is_runnable(file: &Path) -> bool {
     }
 }
 
-/// Windows starts a `.cmd` or `.bat` (npm's shims) through cmd, which reads these characters in its arguments as
-/// its own; such a launch is refused rather than quoted.
-fn batch_safe(program: &Path, args: &[String]) -> bool {
-    let batch = program
+/// Whether Windows starts this program through cmd: a `.cmd` or `.bat`.
+pub fn is_batch(program: &Path) -> bool {
+    program
         .extension()
         .and_then(OsStr::to_str)
-        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-    !batch
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+/// Windows starts a `.cmd` or `.bat` through cmd, which reads these characters in its arguments as its own; such a
+/// launch is refused rather than quoted. npm's launchers never get here: they are started without cmd
+/// (`npm_launcher`).
+fn batch_safe(program: &Path, args: &[String]) -> bool {
+    !is_batch(program)
         || !args
             .iter()
             .any(|a| a.contains(['"', '%', '^', '&', '|', '<', '>', '!', '\r', '\n']))
+}
+
+/// What one of npm's launchers runs (`claude.cmd`, `codex.cmd`: the batch file npm writes on Windows for a package's
+/// program), as the program and the words that come before the person's: Node.js and the package's script, or the
+/// package's own `.exe`. Started that way the client gets its words as they are, through no cmd: a hand-over over
+/// several lines, quotes, `%` and `!`, and `--settings` with its JSON. Ctrl+C then asks no "Terminate batch job", and
+/// the client is the terminal's own process, so ending the terminal ends it. None for a batch file that is not one of
+/// npm's launchers, or one whose files are not there; that one is started as it is (`batch_safe`).
+///
+/// npm writes three kinds (cmd-shim): `"%_prog%"  "%dp0%\node_modules\…\cli.js" %*`, where `%_prog%` is the
+/// `node.exe` beside the launcher when there is one and else `node` on the PATH; Node.js's own, as
+/// `"%~dp0\node.exe"  "%~dp0\node_modules\…\x.js" %*` with `node  "…" %*` after it; and `"%dp0%\…\x.exe"   %*`
+/// for a package whose program is not a script.
+pub fn npm_launcher(launcher: &Path, path: Option<&OsStr>) -> Option<(PathBuf, Vec<String>)> {
+    let dir = launcher.parent()?.to_string_lossy().into_owned();
+    let meta = std::fs::metadata(launcher).ok()?;
+    if !is_batch(launcher) || meta.len() > 16 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(launcher).ok()?;
+    // a launcher that sets anything else for its program (pnpm's sets NODE_PATH) would run without it: not npm's
+    let sets_more = text.lines().any(|line| {
+        let line = line.trim().trim_start_matches('@').to_ascii_lowercase();
+        line.starts_with("set ")
+            && !["set dp0=", "set \"_prog=", "set pathext=%pathext:;.js;=;%"]
+                .iter()
+                .any(|known| line.starts_with(known))
+    });
+    if sets_more {
+        return None;
+    }
+    // `%dp0%` and `%~dp0` are the launcher's folder (cmd gives it with a `\` at the end, and npm writes one after it)
+    let local = |word: &str| -> Option<PathBuf> {
+        let named = word.replace("%dp0%", &dir).replace("%~dp0", &dir);
+        // any other variable is not one of npm's
+        (!named.contains('%')).then(|| PathBuf::from(named))
+    };
+    let node = || {
+        let beside = Path::new(&dir).join("node.exe");
+        if beside.is_file() {
+            Some(beside)
+        } else {
+            find_program("node", path).filter(|n| !is_batch(n))
+        }
+    };
+    for line in text.lines().map(str::trim) {
+        let Some(before) = line.strip_suffix("%*") else {
+            continue;
+        };
+        // the quoted words before the person's: the program or `%_prog%`, then the script
+        let quoted: Vec<&str> = before.split('"').skip(1).step_by(2).collect();
+        let bare = before.split('"').next().unwrap_or("").trim();
+        let (program, rest): (Option<PathBuf>, Vec<&str>) = match quoted.as_slice() {
+            ["%_prog%", script, rest @ ..] => (node(), [&[*script][..], rest].concat()),
+            [program, script, rest @ ..]
+                if program.to_ascii_lowercase().ends_with("\\node.exe") =>
+            {
+                (
+                    local(program).filter(|p| p.is_file()),
+                    [&[*script][..], rest].concat(),
+                )
+            }
+            [script, rest @ ..] if bare.eq_ignore_ascii_case("node") => {
+                (node(), [&[*script][..], rest].concat())
+            }
+            [program] if program.to_ascii_lowercase().ends_with(".exe") => {
+                (local(program).filter(|p| p.is_file()), Vec::new())
+            }
+            _ => continue,
+        };
+        let Some(program) = program else {
+            continue;
+        };
+        let words: Option<Vec<PathBuf>> = rest.iter().map(|w| local(w)).collect();
+        let Some(words) = words else {
+            continue;
+        };
+        // the script must be there: a launcher whose package is gone is not started through Node.js
+        if words.first().is_some_and(|script| !script.is_file()) {
+            continue;
+        }
+        let words = words
+            .into_iter()
+            .map(|w| w.to_string_lossy().into_owned())
+            .collect();
+        return Some((program, words));
+    }
+    None
 }
 
 fn encode(bytes: &[u8]) -> String {
@@ -721,6 +814,27 @@ fn reply_length(data: &[u8]) -> Option<usize> {
 
 /// A launch's own files (a provider's temporary settings, the hooks' token), deleted if starting it fails, at
 /// whichever step. A terminal that starts takes them over, and deletes them when its client ends.
+/// What the pseudo console asks as it starts on Windows: where the cursor is (a device status report, `ESC[6n`). It
+/// starts the client only once that is answered. A page answers what a client asks; this one the terminal answers
+/// itself, and the page never sees it: a terminal no page has opened yet, such as a claimed task's, starts at once,
+/// and the question is not answered twice.
+#[cfg(windows)]
+const CONSOLE_QUESTION: &[u8] = b"\x1b[6n";
+
+/// How far into a terminal's output the pseudo console's question is looked for: it comes before anything the client
+/// prints.
+#[cfg(windows)]
+const CONSOLE_OPENING: usize = 256;
+
+/// Where the pseudo console's opening question is in this chunk of a terminal's output, `seen` bytes into it.
+#[cfg(windows)]
+fn console_question(chunk: &[u8], seen: usize) -> Option<usize> {
+    chunk
+        .windows(CONSOLE_QUESTION.len())
+        .position(|w| w == CONSOLE_QUESTION)
+        .filter(|at| seen + at < CONSOLE_OPENING)
+}
+
 struct Cleanup(Vec<PathBuf>);
 
 impl Drop for Cleanup {
@@ -751,6 +865,9 @@ struct Terminal {
     /// macOS and Linux signal the group
     #[cfg(unix)]
     pid: Option<u32>,
+    /// Windows: the job the client and what it starts are in (`process::Job`); none where the system refused one
+    #[cfg(windows)]
+    job: Option<crate::process::Job>,
     /// The client has exited (its pid may be reused from then on)
     exited: std::sync::atomic::AtomicBool,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -910,7 +1027,7 @@ impl Terminal {
 
     /// Hangs the client up, as closing a terminal window does: SIGHUP to its process group, and what is still there
     /// after `HANG_UP_GRACE` is killed (a client that ignores SIGHUP, or something it started that holds the
-    /// terminal open). On Windows the process is terminated.
+    /// terminal open). On Windows the client's job is ended: the client and everything it started.
     fn hang_up(self: &Arc<Self>, by: EndedBy) {
         // A client that has exited is reaped, and its pid may be another process's by now: nothing is signalled.
         // (Its end is told moments later, once its last output is read; until then it still counts as running.)
@@ -932,6 +1049,10 @@ impl Terminal {
                 return;
             }
         }
+        #[cfg(windows)]
+        if self.job.as_ref().is_some_and(|job| job.terminate(1)) {
+            return;
+        }
         if let Ok(mut killer) = self.killer.lock() {
             let _ = killer.kill();
         }
@@ -939,15 +1060,44 @@ impl Terminal {
 
     /// Reads what the client prints until its terminal closes: into the screen (and from there the page and the
     /// recording), with the title it sets and, for Codex, what its notifications say it is doing.
+    /// Windows: answers the pseudo console's opening question (`CONSOLE_QUESTION`) through the terminal's input, as a
+    /// page would: the cursor is where the client begins, the top left of its fresh screen.
+    #[cfg(windows)]
+    fn answer_console(&self) {
+        if let Some(input) = self.input.lock().ok().and_then(|input| input.clone()) {
+            let _ = input.send(b"\x1b[1;1R".to_vec());
+        }
+    }
+
     fn read_loop(&self, mut reader: Box<dyn Read + Send>, codex: bool) {
         let mut buf = [0u8; 16 * 1024];
         let mut osc = OscScanner::default();
         let mut title = String::new();
+        // Windows: the pseudo console asks where the cursor is as it starts (portable-pty has it take the cursor
+        // over) and starts the client only once that is answered (`console_question`)
+        #[cfg(windows)]
+        let mut opening = Some(0usize);
         loop {
             self.wait_for_page();
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    #[cfg(windows)]
+                    let n = match opening {
+                        Some(seen) => match console_question(&buf[..n], seen) {
+                            Some(at) => {
+                                opening = None;
+                                self.answer_console();
+                                buf.copy_within(at + CONSOLE_QUESTION.len()..n, at);
+                                n - CONSOLE_QUESTION.len()
+                            }
+                            None => {
+                                opening = (seen + n < CONSOLE_OPENING).then_some(seen + n);
+                                n
+                            }
+                        },
+                        None => n,
+                    };
                     let mut retitled = false;
                     if let Ok(mut output) = self.output.lock() {
                         output.push(&buf[..n]);
@@ -1088,6 +1238,30 @@ impl Sessions {
         self.hook_port.lock().ok().and_then(|p| *p)
     }
 
+    /// The hooks a Claude Code session started here is given (`terminal_state`), and the file its settings go into
+    /// where they do not go in as JSON. On macOS and Linux the hooks are lines that read the terminal's variables in
+    /// the shell Claude Code runs them in. On Windows they name curl and this terminal's id, port and token file
+    /// themselves (`claude_hooks_exec`): there are none before the hook server runs or without Windows' curl, and the
+    /// session then only shows that it runs. The settings go into a file there, deleted with the terminal: a client
+    /// that only cmd starts (`batch_safe`) could not be given their quotes.
+    fn claude_hooks(&self, id: &str) -> (Option<serde_json::Value>, Option<PathBuf>) {
+        if !cfg!(windows) {
+            return (Some(terminal_state::claude_hooks()), None);
+        }
+        let header = terminal_state::token_header_path(id);
+        let hooks = match (self.hook_port(), terminal_state::windows_curl()) {
+            (Some(port), Some(curl)) => {
+                Some(terminal_state::claude_hooks_exec(&curl, port, id, &header))
+            }
+            (port, curl) => {
+                log::warn!("terminal {id}: Claude Code gets no hooks (hook server port {port:?}, curl {curl:?})");
+                None
+            }
+        };
+        let file = terminal_state::hook_dir().join(format!("{id}.settings.json"));
+        (hooks, Some(file))
+    }
+
     /// How many clients run.
     pub fn running(&self) -> usize {
         self.open
@@ -1226,14 +1400,19 @@ impl Sessions {
         if launch.sandbox && (launch.plain || launch.app != "claude") {
             return Err(say("sandboxUnsupported", &[("client", &launch.app)]));
         }
+        // Claude Code's sandbox does not run on Windows (WSL2 only), and with `failIfUnavailable` Claude Code would
+        // end at its start: the task is refused before anything starts, with the reason
+        if launch.sandbox && cfg!(windows) {
+            return Err(say("sandboxWindows", &[]));
+        }
         let sandbox = launch
             .sandbox
             .then(|| terminal_state::claude_sandbox(&launch.sandbox_hosts));
         let args = match launch.app.as_str() {
             _ if launch.plain => launch.args.clone(),
             "claude" => {
-                let (args, id) = claude_session(launch.args.clone());
-                session = id;
+                let (args, claude_id) = claude_session(launch.args.clone());
+                session = claude_id;
                 // a claimed task is kept from the keys and from rewriting what it pushed
                 let guard = match launch.tier {
                     Tier::Claimed => {
@@ -1241,8 +1420,19 @@ impl Sessions {
                     }
                     Tier::Own => Vec::new(),
                 };
-                terminal_state::with_claude_settings(args, &launch.cleanup, sandbox, &guard)
-                    .map_err(|e| say("terminalStart", &[("error", &e)]))?
+                let (hooks, file) = self.claude_hooks(&id);
+                if let Some(file) = &file {
+                    cleanup.0.push(file.clone());
+                }
+                terminal_state::with_claude_settings(
+                    args,
+                    &launch.cleanup,
+                    hooks,
+                    sandbox,
+                    &guard,
+                    file.as_deref(),
+                )
+                .map_err(|e| say("terminalStart", &[("error", &e)]))?
             }
             "codex" => [terminal_state::codex_args(), launch.args.clone()].concat(),
             _ => launch.args.clone(),
@@ -1267,15 +1457,24 @@ impl Sessions {
             .iter()
             .find(|(k, _)| same_name(k, "PATH"))
             .map(|(_, v)| v.clone());
-        let program = find_program(&launch.program, path.as_deref().map(OsStr::new))
+        let found = find_program(&launch.program, path.as_deref().map(OsStr::new))
             .ok_or_else(|| say("cliNotFound", &[("program", &launch.program)]))?;
+        // one of npm's launchers starts its client through no cmd (`npm_launcher`)
+        let launched = cfg!(windows)
+            .then(|| npm_launcher(&found, path.as_deref().map(OsStr::new)))
+            .flatten();
+        let (program, args) = match launched {
+            Some((program, before)) => (program, [before, args].concat()),
+            None => (found.clone(), args),
+        };
         if !batch_safe(&program, &args) {
             return Err(say("batchArgs", &[("program", &program.display())]));
         }
+        // the home as the clients find it: on Windows `USERPROFILE`, which a home of the app's own moves
         let cwd = launch
             .cwd
             .clone()
-            .or_else(dirs::home_dir)
+            .or_else(std::env::home_dir)
             .ok_or_else(|| say("noHome", &[]))?;
 
         let pair = native_pty_system()
@@ -1297,6 +1496,14 @@ impl Sessions {
             .slave
             .spawn_command(cmd)
             .map_err(|e| say("terminalStart", &[("error", &e)]))?;
+        // On Windows the client goes into a job of its own, right after its start: what it starts goes there too, and
+        // ending the terminal ends them all, as does the app ending in any way (`process::Job`)
+        #[cfg(windows)]
+        let job = child.as_raw_handle().and_then(|handle| {
+            let job = crate::process::Job::new().and_then(|job| job.assign(handle).map(|()| job));
+            job.inspect_err(|e| log::warn!("terminal {id}: the client is not in a job: {e}"))
+                .ok()
+        });
         // The client holds the terminal's other end now; with ours dropped, reading ends when it exits
         drop(pair.slave);
         let reader = pair.master.try_clone_reader();
@@ -1352,7 +1559,7 @@ impl Sessions {
         };
         let mut programs = vec![launch.app.clone()];
         programs.extend(
-            program
+            found
                 .file_stem()
                 .map(|name| name.to_string_lossy().into_owned()),
         );
@@ -1365,6 +1572,8 @@ impl Sessions {
             master: Mutex::new(Some(pair.master)),
             #[cfg(unix)]
             pid: child.process_id(),
+            #[cfg(windows)]
+            job,
             exited: Default::default(),
             killer: Mutex::new(child.clone_killer()),
             output: Mutex::new(output),
@@ -1918,7 +2127,165 @@ mod tests {
         let shim = Path::new("C:/npm/codex.CMD");
         assert!(batch_safe(shim, &["-c".into(), "model=gpt-5".into()]));
         assert!(!batch_safe(shim, &["say \"hi\" & del".into()]));
+        assert!(!batch_safe(shim, &["two\nlines".into()]));
         assert!(batch_safe(Path::new("/usr/bin/codex"), &["a & b".into()]));
+    }
+
+    /// On Windows, ending a terminal ends what its client started too (its job): here cmd and the `ping` it starts,
+    /// which writes a line a second into a file until it is ended. Without the job, ping outlives cmd.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_ending_a_terminal_ends_what_its_client_started() {
+        let terminals = Sessions::default();
+        let dir = tempfile::tempdir().unwrap();
+        let cmd =
+            std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+        let env: Vec<(String, String)> = ["PATH", "SystemRoot", "ComSpec", "PATHEXT"]
+            .iter()
+            .filter_map(|k| Some((k.to_string(), std::env::var(k).ok()?)))
+            .collect();
+        let info = terminals
+            .start(
+                Launch {
+                    app: "shell".into(),
+                    title: "ping".into(),
+                    program: cmd,
+                    args: vec![
+                        "/d".into(),
+                        "/c".into(),
+                        "ping -n 60 127.0.0.1 > ping.txt".into(),
+                    ],
+                    cwd: Some(dir.path().to_path_buf()),
+                    plain: true,
+                    ..Launch::default()
+                },
+                env,
+                &[],
+                (80, 24),
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+        // what the terminal shows, for a failure to say
+        let (sink, events) = testing::collector();
+        terminals.attach(&info.id, sink, false).unwrap();
+        let out = dir.path().join("ping.txt");
+        let size = || std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+        // ping says what it pings at once, then answers about once a second; a busy machine takes its time to start
+        // cmd and ping in a pseudo console, so the waits here are long
+        let waited = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            while !done() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{what}: {:?}\n{}",
+                    terminals.list(),
+                    testing::text(&events.lock().unwrap())
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        waited("ping never started", &|| size() > 0);
+        terminals.close(&info.id).unwrap();
+        waited("the terminal never ended", &|| {
+            terminals.list()[0].ended_at.is_some()
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        let after = size();
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(size(), after, "ping outlived its terminal");
+        assert_eq!(terminals.list()[0].ended_by, Some(EndedBy::Person));
+    }
+
+    /// npm's launcher as `npm i -g @openai/codex` wrote it on Windows 11 (2026-12-01, npm 11, cmd-shim).
+    #[cfg(windows)]
+    const CMD_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+
+    /// The pseudo console's opening question is found where it is asked, at the start of the output, and only there.
+    #[cfg(windows)]
+    #[test]
+    fn the_pseudo_console_s_opening_question_is_found_in_the_opening_only() {
+        assert_eq!(console_question(b"\x1b[?9001h\x1b[6n", 0), Some(8));
+        assert_eq!(console_question(b"\x1b[6n", 200), Some(0));
+        assert_eq!(console_question(b"\x1b[6n", CONSOLE_OPENING), None);
+        assert_eq!(console_question(b"no question here", 0), None);
+    }
+
+    /// A launch as a Windows path names it, whose case Windows does not read: `find_program` gives a program the
+    /// extension as PATHEXT writes it (`node.EXE`).
+    #[cfg(windows)]
+    fn lowered(launch: Option<(PathBuf, Vec<String>)>) -> Option<(String, Vec<String>)> {
+        launch.map(|(program, words)| (program.to_string_lossy().to_lowercase(), words))
+    }
+
+    /// An empty file at `path`, with its folders.
+    #[cfg(windows)]
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_s_launchers_start_their_client_through_no_cmd() {
+        let bin = tempfile::tempdir().unwrap();
+        let script = bin.path().join(r"node_modules\@openai\codex\bin\codex.js");
+        touch(&script);
+        let shim = bin.path().join("codex.cmd");
+        std::fs::write(&shim, CMD_SHIM).unwrap();
+        // no node.exe beside the launcher: the one on the PATH, as cmd would find it
+        let elsewhere = tempfile::tempdir().unwrap();
+        let node = elsewhere.path().join("node.exe");
+        touch(&node);
+        let path = elsewhere.path().as_os_str().to_owned();
+        let words = vec![script.to_string_lossy().into_owned()];
+        assert_eq!(
+            lowered(npm_launcher(&shim, Some(&path))),
+            lowered(Some((node.clone(), words.clone())))
+        );
+        // the node.exe beside it when there is one (Node.js's own folder, where npm puts global launchers)
+        let beside = bin.path().join("node.exe");
+        touch(&beside);
+        assert_eq!(npm_launcher(&shim, Some(&path)), Some((beside, words)));
+        // a package that is gone is not started through Node.js
+        std::fs::remove_file(&script).unwrap();
+        assert_eq!(npm_launcher(&shim, Some(&path)), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn node_s_own_launchers_and_native_programs_are_read_too() {
+        let bin = tempfile::tempdir().unwrap();
+        // Node.js's own (corepack.cmd), with Node.js beside it, then without
+        let script = bin.path().join(r"node_modules\corepack\dist\corepack.js");
+        touch(&script);
+        let corepack = bin.path().join("corepack.cmd");
+        std::fs::write(&corepack, "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\node_modules\\corepack\\dist\\corepack.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\node_modules\\corepack\\dist\\corepack.js\" %*\r\n)\r\n").unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let node = elsewhere.path().join("node.exe");
+        touch(&node);
+        let path = elsewhere.path().as_os_str().to_owned();
+        let words = vec![script.to_string_lossy().into_owned()];
+        assert_eq!(
+            lowered(npm_launcher(&corepack, Some(&path))),
+            lowered(Some((node, words.clone())))
+        );
+        let beside = bin.path().join("node.exe");
+        touch(&beside);
+        assert_eq!(npm_launcher(&corepack, Some(&path)), Some((beside, words)));
+        // a package whose program is not a script: its own .exe
+        let exe = bin.path().join(r"node_modules\@acme\tool\bin\tool.exe");
+        touch(&exe);
+        let native = bin.path().join("tool.cmd");
+        std::fs::write(&native, "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@acme\\tool\\bin\\tool.exe\"   %*\r\n").unwrap();
+        assert_eq!(npm_launcher(&native, Some(&path)), Some((exe, Vec::new())));
+        // a batch file that sets more for its program than npm's do (pnpm's NODE_PATH), or names other variables,
+        // is started as it is
+        let pnpm = bin.path().join("pnpmed.cmd");
+        std::fs::write(&pnpm, "@SETLOCAL\r\n@SET \"NODE_PATH=%~dp0\\x\"\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\node_modules\\corepack\\dist\\corepack.js\" %*\r\n)\r\n").unwrap();
+        assert_eq!(npm_launcher(&pnpm, Some(&path)), None);
+        let other = bin.path().join("other.cmd");
+        std::fs::write(&other, "@\"%TOOLS%\\tool.exe\" %*\r\n").unwrap();
+        assert_eq!(npm_launcher(&other, Some(&path)), None);
     }
 
     #[cfg(unix)]

@@ -2,8 +2,9 @@
 
 The desktop app for [Shoal](https://shoal.club): one window over the coding agents on this computer. It runs each
 client (Claude Code, Codex, Gemini CLI and thirteen more) in a terminal of its own, keeps those sessions running when
-the window is gone, shows which one waits for you, how much of each plan is used and what the work cost, and starts
-the tasks you take from Shoal.
+the window is gone (on Windows, while the app runs: see [How it works on Windows](#how-it-works-on-windows)), shows
+which one waits for you, how much of each plan is used and what the work cost, and starts the tasks you take from
+Shoal.
 
 The app works without a Shoal account. Terminals, sessions, model sources, usage and plan quota need no sign-in;
 signing this computer in adds your agents, tasks and what is reported back.
@@ -41,8 +42,35 @@ site's pages open in the app.
 
 Some of it goes on with the window closed to the tray. Each plan is read in the background and what its past
 windows came to is written down; a notice says when a window runs low, or is about to reset with quota that will go
-unused. The computer is kept from idle sleep while a task taken from Shoal is at work (macOS). A notice says when
-you wrote to one of this computer's agents on the web while no session of it runs here.
+unused. The computer is kept from idle sleep while a task taken from Shoal is at work (macOS and Windows). A notice says
+when you wrote to one of this computer's agents on the web while no session of it runs here.
+
+## How it works on Windows
+
+- **Sessions end with the app.** macOS and Linux keep the terminals in a session host that outlives the window and the
+  app; Windows has none. Closing the window to the tray keeps everything running, but quitting ends every session, and
+  so does the app ending any other way (a crash, Task Manager). When claimed tasks are running, Quit asks first and
+  says how many.
+- **Ending a session ends what its client started.** Each client runs in a Windows job object of its own: ending its
+  terminal ends the client and everything it started, and nothing it started outlives the app.
+- **No console windows.** The `shoal` command, Node.js, git, and the clients' status checks and plan readings run with
+  no window of their own.
+- **Kept awake** through a power request of the app's own ("system required") while a claimed task works, let go with
+  the task or the app.
+- **Clients installed with npm** (`claude.cmd`, `codex.cmd`) are started as the Node.js script npm's launcher runs, so
+  a hand-over's own words reach the client as written, over several lines too. Another batch file is started through
+  cmd.exe, and a launch whose words cmd would read differently is refused, with the reason.
+- **The `shoal` command** is started as the Node.js and script it records for its launcher, with `HOME` and
+  `USERPROFILE` set to the app's home.
+- **Claude Code's hooks** for terminal state and questions run Windows' own `curl.exe`, with no shell, so they work with
+  or without Git for Windows.
+- **No sandbox.** Claude Code's sandbox does not run on native Windows (only in WSL2): the send sheet does not offer it,
+  and a task sent with one is refused before anything starts.
+- **Terminal keys** follow Windows Terminal: Ctrl+C copies a selection (and otherwise reaches the client),
+  Ctrl+Shift+C copies, Ctrl+V and Ctrl+Shift+V paste.
+- **Plans.** Claude Code, Codex and Gemini CLI keep their sign-in in a file on Windows by default, which the app reads
+  as on macOS. A Codex set to keep it in Windows' credential store (`cli_auth_credentials_store = "keyring"` or
+  `"auto"`) keeps it encrypted there; the app does not read that store, and that plan comes from Codex itself.
 
 ## Parts
 
