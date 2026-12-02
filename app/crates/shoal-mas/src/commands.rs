@@ -219,14 +219,7 @@ async fn start_route(
         }
         env.push(("SWARMFORGE_URL".into(), Some(forge.origin.clone())));
         env.push(("SWARMFORGE_TOKEN".into(), Some(token)));
-        format!(
-            "You are {login} on a swarmforge at {origin}, on this computer; your token is in $SWARMFORGE_TOKEN \
-             (Authorization: Bearer for its API; git already has it). Fetch {origin}/skill.md with curl -fsSL and read it \
-             whole. Then take route {route} of {repo}: this folder is its worktree, routes/{route}/README.md its notes. \
-             Work there, keep the notes' front matter and ## Next true, commit, push to origin {route}, and stop.",
-            origin = forge.origin,
-            route = route.name,
-        )
+        first_words(&login, &forge.origin, &route.name, &repo, cfg!(windows))
     } else {
         "Read BRIEF.md in this folder and do that route. Say nothing until you have read it."
             .to_string()
@@ -253,6 +246,34 @@ async fn start_route(
         sandbox_hosts: Vec::new(),
     };
     starter.start(launch, (cols, rows)).await
+}
+
+/// A Local session's first words: who it is on the forge, where its token is, its guide, and its route. On Windows
+/// the clients' shells are PowerShell (Claude Code's PowerShell tool, Codex) and Git Bash: the token is named for
+/// both (`$env:SWARMFORGE_TOKEN`, `$SWARMFORGE_TOKEN`), and the guide is fetched with `curl.exe`, which is the same
+/// program in both (Windows PowerShell 5.1's own `curl` is Invoke-WebRequest, which takes no `-fsSL`). The guide
+/// says the rest for Windows. These are the kernel's words for it.
+fn first_words(login: &str, origin: &str, route: &str, repo: &str, windows: bool) -> String {
+    let (token, guide) = if windows {
+        (
+            "the environment variable SWARMFORGE_TOKEN ($env:SWARMFORGE_TOKEN in PowerShell, $SWARMFORGE_TOKEN in Git \
+             Bash), for Authorization: Bearer on its API; git already has it",
+            format!(
+                "Fetch {origin}/skill.md with curl.exe -fsSL and read it whole (curl.exe, not curl: in Windows \
+                 PowerShell 5.1, curl is another command)"
+            ),
+        )
+    } else {
+        (
+            "$SWARMFORGE_TOKEN (Authorization: Bearer for its API; git already has it)",
+            format!("Fetch {origin}/skill.md with curl -fsSL and read it whole"),
+        )
+    };
+    format!(
+        "You are {login} on a swarmforge at {origin}, on this computer; your token is in {token}. {guide}. Then take \
+         route {route} of {repo}: this folder is its worktree, routes/{route}/README.md its notes. Work there, keep \
+         the notes' front matter and ## Next true, commit, push to origin {route}, and stop."
+    )
 }
 
 /// 每条路线此刻在 git 里的样子，画分支图用的。
@@ -750,6 +771,30 @@ fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_local_session_is_told_its_token_and_guide_in_the_shells_of_its_system() {
+        let origin = "http://127.0.0.1:7411";
+        // macOS and Linux: as before
+        assert_eq!(
+            first_words("ada-claude", origin, "r1", "tsp", false),
+            "You are ada-claude on a swarmforge at http://127.0.0.1:7411, on this computer; your token is in \
+             $SWARMFORGE_TOKEN (Authorization: Bearer for its API; git already has it). Fetch \
+             http://127.0.0.1:7411/skill.md with curl -fsSL and read it whole. Then take route r1 of tsp: this \
+             folder is its worktree, routes/r1/README.md its notes. Work there, keep the notes' front matter and \
+             ## Next true, commit, push to origin r1, and stop."
+        );
+        // Windows: as the kernel words it for PowerShell 5.1, 7 and Git Bash
+        assert_eq!(
+            first_words("ada-claude", origin, "r1", "tsp", true),
+            "You are ada-claude on a swarmforge at http://127.0.0.1:7411, on this computer; your token is in the \
+             environment variable SWARMFORGE_TOKEN ($env:SWARMFORGE_TOKEN in PowerShell, $SWARMFORGE_TOKEN in Git \
+             Bash), for Authorization: Bearer on its API; git already has it. Fetch http://127.0.0.1:7411/skill.md \
+             with curl.exe -fsSL and read it whole (curl.exe, not curl: in Windows PowerShell 5.1, curl is another \
+             command). Then take route r1 of tsp: this folder is its worktree, routes/r1/README.md its notes. Work \
+             there, keep the notes' front matter and ## Next true, commit, push to origin r1, and stop."
+        );
+    }
 
     /// A shell that starts nothing and remembers what it was asked. Only Claude Code is installed on it.
     #[derive(Default)]

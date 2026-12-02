@@ -15,11 +15,12 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use shoal_core::process::{no_window, Owned};
 use shoal_core::say;
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -52,8 +53,9 @@ pub struct Forge {
 }
 
 /// The forge this process started, if it started one. `None` for the child means another process on this computer
-/// runs it already (an earlier workbench): the data folder is the same, so it is theirs to stop.
-static RUNNING: Mutex<Option<(Option<Child>, Forge)>> = Mutex::new(None);
+/// runs it already (an earlier workbench): the data folder is the same, so it is theirs to stop. On Windows the
+/// kernel is in a job of its own (`Owned`), which ends it and its git with the app however the app ends.
+static RUNNING: Mutex<Option<(Option<Owned>, Forge)>> = Mutex::new(None);
 
 type ReadEnv = Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 
@@ -145,8 +147,7 @@ fn node(env: &[(String, String)]) -> Result<PathBuf, String> {
     let fetched = shoal_link::kit::fetched_node(&shoal_base::config::get_home_dir());
     let mut too_old = None;
     for node in own.into_iter().chain(fetched) {
-        let version = Command::new(&node)
-            .arg("-v")
+        let version = no_window(Command::new(&node).arg("-v"))
             .output()
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
             .unwrap_or_default();
@@ -184,6 +185,13 @@ fn free_port() -> Result<u16, String> {
     Ok(listener.local_addr().map_err(|e| e.to_string())?.port())
 }
 
+/// Whether a program may listen on this port now: nothing else listens there, and the system does not keep it back.
+/// With Hyper-V, WSL2 or Docker installed, Windows reserves ranges of ports (`netsh interface ipv4 show
+/// excludedportrange protocol=tcp`), and they can move after a restart.
+fn can_listen(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
 fn listening(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
@@ -191,11 +199,13 @@ fn listening(port: u16) -> bool {
 
 /// Runs one of swarmforge's own commands (`bin/admin.ts`) on the forge's data; its first line is its answer.
 fn admin(node: &Path, swarmforge: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(node)
+    let mut admin = Command::new(node);
+    admin
         .arg(swarmforge.join("bin").join("admin.ts"))
         .args(args)
         .current_dir(swarmforge)
-        .env("DATA_DIR", data_dir())
+        .env("DATA_DIR", data_dir());
+    let out = no_window(&mut admin)
         .output()
         .map_err(|e| format!("swarmforge admin: {e}"))?;
     if !out.status.success() {
@@ -213,8 +223,8 @@ fn admin(node: &Path, swarmforge: &Path, args: &[&str]) -> Result<String, String
 /// start. Blocking: call it off the async runtime.
 pub fn ensure() -> Result<Forge, String> {
     let mut running = RUNNING.lock().map_err(|_| "forge lock")?;
-    if let Some((Some(child), forge)) = running.as_mut() {
-        if matches!(child.try_wait(), Ok(None)) {
+    if let Some((Some(owned), forge)) = running.as_mut() {
+        if matches!(owned.child.try_wait(), Ok(None)) {
             return Ok(forge.clone());
         }
     }
@@ -243,16 +253,15 @@ pub fn ensure() -> Result<Forge, String> {
     std::fs::write(&launcher, LAUNCHER).map_err(|e| e.to_string())?;
 
     let mut keys = load_keys();
-    if keys.port == 0 || listening(keys.port) {
-        // nothing on that port now: keep the number if it is known, so repositories' remotes stay right
-        keys.port = if keys.port == 0 {
-            free_port()?
-        } else {
-            keys.port
-        };
+    // the port it had, so repositories' remotes stay right; another where that one cannot be had now (something else
+    // listens there, or Windows keeps it back), and then the remotes are moved to it (`local_mas::repoint`)
+    let before = keys.port;
+    if keys.port == 0 || !can_listen(keys.port) {
+        keys.port = free_port()?;
     }
     let log = std::fs::File::create(dir.join("forge.log")).map_err(|e| e.to_string())?;
-    let mut child = Command::new(&node)
+    let mut kernel = Command::new(&node);
+    kernel
         .arg(&launcher)
         .current_dir(&swarmforge)
         .env_clear()
@@ -262,20 +271,30 @@ pub fn ensure() -> Result<Forge, String> {
         .env("PORT", keys.port.to_string())
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
-        .stderr(log)
-        .spawn()
-        .map_err(|e| format!("swarmforge: {e}"))?;
+        .stderr(log);
+    let mut owned = Owned::new(
+        no_window(&mut kernel)
+            .spawn()
+            .map_err(|e| format!("swarmforge: {e}"))?,
+    );
     let started = Instant::now();
     while !listening(keys.port) {
         // it ended at its start (git too old, say) or never came up: its log says why, and none is left half-started
-        let ended = !matches!(child.try_wait(), Ok(None));
+        let ended = !matches!(owned.child.try_wait(), Ok(None));
         if ended || started.elapsed() > Duration::from_secs(15) {
-            let _ = child.kill();
-            let _ = child.wait();
+            owned.stop();
             let log = dir.join("forge.log");
             return Err(say("forgeNotUp", &[("log", &log.display())]));
         }
         std::thread::sleep(Duration::from_millis(150));
+    }
+    if before != 0 && before != keys.port {
+        let home = shoal_base::config::get_home_dir();
+        super::local_mas::repoint(
+            &super::local_mas::projects_dir(&home),
+            &format!("http://127.0.0.1:{before}/"),
+            &format!("http://127.0.0.1:{}/", keys.port),
+        );
     }
 
     if keys.person.is_empty() {
@@ -290,17 +309,17 @@ pub fn ensure() -> Result<Forge, String> {
         person: keys.person.clone(),
         own: keys.own.clone(),
     };
-    *running = Some((Some(child), forge.clone()));
+    *running = Some((Some(owned), forge.clone()));
     Ok(forge)
 }
 
-/// Stops the forge this app started, if it did (the app quitting; a test ending). It also stops on its own once the
-/// app is gone (`forge_launch.mjs`).
+/// Stops the forge this app started, if it did (the app quitting; a test ending), with what it started (Windows: its
+/// job). It also stops on its own once the app is gone (`forge_launch.mjs`; on Windows also its job, closed with the
+/// app).
 pub fn stop() {
     if let Ok(mut running) = RUNNING.lock() {
-        if let Some((Some(mut child), _)) = running.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some((Some(mut owned), _)) = running.take() {
+            owned.stop();
         }
     }
 }
