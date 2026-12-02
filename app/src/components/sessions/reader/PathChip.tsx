@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { HoverTip } from "@/components/ui/hover-tip";
 import { copyText } from "@/lib/clipboard";
+import { isMac, isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { highlightText } from "../utils";
@@ -55,6 +56,23 @@ export const shortenPath = (path: string, projectDir?: string) => {
 export const revealSessionPath = async (path: string) => {
   await invoke("reveal_session_path", { path });
 };
+
+/** 「在 … 中显示」用这台电脑的文件管理器的名字：macOS 是 Finder，Windows 是文件资源管理器 */
+export const revealKey = (): { key: string; defaultValue: string } =>
+  isWindows()
+    ? {
+        key: "sessionManager.reader.path.revealExplorer",
+        defaultValue: "在文件资源管理器中显示",
+      }
+    : isMac()
+      ? {
+          key: "sessionManager.reader.path.reveal",
+          defaultValue: "在 Finder 中显示",
+        }
+      : {
+          key: "sessionManager.reader.path.revealFiles",
+          defaultValue: "在文件管理器中显示",
+        };
 
 export interface PathChipProps {
   /** 本地绝对路径（`file://` URL 也可，会自动转换） */
@@ -118,9 +136,8 @@ export const PathChip = memo(function PathChip({
   const copyLabel = t("sessionManager.reader.path.copy", {
     defaultValue: "复制路径",
   });
-  const revealLabel = t("sessionManager.reader.path.reveal", {
-    defaultValue: "在 Finder 中显示",
-  });
+  const reveal = revealKey();
+  const revealLabel = t(reveal.key, { defaultValue: reveal.defaultValue });
 
   return (
     <span

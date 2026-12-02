@@ -14,6 +14,10 @@ import {
   SessionMarkdown,
   SessionPlainText,
 } from "@/components/sessions/reader/SessionMarkdown";
+import { revealKey } from "@/components/sessions/reader/PathChip";
+
+// the button names the file manager of the system the tests run on: Finder, File Explorer, the file manager
+const REVEAL = revealKey().defaultValue;
 
 const { invokeMock, copyTextMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -639,9 +643,7 @@ describe("SessionMarkdown", () => {
       await user.click(copyButton);
       expect(copyTextMock).toHaveBeenCalledWith("/Users/me/proj/src/config.rs");
 
-      await user.click(
-        screen.getByRole("button", { name: "在 Finder 中显示" }),
-      );
+      await user.click(screen.getByRole("button", { name: REVEAL }));
       expect(onRevealPath).toHaveBeenCalledWith("/Users/me/proj/src/config.rs");
     });
 
@@ -659,9 +661,7 @@ describe("SessionMarkdown", () => {
         "out/shot.png",
       );
 
-      await user.click(
-        screen.getByRole("button", { name: "在 Finder 中显示" }),
-      );
+      await user.click(screen.getByRole("button", { name: REVEAL }));
       expect(invokeMock).toHaveBeenCalledWith("reveal_session_path", {
         path: "/Users/me/proj/out/shot.png",
       });
