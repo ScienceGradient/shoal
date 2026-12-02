@@ -7,7 +7,7 @@
 // Codex keeps a copy, which `shoal update` refreshes.
 import { spawnSync } from 'node:child_process'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIR, HOME, VERSION, WINDOWS, exists, gone, near, read, readJson, save, shellArgs, site, write } from './home.js'
 import { HOOK_TIMEOUT } from './hooks.js'
@@ -26,9 +26,12 @@ export const byId = id => CLIENTS.find(c => c.id === id || c.bin === id)
 export const nameOf = id => byId(id)?.name || id
 
 /** A command's path on PATH, as a shell finds it (PATHEXT on Windows), or null. */
-export function which(bin) {
+export function which(bin, { absolutePathOnly = false } = {}) {
   const exts = WINDOWS ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : ['']
   for (const d of (process.env.PATH || '').split(delimiter)) {
+    if (absolutePathOnly && !isAbsolute(d)) continue
+    // VS Code's Copilot launcher may install the CLI. Account sign-in only opens an installed client.
+    if (absolutePathOnly && bin === 'copilot' && d.split(/[\\/]/).some(part => part.toLowerCase() === 'copilot-shim')) continue
     for (const x of exts) {
       const p = join(d, bin + x)
       try { if (statSync(p).isFile()) return p } catch {}
@@ -101,9 +104,13 @@ export function writePlugin(client, guide = null, hooks = true) {
 }
 
 /** A client's own command, in an environment of its own: no session variables of a client this runs inside. */
-function client(bin, args, timeout = 120_000) {
+export function clientEnv() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|CODEX_THREAD_ID|CODEX_SANDBOX)/.test(k)))
-  const r = spawnSync(WINDOWS ? `"${which(bin) || bin}"` : which(bin) || bin, shellArgs(args), { encoding: 'utf8', timeout, env: { ...env, SHOAL_INNER: '1' }, stdio: ['ignore', 'pipe', 'pipe'], shell: WINDOWS })
+  return { ...env, SHOAL_INNER: '1' }
+}
+
+function client(bin, args, timeout = 120_000) {
+  const r = spawnSync(WINDOWS ? `"${which(bin) || bin}"` : which(bin) || bin, shellArgs(args), { encoding: 'utf8', timeout, env: clientEnv(), stdio: ['ignore', 'pipe', 'pipe'], shell: WINDOWS })
   return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim(), stdout: r.stdout || '' }
 }
 const lastLine = s => s.split('\n').filter(Boolean).pop()?.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 200) || ''

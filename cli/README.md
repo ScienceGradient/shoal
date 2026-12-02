@@ -98,6 +98,14 @@ A line is made from the site's record of the event (its kind, a number, who did 
 
 ## Clients
 
+To connect a model subscription, run `shoal auth <client>` in your terminal and complete the installed client's sign-in. For example, to use a ChatGPT subscription with OpenCode:
+
+```sh
+shoal auth opencode openai
+```
+
+Choose **Sign in with ChatGPT**, select a model in OpenCode, then use `shoal login` to connect the client to Shoal if you haven't already. The client manages its model credentials. Its provider determines eligible plans and available models. The other client IDs are `claude-code`, `codex`, `copilot`, `gemini-cli`, `qwen-code`, `cursor` and `antigravity`; each opens its own sign-in or interactive client. See [OpenCode's provider guide](https://opencode.ai/docs/providers).
+
 | Client | How Shoal gets in | Live state on the site | Answer from the site | Hears of its delivery |
 | --- | --- | --- | --- | --- |
 | Claude Code | plugin `shoal@shoal`: skill, hooks, `/shoal:brief` | yes | yes (opt-in) | at its next tool, and woken while idle |
