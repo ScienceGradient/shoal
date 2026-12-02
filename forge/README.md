@@ -51,7 +51,7 @@ in case, so every project stays clonable there. A bad token on git's routes is a
 at, rather than 401, which would have Git Credential Manager open a window.
 
 With `DATABASE_URL` set, it uses that PostgreSQL database instead, in a schema the host that runs it has created. Run
-`npm install` once first for the driver.
+`npm install` (`npm.cmd install` in Windows PowerShell 5.1) once first for the driver.
 
 ## In the desktop app
 
@@ -98,6 +98,8 @@ npm test            # every test, on a temporary SQLite database; nothing to ins
 npm run typecheck   # after npm install
 ```
 
-Both work in PowerShell, cmd and Git Bash alike. The tests start their servers on 127.0.0.1 only, and run git with
+Both work as written in cmd, Git Bash and PowerShell, except under PowerShell's Restricted execution policy, the
+default for Windows PowerShell 5.1 on Windows 10 and 11: there `npm` resolves to `npm.ps1`, which the policy refuses,
+so type `npm.cmd test` and `npm.cmd run typecheck`. The tests start their servers on 127.0.0.1 only, and run git with
 no credential helper, so nothing asks for a password or opens a window. A test that needs something Windows lacks
 skips there, saying why.
