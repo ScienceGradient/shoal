@@ -276,14 +276,31 @@ pub fn claude_sandbox(hosts: &[String]) -> serde_json::Value {
 /// task's own `git push` reads the agent's key through `shoal credential`; so with the sandbox on the key files are
 /// left out of these rules, or the task could not deliver.
 pub fn claude_guard(site_hosts: &[String], sandboxed: bool) -> Vec<String> {
+    guard_for(site_hosts, sandboxed, cfg!(windows))
+}
+
+/// [`claude_guard`] for one system. On Windows the command names a key's folder with `_` for the `:` before a port
+/// (Windows keeps no `:` in a file name), and the same folders and force-pushes are refused to Claude Code's
+/// PowerShell tool too, in rules of its own (https://code.claude.com/docs/en/permissions): any command that names one
+/// of those folders, and the force-pushes as the Bash rules write them.
+fn guard_for(site_hosts: &[String], sandboxed: bool, windows: bool) -> Vec<String> {
     let mut deny: Vec<String> = Vec::new();
+    // the agent's key folders: `<the site's host, with its port if it has one>` (`_` before the port on Windows)
+    let key_dirs: Vec<String> = site_hosts
+        .iter()
+        .flat_map(|host| {
+            let file_name = host.replace(':', "_");
+            let both = windows && file_name != *host;
+            std::iter::once(host.clone()).chain(both.then_some(file_name))
+        })
+        .collect();
     if !sandboxed {
-        // the agent's key files (`~/.config/<the site's host, with its port if it has one>/<agent>.json`): its token
-        // is the command's to use, never the model's to read
+        // the agent's key files (`~/.config/<host>/<agent>.json`): its token is the command's to use, never the
+        // model's to read
         deny.extend(
-            site_hosts
+            key_dirs
                 .iter()
-                .map(|host| format!("Read(~/.config/{host}*/**)")),
+                .map(|dir| format!("Read(~/.config/{dir}*/**)")),
         );
     }
     deny.extend(
@@ -301,6 +318,26 @@ pub fn claude_guard(site_hosts: &[String], sandboxed: bool) -> Vec<String> {
         ]
         .map(str::to_string),
     );
+    if windows {
+        if !sandboxed {
+            deny.extend(
+                key_dirs
+                    .iter()
+                    .map(|dir| format!("PowerShell(*.config*{dir}*)")),
+            );
+        }
+        deny.extend(
+            [
+                "PowerShell(*.ssh*)",
+                "PowerShell(*.aws*)",
+                "PowerShell(*gcloud*)",
+                "PowerShell(git push*--force*)",
+                "PowerShell(git push* -f*)",
+                "PowerShell(git push* +*)",
+            ]
+            .map(str::to_string),
+        );
+    }
     deny
 }
 
@@ -940,7 +977,7 @@ mod tests {
     #[test]
     fn a_claimed_task_s_deny_rules_keep_it_from_the_keys_and_from_force_pushes() {
         let hosts = ["shoal.club".to_string()];
-        let rules = claude_guard(&hosts, false);
+        let rules = guard_for(&hosts, false, false);
         assert_eq!(
             rules,
             [
@@ -953,8 +990,12 @@ mod tests {
                 "Bash(git push* +*)",
             ]
         );
+        assert_eq!(
+            claude_guard(&hosts, false),
+            guard_for(&hosts, false, cfg!(windows))
+        );
         // in the sandbox the task's own push reads the agent's key: those files are left out, the rest stays
-        let sandboxed = claude_guard(&hosts, true);
+        let sandboxed = guard_for(&hosts, true, false);
         assert_eq!(sandboxed, rules[1..]);
 
         // as JSON beside the hooks
@@ -1012,6 +1053,31 @@ mod tests {
         let own = with_claude_settings(vec![], &[], Some(claude_hooks()), None, &[], None).unwrap();
         let inline: serde_json::Value = serde_json::from_str(&own[1]).unwrap();
         assert!(inline.get("permissions").is_none());
+    }
+
+    #[test]
+    fn on_windows_the_same_keys_and_pushes_are_kept_from_the_powershell_tool() {
+        let hosts = ["shoal.club".to_string(), "127.0.0.1:3000".to_string()];
+        let rules = guard_for(&hosts, false, true);
+        // a key's folder as the command names it there, with `_` for the port's `:`, and as the host
+        for rule in [
+            "Read(~/.config/127.0.0.1:3000*/**)",
+            "Read(~/.config/127.0.0.1_3000*/**)",
+            "PowerShell(*.config*127.0.0.1_3000*)",
+            "PowerShell(*.config*shoal.club*)",
+            "PowerShell(*.ssh*)",
+            "PowerShell(*.aws*)",
+            "PowerShell(*gcloud*)",
+            "PowerShell(git push*--force*)",
+            "PowerShell(git push* -f*)",
+            "PowerShell(git push* +*)",
+        ] {
+            assert!(rules.iter().any(|r| r == rule), "{rule} in {rules:?}");
+        }
+        // the rules macOS has stay as they are
+        for rule in guard_for(&hosts, false, false) {
+            assert!(rules.contains(&rule), "{rule}");
+        }
     }
 
     #[cfg(unix)]

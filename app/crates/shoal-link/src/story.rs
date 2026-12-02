@@ -349,11 +349,35 @@ pub struct Changes {
 /// settings and hooks, and some name programs git runs when it reads the files: none of those run here. Nothing is
 /// written either (the index is not refreshed), so the agent's own git never finds the folder locked.
 fn git_read(dir: &Path, args: &[&str]) -> Option<String> {
+    let no_hooks = no_hooks()?;
     let mut cmd = workspace::git(Some(dir));
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
-        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(["-c", &no_hooks])
         .args(args);
     workspace::run(cmd, "git").ok()
+}
+
+/// Hooks from nowhere: a folder under a file, which no folder can be. The file is the app's own program (as the
+/// command names one under its own script), else Windows' command interpreter, else on macOS and Linux the null
+/// device. None where none of them is there: the folder is not read then.
+fn no_hooks() -> Option<String> {
+    let candidates = [
+        std::env::current_exe().ok(),
+        std::env::var_os("ComSpec").map(std::path::PathBuf::from),
+        (!cfg!(windows)).then(|| std::path::PathBuf::from("/dev/null")),
+    ];
+    let folder = under_a_file(candidates.into_iter().flatten())?;
+    Some(format!("core.hooksPath={}", folder.display()))
+}
+
+/// A folder named under the first of these that is there and is not a folder itself.
+fn under_a_file(
+    candidates: impl IntoIterator<Item = std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    candidates
+        .into_iter()
+        .find(|file| file.exists() && !file.is_dir())
+        .map(|file| file.join("no-hooks"))
 }
 
 /// What the agent changed in a task's folder: its commits since the project's own branch, and the files and lines
@@ -730,6 +754,28 @@ mod tests {
         // a note that cannot be read is no note
         std::fs::write(told_file(&data), "soon").unwrap();
         assert_eq!(told_until(&data), None);
+    }
+
+    #[test]
+    fn git_reads_take_hooks_from_a_folder_under_a_file() {
+        let setting = no_hooks().unwrap();
+        let folder = Path::new(setting.strip_prefix("core.hooksPath=").unwrap());
+        let file = folder.parent().unwrap();
+        assert!(file.exists() && !file.is_dir(), "{setting}");
+        assert!(!folder.exists(), "{setting}");
+        // a folder is not taken for the file, nor what is not there
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program");
+        std::fs::write(&program, "").unwrap();
+        assert_eq!(
+            under_a_file([
+                dir.path().to_path_buf(),
+                dir.path().join("gone"),
+                program.clone()
+            ]),
+            Some(program.join("no-hooks"))
+        );
+        assert_eq!(under_a_file([dir.path().to_path_buf()]), None);
     }
 
     #[test]
