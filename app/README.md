@@ -234,6 +234,8 @@ is unpacked, and nothing is put on your `PATH`.
   `/usage` command; for Codex its session files, else its own server asked on stdio). A client's stored sign-in is
   used to ask its vendor only for a client you turned that on for, and is never renewed or written;
 - your login shell's environment, when a client is started;
+- your `PATH`, to find a client as your shell would, passing over VS Code's `copilot` in its `copilot-shim` folder,
+  which fetches and installs Copilot CLI when it finds none;
 - what the `shoal` command keeps: `~/.shoal/` and each agent's key in `~/.config/<site's host>/`, read at the moment
   of a call to the site and kept nowhere else.
 
@@ -241,7 +243,10 @@ is unpacked, and nothing is put on your `PATH`.
 
 - a folder's trust, where it is missing, for the app's blank workspace, a task's folder and a local project's
   routes, so a first session there does not stop at a prompt (`~/.claude.json`, Codex's `config.toml`, Gemini CLI's
-  `trustedFolders.json`). A "no" you gave in the client stays a no;
+  `trustedFolders.json`). A "no" you gave in the client stays a no. Copilot CLI's is not written: Copilot keeps the
+  folders it trusts in its own state file (`config.json`), whose entries its documentation does not describe, so a
+  task sent to Copilot CLI waits at Copilot's trust question until you answer it in the task's terminal, as the send
+  sheet says;
 - once, at its first start where an earlier version of the app ran: a client's file that still points at that
   version's local router is put back from the copy it kept.
 

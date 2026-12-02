@@ -383,8 +383,16 @@ pub fn child_env(
     env
 }
 
+/// Whether a file on PATH is a stand-in, named after a client it is not: VS Code puts a `copilot` in a `copilot-shim`
+/// folder that fetches and installs Copilot CLI when it finds none. Looking for a client, the app passes over it, as
+/// the `shoal` command does, so nothing the app runs on its own sets off an install.
+pub fn stand_in(file: &Path) -> bool {
+    file.components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case("copilot-shim"))
+}
+
 /// The program's file on `path`: an executable file, as a shell would find it (on Windows also with the PATHEXT
-/// extensions, `.exe` first). A name with a folder in it is taken as it is.
+/// extensions, `.exe` first), and no stand-in (`stand_in`). A name with a folder in it is taken as it is.
 pub fn find_program(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     let given = Path::new(program);
     if given.components().count() > 1 {
@@ -408,7 +416,7 @@ pub fn find_program(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
                 .iter()
                 .map(move |ext| dir.join(format!("{program}{ext}")))
         })
-        .find(|candidate| is_runnable(candidate))
+        .find(|candidate| !stand_in(candidate) && is_runnable(candidate))
 }
 
 fn is_runnable(file: &Path) -> bool {
@@ -2120,6 +2128,50 @@ mod tests {
         );
         // relative entries on PATH are skipped, as they would depend on the folder the app was started in
         assert_eq!(find_program("claude", Some(OsStr::new("b"))), None);
+    }
+
+    #[test]
+    fn a_stand_in_on_path_is_passed_over_for_the_client_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir
+            .path()
+            .join("Microsoft VS Code")
+            .join("bin")
+            .join("Copilot-Shim");
+        let npm = dir.path().join("npm");
+        let name = if cfg!(windows) {
+            "copilot.exe"
+        } else {
+            "copilot"
+        };
+        let mut found = Vec::new();
+        for folder in [&shim, &npm] {
+            std::fs::create_dir_all(folder).unwrap();
+            let file = folder.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            found.push(file);
+        }
+        assert!(stand_in(&found[0]) && !stand_in(&found[1]));
+
+        // compared without case: on Windows the extension is spelled as PATHEXT has it (`.EXE`)
+        let lower = |file: Option<PathBuf>| file.map(|f| f.to_string_lossy().to_lowercase());
+        let both = std::env::join_paths([shim.as_path(), npm.as_path()]).unwrap();
+        assert_eq!(
+            lower(find_program("copilot", Some(&both))),
+            lower(Some(found[1].clone()))
+        );
+        // only the stand-in: the client is not there
+        assert_eq!(find_program("copilot", Some(shim.as_os_str())), None);
+        // named by its full path, a file is taken as it is
+        assert_eq!(
+            find_program(&found[0].to_string_lossy(), None),
+            Some(found[0].clone())
+        );
     }
 
     #[test]

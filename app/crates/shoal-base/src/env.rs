@@ -635,6 +635,10 @@ pub fn mcode_extra_search_paths(
 }
 
 pub fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
+    // a stand-in's folder (VS Code's `copilot-shim`) holds no client: probed, it would install one
+    if shoal_core::terminal::stand_in(dir) {
+        return Vec::new();
+    }
     #[cfg(target_os = "windows")]
     {
         let extensionless = dir.join(tool);
@@ -1129,6 +1133,7 @@ pub fn windows_preferred_path_default(tool: &str, raw: &str) -> Option<std::path
         .filter(|line| {
             !is_windows_app_execution_alias_dir(Path::new(line).parent().unwrap_or(Path::new("")))
         })
+        .filter(|line| !shoal_core::terminal::stand_in(Path::new(line)))
         .find_map(|line| windows_preferred_tool_executable(tool, Path::new(line)))
 }
 
@@ -1977,6 +1982,34 @@ mod tests {
         let raw = format!("{}\r\n{}\r\n", desktop.display(), cli.display());
 
         assert_eq!(windows_preferred_path_default("opencode", &raw), Some(cli));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_path_default_passes_over_vs_code_s_copilot_stand_in() {
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let shim = dir
+            .path()
+            .join("Microsoft VS Code")
+            .join("bin")
+            .join("copilot-shim")
+            .join("copilot.exe");
+        let npm = dir.path().join("npm").join("copilot.cmd");
+        let raw = format!("{}\r\n{}\r\n", shim.display(), npm.display());
+
+        assert_eq!(windows_preferred_path_default("copilot", &raw), Some(npm));
+        assert_eq!(
+            windows_preferred_path_default("copilot", &format!("{}\r\n", shim.display())),
+            None
+        );
+    }
+
+    #[test]
+    fn a_stand_in_s_folder_has_no_candidates() {
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let shim = dir.path().join("bin").join("copilot-shim");
+        assert!(tool_executable_candidates("copilot", &shim).is_empty());
+        assert!(!tool_executable_candidates("copilot", dir.path()).is_empty());
     }
 
     #[cfg(target_os = "windows")]
