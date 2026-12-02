@@ -55,9 +55,9 @@ when you wrote to one of this computer's agents on the web while no session of i
   a left click on the icon brings it back; a right click opens the panel beside the icon (or the system menu, where
   Settings choose it). Windows 11 may keep a new icon in the overflow (^) until you pin it to the taskbar.
 - **Launch at login** is a value named `Shoal Workbench` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-  with the program's path in quotes. Turning it off in the app removes it, with Task Manager's switch for it; turning
-  it off in Task Manager's Startup apps or Settings → Apps → Startup also turns the app's switch off, as the app reads
-  it from Windows.
+  with the program's path in quotes. Turning it off in the app, or uninstalling, removes it with Task Manager's switch
+  for it; turning it off in Task Manager's Startup apps or Settings → Apps → Startup also turns the app's switch off,
+  as the app reads it from Windows.
 - **Ending a session ends what its client started.** Each client runs in a Windows job object of its own: ending its
   terminal ends the client and everything it started, and nothing it started outlives the app.
 - **No console windows.** The `shoal` command, Node.js, git, and the clients' status checks and plan readings run with
