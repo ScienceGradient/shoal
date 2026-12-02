@@ -16,10 +16,18 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::startup::InitErrorPayload;
 
-/// The settings, without the old app's passwords and secret keys.
+/// The settings, without the old app's passwords and secret keys. On Windows launch at login is as Windows has it:
+/// Task Manager's Startup apps, the Settings app or an uninstall can turn it off without the app, and the switch says
+/// what will happen at the next login.
 #[tauri::command]
 pub async fn get_settings() -> Result<AppSettings, String> {
-    Ok(settings::get_settings_for_frontend())
+    let settings = settings::get_settings_for_frontend();
+    #[cfg(target_os = "windows")]
+    let settings = AppSettings {
+        launch_on_startup: crate::auto_launch::enabled().unwrap_or(settings.launch_on_startup),
+        ..settings
+    };
+    Ok(settings)
 }
 
 /// Saves the settings the page sends. What it was not given (the old app's secrets and keys this app does not

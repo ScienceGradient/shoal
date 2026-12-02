@@ -1139,8 +1139,10 @@ fn set_waiting(app: &AppHandle, count: usize) {
     } else {
         base
     };
-    if let Err(e) = tray.set_icon(Some(icon)) {
-        log::warn!("[Tray] could not change the tray icon: {e}");
+    match tray.set_icon(Some(icon)) {
+        Ok(()) if dot => log::info!("[Tray] the icon has its dot: {count} waiting"),
+        Ok(()) => log::info!("[Tray] the icon has no dot: none waiting"),
+        Err(e) => log::warn!("[Tray] could not change the tray icon: {e}"),
     }
     // on macOS `set_icon` drops the template mark, without which the icon is black on a dark menu bar
     if template {
