@@ -176,10 +176,8 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
         },
         // ⌘Q, the Dock's Quit, logging out: the system ends the app without an `ExitRequested`, and the process ends
         // when this returns. A restart comes here too, and is left to Tauri (see above).
-        RunEvent::Exit => {
-            if !RESTART_REQUESTED.load(Ordering::SeqCst) {
-                cleanup_before_system_exit(app);
-            }
+        RunEvent::Exit if !RESTART_REQUESTED.load(Ordering::SeqCst) => {
+            cleanup_before_system_exit(app);
         }
         // The Dock icon was clicked, or the app opened again while it runs. (A `shoal://` link that opens the app
         // comes as `RunEvent::Opened`, which the deep-link plugin turns into its `on_open_url`.)

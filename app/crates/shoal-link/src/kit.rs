@@ -10,9 +10,9 @@
 use crate::link;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use shoal_base::env::{
-    isolate_child_process_group, terminate_child_tree, wait_child_output, CommandDeadline,
-};
+#[cfg(not(target_os = "windows"))]
+use shoal_base::env::isolate_child_process_group;
+use shoal_base::env::{terminate_child_tree, wait_child_output, CommandDeadline};
 use shoal_core::{say, terminal};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -1174,6 +1174,8 @@ esac
 mod tests {
     use super::*;
     use serde_json::json;
+    // the tests that wait on a stand-in for the command are POSIX's (`testing`)
+    #[cfg(unix)]
     use std::time::Instant;
 
     /// The contract's sample of `status --json`.
@@ -2096,10 +2098,7 @@ printf '#!/bin/sh\nn="%s"\nexec "$n" "%s" "$@"\n' "$0" "$1" > "$HOME/.shoal/bin/
         assert_eq!(local.asking.map(|a| a.code), Some(Some("G8NM-VPD5".into())));
         let elsewhere = at("https://shoal.club").status(true);
         assert!(elsewhere.installed && !elsewhere.here);
-        assert_eq!(
-            elsewhere.site.as_deref(),
-            Some("https://shoal.example")
-        );
+        assert_eq!(elsewhere.site.as_deref(), Some("https://shoal.example"));
         // the two changes its person makes at a terminal: a terminal of their own running the command with just
         // those words, made and not started
         let switch = kit.switch_launch("allow-writes").unwrap();
