@@ -9,6 +9,7 @@ mod auto_launch;
 mod commands;
 pub mod deeplink;
 mod lifecycle;
+mod own_home;
 mod probe;
 pub mod startup;
 mod window_fit;
@@ -95,10 +96,12 @@ pub(crate) fn before_exit(_app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    // a home of the app's own moves the variables a home is found by, before anything reads them
+    own_home::apply();
     probe::born();
     // a crash is written to crash.log in the data folder
     shoal_base::panic_hook::setup_panic_hook();
-    let builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         // a second start hands its link over and brings this window forward
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             deeplink::second_instance(app, args)
@@ -108,14 +111,17 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(
+        .plugin(tauri_plugin_opener::init());
+    // the window's place and size are kept in the system's folder for the app, which a home of its own leaves alone
+    if !own_home::active() {
+        builder = builder.plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(lifecycle::window_state_flags())
                 // the tray's panel places itself
                 .with_denylist(&["tray-panel"])
                 .build(),
         );
+    }
 
     builder
         // One list of everything the page may call. Each area keeps its own lines under its own mark.

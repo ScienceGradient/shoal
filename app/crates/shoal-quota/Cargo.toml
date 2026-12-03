@@ -12,6 +12,8 @@ doctest = false
 
 [dependencies]
 shoal-base.workspace = true
+# A client's run in a job of its own on Windows (`process::Tree`)
+shoal-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true

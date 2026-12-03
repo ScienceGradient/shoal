@@ -1005,12 +1005,13 @@ mod tests {
             std::iter::once(node_dir.clone()).chain(std::env::split_paths(&inherited_path)),
         )
         .unwrap();
+        // this test again, by the name the test binary knows it by (its module's path without the crate's name)
+        let name = format!(
+            "{}::windows_npm_path_fallback_uses_batch_compatible_path",
+            module_path!().split_once("::").unwrap().1
+        );
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "commands::misc::tool_uninstall::tests::windows_npm_path_fallback_uses_batch_compatible_path",
-                "--nocapture",
-            ])
+            .args(["--exact", &name, "--nocapture"])
             .env(FIXTURE_ROOT, temp.path())
             .env("PATH", path)
             .creation_flags(CREATE_NO_WINDOW)
@@ -1022,6 +1023,8 @@ mod tests {
             decode_command_output(&output.stdout),
             decode_command_output(&output.stderr)
         );
+        // the run above was this test's, not an empty one
+        assert!(decode_command_output(&output.stdout).contains("1 passed"));
         assert!(node_dir.join("npm-args.txt").is_file());
     }
 

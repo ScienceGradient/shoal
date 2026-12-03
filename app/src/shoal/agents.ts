@@ -100,14 +100,46 @@ export interface Workspace {
   dir: string;
 }
 
+/** A Windows path: one on a drive (`C:\…`, `C:/…`) or a share (`\\server\…`). */
+const WINDOWS_PATH = /^(?:[A-Za-z]:|\\\\)/;
+
+/**
+ * A folder's path as two names of it are compared: `/` between its parts, none at the end, and on Windows without
+ * the `\\?\` that a resolved path may carry.
+ */
+function plainPath(dir: string): string {
+  if (!WINDOWS_PATH.test(dir)) return dir.replace(/\/+$/, "");
+  return dir
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\/, "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+}
+
+/**
+ * The parts of `dir` below `base`: `[]` for `base` itself, null for a folder that is not inside it. On Windows
+ * `C:\Users\Ada\Shoal` and `c:/users/ada/shoal` are one folder (Windows' names differ in case only by how they are
+ * written), and the clients name folders either way.
+ */
+export function partsBelow(dir: string, base: string): string[] | null {
+  const windows = WINDOWS_PATH.test(dir) || WINDOWS_PATH.test(base);
+  const [d, b] = [plainPath(dir), plainPath(base)];
+  const same = (x: string, y: string) =>
+    windows ? x.toLowerCase() === y.toLowerCase() : x === y;
+  if (same(d, b)) return [];
+  if (d[b.length] !== "/" || !same(d.slice(0, b.length), b)) return null;
+  return d
+    .slice(b.length + 1)
+    .split("/")
+    .filter(Boolean);
+}
+
 /** A folder is the workspace or inside it (a job's folder, say). */
 export function inWorkspace(
   dir: string | null | undefined,
   workspace: string,
 ): boolean {
-  if (!dir) return false;
-  const base = workspace.replace(/\/+$/, "");
-  return dir === base || dir.startsWith(`${base}/`);
+  return !!dir && partsBelow(dir, workspace) !== null;
 }
 
 /** The agent a session belongs to: its client started it in the agent's workspace. */
@@ -169,9 +201,8 @@ export function jobOf(
   workspace: string,
 ): string | null {
   if (!activity) return null;
-  const base = workspace.replace(/\/+$/, "");
-  const inside = activity.projectDir?.startsWith(`${base}/`)
-    ? activity.projectDir.slice(base.length + 1).split("/")[0]
+  const inside = activity.projectDir
+    ? partsBelow(activity.projectDir, workspace)?.[0]
     : null;
   if (inside) return inside;
   const said = activity.title?.match(JOB_PROMPT);
@@ -485,14 +516,34 @@ export function useTick(ms = 1000): number {
   return now;
 }
 
-/** The home folder as ~: ~/Shoal/mbp_shoal_claude. */
+/** The separator a path is written with: `\` for most Windows paths, else `/`. */
+function separatorOf(dir: string): string {
+  return WINDOWS_PATH.test(dir) && dir.includes("\\") ? "\\" : "/";
+}
+
+/**
+ * The home folder as ~: ~/Shoal/mbp_shoal_claude, and on Windows ~\Shoal\mbp_shoal_claude (written with the
+ * separator the path has, and without a resolved path's `\\?\`).
+ */
 export function homePath(dir: string): string {
+  if (WINDOWS_PATH.test(dir)) {
+    return dir
+      .replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")
+      .replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+(?=[\\/]|$)/i, "~");
+  }
   return dir.replace(/^\/(Users|home)\/[^/]+/, "~");
 }
 
 /** ~/research/heilbronn rather than the full path; deep ones keep their last two folders. */
 export function shortPath(dir: string): string {
   const short = homePath(dir);
-  const parts = short.split("/");
-  return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : short;
+  const sep = separatorOf(dir);
+  const parts = short.split(sep === "\\" ? /[\\/]/ : "/");
+  return parts.length > 3 ? `…${sep}${parts.slice(-2).join(sep)}` : short;
+}
+
+/** A folder inside `dir`, written with the separator `dir` has: `~/Shoal/ada-tsp-41`, `~\Shoal\ada-tsp-41`. */
+export function childPath(dir: string, name: string): string {
+  const sep = separatorOf(dir);
+  return `${dir.replace(/[\\/]+$/, "")}${sep}${name}`;
 }

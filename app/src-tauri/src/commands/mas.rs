@@ -185,7 +185,13 @@ mod tests {
         tauri::async_runtime::block_on(trust("claude", &route)).unwrap();
         let written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&claude).unwrap()).unwrap();
-        assert_eq!(written["projects"][&route]["hasTrustDialogAccepted"], true);
+        // under the name Claude Code gives the folder: on Windows with `/` between its parts
+        let key = if cfg!(windows) {
+            route.replace('\\', "/")
+        } else {
+            route.clone()
+        };
+        assert_eq!(written["projects"][&key]["hasTrustDialogAccepted"], true);
 
         match saved {
             Some(value) => std::env::set_var("SHOAL_WORKBENCH_TEST_HOME", value),

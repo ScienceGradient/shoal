@@ -360,10 +360,10 @@ mod tests {
         );
     }
 
-    fn collecting_emit() -> (
-        shoal_base::Emit,
-        Arc<Mutex<Vec<(String, serde_json::Value)>>>,
-    ) {
+    /// What was emitted, by event name, in order.
+    type Emitted = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+
+    fn collecting_emit() -> (shoal_base::Emit, Emitted) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
         let emit: shoal_base::Emit = Arc::new(move |name: &str, payload: serde_json::Value| {

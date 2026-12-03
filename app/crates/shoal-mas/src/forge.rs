@@ -15,11 +15,12 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use shoal_core::process::{no_window, Owned};
 use shoal_core::say;
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -52,8 +53,9 @@ pub struct Forge {
 }
 
 /// The forge this process started, if it started one. `None` for the child means another process on this computer
-/// runs it already (an earlier workbench): the data folder is the same, so it is theirs to stop.
-static RUNNING: Mutex<Option<(Option<Child>, Forge)>> = Mutex::new(None);
+/// runs it already (an earlier workbench): the data folder is the same, so it is theirs to stop. On Windows the
+/// kernel is in a job of its own (`Owned`), which ends it and its git with the app however the app ends.
+static RUNNING: Mutex<Option<(Option<Owned>, Forge)>> = Mutex::new(None);
 
 type ReadEnv = Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 
@@ -145,8 +147,7 @@ fn node(env: &[(String, String)]) -> Result<PathBuf, String> {
     let fetched = shoal_link::kit::fetched_node(&shoal_base::config::get_home_dir());
     let mut too_old = None;
     for node in own.into_iter().chain(fetched) {
-        let version = Command::new(&node)
-            .arg("-v")
+        let version = no_window(Command::new(&node).arg("-v"))
             .output()
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
             .unwrap_or_default();
@@ -184,6 +185,13 @@ fn free_port() -> Result<u16, String> {
     Ok(listener.local_addr().map_err(|e| e.to_string())?.port())
 }
 
+/// Whether a program may listen on this port now: nothing else listens there, and the system does not keep it back.
+/// With Hyper-V, WSL2 or Docker installed, Windows reserves ranges of ports (`netsh interface ipv4 show
+/// excludedportrange protocol=tcp`), and they can move after a restart.
+fn can_listen(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
 fn listening(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
@@ -191,11 +199,13 @@ fn listening(port: u16) -> bool {
 
 /// Runs one of swarmforge's own commands (`bin/admin.ts`) on the forge's data; its first line is its answer.
 fn admin(node: &Path, swarmforge: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(node)
+    let mut admin = Command::new(node);
+    admin
         .arg(swarmforge.join("bin").join("admin.ts"))
         .args(args)
         .current_dir(swarmforge)
-        .env("DATA_DIR", data_dir())
+        .env("DATA_DIR", data_dir());
+    let out = no_window(&mut admin)
         .output()
         .map_err(|e| format!("swarmforge admin: {e}"))?;
     if !out.status.success() {
@@ -209,12 +219,16 @@ fn admin(node: &Path, swarmforge: &Path, args: &[&str]) -> Result<String, String
         .to_string())
 }
 
+/// How long a starting forge is waited for to listen: it loads its TypeScript and opens its database first, which
+/// took longer than 15 s on a busy Windows machine. One that ends at its start is not waited for.
+const START_WAIT: Duration = Duration::from_secs(60);
+
 /// The forge, started if it is not running: the same port and accounts as last time, the person made on the first
 /// start. Blocking: call it off the async runtime.
 pub fn ensure() -> Result<Forge, String> {
     let mut running = RUNNING.lock().map_err(|_| "forge lock")?;
-    if let Some((Some(child), forge)) = running.as_mut() {
-        if matches!(child.try_wait(), Ok(None)) {
+    if let Some((Some(owned), forge)) = running.as_mut() {
+        if matches!(owned.child.try_wait(), Ok(None)) {
             return Ok(forge.clone());
         }
     }
@@ -243,16 +257,15 @@ pub fn ensure() -> Result<Forge, String> {
     std::fs::write(&launcher, LAUNCHER).map_err(|e| e.to_string())?;
 
     let mut keys = load_keys();
-    if keys.port == 0 || listening(keys.port) {
-        // nothing on that port now: keep the number if it is known, so repositories' remotes stay right
-        keys.port = if keys.port == 0 {
-            free_port()?
-        } else {
-            keys.port
-        };
+    // the port it had, so repositories' remotes stay right; another where that one cannot be had now (something else
+    // listens there, or Windows keeps it back), and then the remotes are moved to it (`local_mas::repoint`)
+    let before = keys.port;
+    if keys.port == 0 || !can_listen(keys.port) {
+        keys.port = free_port()?;
     }
     let log = std::fs::File::create(dir.join("forge.log")).map_err(|e| e.to_string())?;
-    let mut child = Command::new(&node)
+    let mut kernel = Command::new(&node);
+    kernel
         .arg(&launcher)
         .current_dir(&swarmforge)
         .env_clear()
@@ -262,20 +275,30 @@ pub fn ensure() -> Result<Forge, String> {
         .env("PORT", keys.port.to_string())
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
-        .stderr(log)
-        .spawn()
-        .map_err(|e| format!("swarmforge: {e}"))?;
+        .stderr(log);
+    let mut owned = Owned::new(
+        no_window(&mut kernel)
+            .spawn()
+            .map_err(|e| format!("swarmforge: {e}"))?,
+    );
     let started = Instant::now();
     while !listening(keys.port) {
         // it ended at its start (git too old, say) or never came up: its log says why, and none is left half-started
-        let ended = !matches!(child.try_wait(), Ok(None));
-        if ended || started.elapsed() > Duration::from_secs(15) {
-            let _ = child.kill();
-            let _ = child.wait();
+        let ended = !matches!(owned.child.try_wait(), Ok(None));
+        if ended || started.elapsed() > START_WAIT {
+            owned.stop();
             let log = dir.join("forge.log");
             return Err(say("forgeNotUp", &[("log", &log.display())]));
         }
         std::thread::sleep(Duration::from_millis(150));
+    }
+    if before != 0 && before != keys.port {
+        let home = shoal_base::config::get_home_dir();
+        super::local_mas::repoint(
+            &super::local_mas::projects_dir(&home),
+            &format!("http://127.0.0.1:{before}/"),
+            &format!("http://127.0.0.1:{}/", keys.port),
+        );
     }
 
     if keys.person.is_empty() {
@@ -290,17 +313,17 @@ pub fn ensure() -> Result<Forge, String> {
         person: keys.person.clone(),
         own: keys.own.clone(),
     };
-    *running = Some((Some(child), forge.clone()));
+    *running = Some((Some(owned), forge.clone()));
     Ok(forge)
 }
 
-/// Stops the forge this app started, if it did (the app quitting; a test ending). It also stops on its own once the
-/// app is gone (`forge_launch.mjs`).
+/// Stops the forge this app started, if it did (the app quitting; a test ending), with what it started (Windows: its
+/// job). It also stops on its own once the app is gone (`forge_launch.mjs`; on Windows also its job, closed with the
+/// app).
 pub fn stop() {
     if let Ok(mut running) = RUNNING.lock() {
-        if let Some((Some(mut child), _)) = running.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some((Some(mut owned), _)) = running.take() {
+            owned.stop();
         }
     }
 }
@@ -318,7 +341,13 @@ pub(crate) fn person_name() -> String {
     }
 }
 
-/// The agent a client works as on the forge, `<person>-<client>`, registered the first time it is asked for.
+/// How long registering an agent is waited for: longer than the forge's other calls, as it takes the forge a while
+/// (on a busy Windows machine half a minute and more).
+const REGISTER_WAIT: Duration = Duration::from_secs(180);
+
+/// The agent a client works as on the forge, `<person>-<client>`, registered the first time it is asked for. A name
+/// an earlier start registered without keeping its key (it stopped waiting before the forge answered) is taken, and
+/// no key for it is left: the next free one is registered instead (`agent_names`).
 pub fn agent(forge: &Forge, client: &str) -> Result<(String, String), String> {
     let mut keys = load_keys();
     if let Some(a) = keys.agents.get(client) {
@@ -327,17 +356,33 @@ pub fn agent(forge: &Forge, client: &str) -> Result<(String, String), String> {
     let swarmforge = swarmforge_dir()?;
     let node = node(&base_env())?;
     let token = admin(&node, &swarmforge, &["token", &forge.person])?;
-    let login = format!("{}-{}", forge.person, super::local_mas::slug(client));
-    let body =
-        serde_json::json!({ "name": login, "description": format!("{client} on this computer") });
-    let made = call(
-        "POST",
-        &forge.origin,
-        "/api/agents/register",
-        &token,
-        Some(body),
-    )?;
-    let login = made["login"].as_str().unwrap_or(&login).to_string();
+    let base = format!("{}-{}", forge.person, super::local_mas::slug(client));
+    let mut registered = None;
+    let mut taken = String::new();
+    for login in agent_names(&base) {
+        let body = serde_json::json!({
+            "name": login,
+            "description": format!("{client} on this computer"),
+        });
+        let path = "/api/agents/register";
+        match call_for(
+            "POST",
+            &forge.origin,
+            path,
+            &token,
+            Some(body),
+            REGISTER_WAIT,
+        ) {
+            Ok(made) => {
+                registered = Some(made["login"].as_str().unwrap_or(&login).to_string());
+                break;
+            }
+            // refused before the token was bound to it: the token registers the next name
+            Err(why) if why.contains("is taken") => taken = why,
+            Err(why) => return Err(why),
+        }
+    }
+    let login = registered.ok_or(taken)?;
     keys.agents.insert(
         client.to_string(),
         Agent {
@@ -347,6 +392,11 @@ pub fn agent(forge: &Forge, client: &str) -> Result<(String, String), String> {
     );
     save_keys(&keys)?;
     Ok((login, token))
+}
+
+/// The names an agent is registered under, in turn: `<person>-<client>`, then `-2` to `-5` after it.
+fn agent_names(base: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(base.to_string()).chain((2..=5).map(move |n| format!("{base}-{n}")))
 }
 
 impl Forge {
@@ -412,6 +462,18 @@ fn call(
     token: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    call_for(method, origin, path, token, body, Duration::from_secs(30))
+}
+
+/// [`call`], waited for this long.
+fn call_for(
+    method: &str,
+    origin: &str,
+    path: &str,
+    token: &str,
+    body: Option<serde_json::Value>,
+    wait: Duration,
+) -> Result<serde_json::Value, String> {
     let url = format!("{origin}{path}");
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let owned = (method, url);
@@ -422,7 +484,7 @@ fn call(
                     .enable_all()
                     .build()
                     .map_err(|e| e.to_string())?;
-                runtime.block_on(one(owned.0, owned.1, token.to_string(), body))
+                runtime.block_on(one(owned.0, owned.1, token.to_string(), body, wait))
             })
             .join()
             .unwrap_or_else(|_| Err("swarmforge: the call panicked".to_string()))
@@ -434,11 +496,12 @@ async fn one(
     url: String,
     token: String,
     body: Option<serde_json::Value>,
+    wait: Duration,
 ) -> Result<serde_json::Value, String> {
     {
         let client = reqwest::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(30))
+            .timeout(wait)
             .build()
             .map_err(|e| e.to_string())?;
         let mut req = client.request(method, &url).bearer_auth(&token);
@@ -459,6 +522,20 @@ async fn one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_whose_name_is_taken_is_registered_under_the_next() {
+        assert_eq!(
+            agent_names("ada-codex").collect::<Vec<_>>(),
+            [
+                "ada-codex",
+                "ada-codex-2",
+                "ada-codex-3",
+                "ada-codex-4",
+                "ada-codex-5"
+            ]
+        );
+    }
 
     #[test]
     fn node_must_run_typescript() {
@@ -513,15 +590,17 @@ mod tests {
             std::env::set_var("SHOAL_SWARMFORGE", value);
         }
         let dir = found.expect("the repository's forge/");
-        // git runs a push hook only when it is executable; without that, pushes would go unchecked and unrecorded
-        #[cfg(unix)]
         for hook in ["pre-receive", "post-receive"] {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join("hooks").join(hook))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert!(mode & 0o111 != 0, "{hook} is not executable");
+            let file = dir.join("hooks").join(hook);
+            assert!(file.is_file(), "{hook} is missing");
+            // git runs a push hook only when it is executable; without that, pushes would go unchecked and
+            // unrecorded (Git for Windows runs it through its sh, by its first line)
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert!(mode & 0o111 != 0, "{hook} is not executable");
+            }
         }
     }
 
