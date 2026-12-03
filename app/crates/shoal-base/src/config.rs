@@ -380,10 +380,7 @@ pub fn get_hermes_dir() -> PathBuf {
 
 #[cfg(target_os = "windows")]
 fn default_hermes_dir() -> PathBuf {
-    windows_local_hermes_dir(
-        std::env::var_os("LOCALAPPDATA").as_deref(),
-        &get_home_dir(),
-    )
+    windows_local_hermes_dir(std::env::var_os("LOCALAPPDATA").as_deref(), &get_home_dir())
 }
 
 #[cfg(not(target_os = "windows"))]
