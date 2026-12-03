@@ -223,6 +223,7 @@
       "budget": "Time budget",
       "noBudget": "No limit",
       "sandbox": "Run in Claude Code's sandbox",
+      "sandboxWindows": "Claude Code's sandbox doesn't run on Windows (only in WSL2), so a task here runs without it.",
       "public": "Public",
       "onlySpace": "Only the space can see it"
     },
@@ -417,6 +418,8 @@
       "budgetSpent": "That time budget is already spent: the terminal has run for {{minutes}} minutes. Set a longer one, or end it.",
       "sandboxUnsupported": "A sandbox was asked for, but the workbench can only turn on Claude Code's, not {{client}}'s. Nothing was started.",
       "sandboxSettings": "a sandbox was asked for, but this launch passes its own --settings, which the workbench does not change. Nothing was started.",
+      "sandboxWindows": "A sandbox was asked for, but Claude Code's sandbox doesn't run on Windows (only in WSL2). Nothing was started.",
+      "kitNoCopy": "This build of Shoal Workbench carries no copy of the shoal command, and on Windows the app does not run the site's installer itself. Install the command as its README says, or with the site's PowerShell line, then connect again.",
       "jobTerms": "Could not read or keep what this job was sent with: {{error}}. Nothing was started.",
       "pairedAlready": "Already connected: disconnect first, then change the site",
       "noAgent": "There is no such agent here",

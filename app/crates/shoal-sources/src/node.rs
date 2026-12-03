@@ -281,7 +281,10 @@ async fn unpack(archive: &Path, fresh: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // the fetch tests serve nodejs.org's files on this computer and unpack them as macOS and Linux do
+    #[cfg(unix)]
     use std::sync::atomic::{AtomicUsize, Ordering};
+    #[cfg(unix)]
     use std::sync::{Arc, Mutex};
 
     /// Lines of nodejs.org's own list for 22.23.5, as it answered on 2026-11-30.
@@ -440,6 +443,7 @@ c1856817f611738c77534efbff8a5a17990593eab24046bc8d2c23a77a160d13  node-v22.23.5-
         (bytes, sum)
     }
 
+    #[cfg(unix)]
     fn http() -> reqwest::Client {
         reqwest::Client::builder().no_proxy().build().unwrap()
     }

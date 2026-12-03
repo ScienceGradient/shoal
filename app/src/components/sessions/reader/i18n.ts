@@ -73,6 +73,8 @@ export const READER_DEFAULTS: Record<string, string> = {
   "link.openExternal": "在浏览器中打开 {{url}}",
   "path.copy": "复制路径",
   "path.reveal": "在 Finder 中显示",
+  "path.revealExplorer": "在文件资源管理器中显示",
+  "path.revealFiles": "在文件管理器中显示",
   "merged.explored": "查看了 {{files}} 个文件、搜索 {{searches}} 次",
   "merged.mcpTimes": "调用 {{server}} {{count}} 次",
   turnsCount: "{{turns}} 轮 · {{messages}} 条",

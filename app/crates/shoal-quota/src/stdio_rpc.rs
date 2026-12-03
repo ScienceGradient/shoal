@@ -145,19 +145,31 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Peer<R, W> {
 
 type ChildPeer = Peer<BufReader<tokio::process::ChildStdout>, tokio::process::ChildStdin>;
 
-/// Starts a client as a server and takes its stdio. The client stops when the child that comes back is dropped.
+/// A client started as a server. Dropped, it stops: the child first (`kill_on_drop`), then, on Windows, what it
+/// started (`Tree`: the client behind cmd, and its own programs).
+pub(crate) struct Running {
+    _child: tokio::process::Child,
+    _tree: shoal_core::process::Tree,
+}
+
+/// Starts a client as a server and takes its stdio. The client stops when what comes back is dropped.
 fn start(
     mut command: tokio::process::Command,
     framing: Framing,
     versioned: bool,
-) -> Option<(tokio::process::Child, ChildPeer)> {
+) -> Option<(Running, ChildPeer)> {
     command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped());
     let mut child = command.spawn().ok()?;
+    let tree = shoal_core::process::Tree::of(&child);
     let reader = BufReader::new(child.stdout.take()?);
     let writer = child.stdin.take()?;
-    Some((child, Peer::new(reader, writer, framing, versioned)))
+    let running = Running {
+        _child: child,
+        _tree: tree,
+    };
+    Some((running, Peer::new(reader, writer, framing, versioned)))
 }
 
 fn nothing(tool: &str) -> Result<SubscriptionQuota, String> {

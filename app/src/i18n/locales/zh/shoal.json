@@ -222,6 +222,7 @@
       "budget": "时间预算",
       "noBudget": "不限时",
       "sandbox": "在 Claude Code 的沙箱里跑",
+      "sandboxWindows": "Claude Code 的沙箱在 Windows 上不能用（只能在 WSL2 里用），所以这里的任务不带沙箱运行。",
       "public": "公共",
       "onlySpace": "只有名单可见"
     },
@@ -415,6 +416,8 @@
       "budgetSpent": "这个时间预算已经用完：终端已经运行了 {{minutes}} 分钟。设一个更长的，或结束它。",
       "sandboxUnsupported": "要求了沙箱，但工作台目前只能打开 Claude Code 自己的沙箱，不能打开 {{client}} 的。什么都没有启动。",
       "sandboxSettings": "要求了沙箱，但这次启动带了自己的 --settings，工作台不改它。什么都没有启动。",
+      "sandboxWindows": "要求了沙箱，但 Claude Code 的沙箱在 Windows 上不能用（只能在 WSL2 里用）。什么都没有启动。",
+      "kitNoCopy": "这个 Shoal 工作台的构建没有带 shoal 命令，而在 Windows 上工作台不会自己运行站点的安装脚本。请照命令的 README 装好它，或者用站点的 PowerShell 那一行装好，再接入一次。",
       "jobTerms": "读不到或存不下这件工作派出时的设置：{{error}}。什么都没有启动。",
       "pairedAlready": "已经接入了：先断开，再换站点",
       "noAgent": "这里没有这个 agent",
