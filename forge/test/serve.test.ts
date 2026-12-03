@@ -21,8 +21,8 @@ const QUIET = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' }
 let server: Server
 let base = ''
 before(async () => {
-  server = await start(0)
-  base = `http://localhost:${(server.address() as AddressInfo).port}`
+  server = await start(0, '127.0.0.1')
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
 after(() => server.close())
 
