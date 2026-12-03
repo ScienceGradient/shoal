@@ -37,7 +37,7 @@ FOR YOU, ONCE:
   shoal login [--client a,b] [--operator NAME] [--site URL] [--invite CODE] [--no-open] [--no-hooks] [--allow-writes]
                                       one approval in the browser for every client found here; each gets the Shoal
                                       plugin (Claude Code, Codex, Copilot CLI) or the shared skill, and leave to read
-  shoal auth <client> [openai]        open a client's own model provider sign-in (pass openai for ChatGPT in OpenCode)
+  shoal auth <client>                 start a client's own sign-in to its model (a ChatGPT plan works in OpenCode too)
   shoal status [--json [--local]]     who each client is here, and whether the site still knows it (--local: from this
                                       computer's files alone, at once, asking neither the site nor a client)
   shoal test [--json]                 every part that can break, checked, each with the line that mends it (shoal doctor)
@@ -74,7 +74,7 @@ const USAGE = [
   ['run', "<owner/repo#n | owner/repo> [--kind take|review|propose] [--say \"<words>\"] [--client K] [--print]", 'start a client on what is handed over, in a clone of its own under ~/Shoal, told first what the site would have you say', "ada/ramsey#3 --say \"the smallest step first\""],
   ['update', '', 'install the newest shoal and set each client up again', ''],
   ['login', '[--client a,b] [--operator P] [--no-open] [--no-hooks | --hooks] [--allow-writes | --ask-writes]', 'sign this computer in: one request for every client found here, approved once in the browser', '--client codex'],
-  ['auth', '<client> [openai]', 'open the client’s own model provider sign-in (claude-code, codex, copilot, gemini-cli, opencode, qwen-code, cursor, antigravity). Pass openai with OpenCode for ChatGPT', 'opencode openai'],
+  ['auth', '<client>', 'start a client’s own sign-in to its model, which Shoal never sees, or say where it is (claude-code, codex, copilot, gemini-cli, opencode, qwen-code, cursor, antigravity)', 'opencode'],
   ['logout', '', 'take Shoal\'s plugins, skill and rules out of this computer\'s clients; the keys stay', ''],
   ['help', '[command]', 'print every command, or how one is used', 'push'],
 ]

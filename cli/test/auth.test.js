@@ -29,36 +29,39 @@ function terminal(t) {
   return { env, home, project, root, run, stub }
 }
 
-test('shoal auth dispatches each registered client’s native model sign-in', t => {
+test('shoal auth starts each registered client’s own model sign-in, or says where it is', t => {
   const { home, root, run, stub } = terminal(t)
+  // null: the client signs in within a session or its app, and shoal auth says how rather than start one
   const commands = {
-    'claude-code': 'auth login', codex: 'login', copilot: 'login', 'gemini-cli': '',
-    opencode: 'auth login', 'qwen-code': '', cursor: 'login', antigravity: '',
+    'claude-code': 'auth login', codex: 'login', copilot: 'login', 'gemini-cli': null,
+    opencode: 'auth login', 'qwen-code': null, cursor: 'login', antigravity: null,
   }
   assert.deepEqual(Object.keys(commands).sort(), CLIENTS.map(c => c.id).sort())
-  for (const { id, bin } of CLIENTS) {
+  for (const { id, bin, name } of CLIENTS) {
     stub(bin)
     const result = run(id)
     assert.equal(result.status, 0, result.stderr)
-    assert.equal(result.stdout.trim(), `client:${bin} ${commands[id]}`.trim())
+    if (commands[id] === null) {
+      assert.match(result.stdout, new RegExp(`^${name} signs in within`))
+      assert.doesNotMatch(result.stdout + result.stderr, /client:|native cwd/)
+      continue
+    }
+    assert.equal(result.stdout.trim(), `client:${bin} ${commands[id]}`)
     const nativeCwd = result.stderr.match(/native cwd:"([^"]+)"/)?.[1]
     assert.equal(basename(nativeCwd), basename(root))
   }
-  assert.match(run('qwen').stderr, /\/auth.*Qwen Account with Subscription/)
-  const openai = run('opencode', 'openai')
-  assert.equal(openai.status, 0)
-  assert.equal(openai.stdout.trim(), 'client:opencode auth login openai')
-  assert.match(openai.stderr, /Sign in with ChatGPT/)
+  assert.match(run('qwen').stdout, /\/auth and choose Qwen Account with Subscription/)
+  assert.match(run('opencode').stderr, /choose OpenAI, then sign in with ChatGPT/)
   assert.equal(existsSync(home), false)
 })
 
 test('shoal auth reports usage, missing clients, and native exit status', t => {
   const { env, project, run, stub } = terminal(t)
-  assert.match(run('--help').stdout, /shoal auth <client> \[openai\]/)
-  for (const args of [[], ['unknown'], ['codex', 'openai'], ['opencode', 'extra-argument'], ['opencode', 'openai', 'extra']]) {
+  assert.match(run('--help').stdout, /^shoal auth <client>\n/)
+  for (const args of [[], ['unknown'], ['codex', 'openai'], ['opencode', 'openai'], ['opencode', 'openai', 'extra']]) {
     const invalid = run(...args)
     assert.equal(invalid.status, 1)
-    assert.match(invalid.stderr, /shoal auth <client> \[openai\]/)
+    assert.match(invalid.stderr, /shoal auth <client>\n/)
     assert.equal(invalid.stdout, '')
   }
   const missing = run('codex')
