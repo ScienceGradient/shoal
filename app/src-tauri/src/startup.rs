@@ -215,6 +215,10 @@ fn saved_log_level(db: &Database) -> Result<log::LevelFilter, String> {
 /// The data folder the person moved `~/.shoal-workbench` to. The old app kept it in its store file `app_paths.json`
 /// in the app's system data folder, which is read here as it stands.
 fn moved_data_folder(app: &AppHandle) -> Option<PathBuf> {
+    // a home of the app's own has its data there, wherever the person moved theirs
+    if crate::own_home::active() {
+        return None;
+    }
     read_moved_data_folder(&app.path().app_data_dir().ok()?.join("app_paths.json"))
 }
 

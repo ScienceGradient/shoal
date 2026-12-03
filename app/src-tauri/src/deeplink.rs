@@ -214,9 +214,12 @@ pub fn setup(app: &tauri::App) {
             }
         }
     }
+    // (not in a home of the app's own: the registration is the person's, in the registry)
     #[cfg(all(debug_assertions, windows))]
-    if let Err(e) = app.deep_link().register_all() {
-        log::error!("could not register the shoal:// links: {e}");
+    if !crate::own_home::active() {
+        if let Err(e) = app.deep_link().register_all() {
+            log::error!("could not register the shoal:// links: {e}");
+        }
     }
 
     let handle = app.handle().clone();

@@ -31,6 +31,13 @@ vi.mock("@/shoal/agents", async (original) => ({
   ...(await original<typeof import("@/shoal/agents")>()),
   eatsIntoKeep: (app: string) => keep.eaten.includes(app),
 }));
+// the sheet is the same on every system but Windows, where Claude Code's sandbox does not run: these tests run as on
+// macOS whatever system runs them, unless one says otherwise
+const platform = vi.hoisted(() => ({ windows: false }));
+vi.mock("@/lib/platform", async (original) => ({
+  ...(await original<typeof import("@/lib/platform")>()),
+  isWindows: () => platform.windows,
+}));
 
 const TAURI = "http://tauri.local";
 
@@ -182,6 +189,20 @@ describe("a task sent from its page on the site", () => {
   afterEach(() => {
     takePendingSend();
     vi.clearAllMocks();
+    platform.windows = false;
+  });
+
+  it("on Windows says that Claude Code's sandbox does not run there, and offers none", async () => {
+    platform.windows = true;
+    serve([]);
+    page();
+    act(() => {
+      void send(41);
+    });
+    expect(
+      await screen.findByText("shoal.send.sandboxWindows"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("opens its confirmation sheet, reading the issue the list did not bring", async () => {
