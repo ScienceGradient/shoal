@@ -29,9 +29,16 @@ import {
   type ShoalSpace,
   type ShoalTask,
 } from "@/lib/api/shoal";
+import { isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { countdown, eatsIntoKeep, homePath, type QuotaWindow } from "./agents";
+import {
+  childPath,
+  countdown,
+  eatsIntoKeep,
+  homePath,
+  type QuotaWindow,
+} from "./agents";
 import {
   handedName,
   linkedAgents,
@@ -399,8 +406,13 @@ function SendSheet({
   // a sentence of the person's own, as in the site's hand block: it leads what the agent is told first
   const [own, setOwn] = useState(came ?? "");
   const ownId = useId();
-  // only Claude Code's sandbox is one the workbench can turn on and trust to refuse to run without
-  const canSandbox = agent.app === "claude";
+  // only Claude Code's sandbox is one the workbench can turn on and trust to refuse to run without, and it does not
+  // run on Windows (only in WSL2): there the sheet says so instead of offering it
+  const noSandboxHere = agent.app === "claude" && isWindows();
+  const canSandbox = agent.app === "claude" && !noSandboxHere;
+  // the workbench trusts a task's folder for Claude Code, Codex and Gemini CLI, but not for Copilot CLI, whose trusted
+  // folders are its own state (`config.json`), whose entries its documentation does not describe: it asks, and waits
+  const asksTrust = agent.app === "copilot";
   const window = spare?.app === agent.app ? spare : null;
   // the folder as the backend will name it (jobs::next_job_id), not a copy of its rule here
   const { data: folder } = useQuery({
@@ -462,7 +474,7 @@ function SendSheet({
     ],
     [
       t("shoal.send.where"),
-      `${homePath(agent.workspace ?? "")}/${folder ?? "…"}`,
+      homePath(childPath(agent.workspace ?? "", folder ?? "…")),
     ],
     [
       t("shoal.send.quota"),
@@ -586,6 +598,16 @@ function SendSheet({
               />
               {t("shoal.send.sandbox")}
             </label>
+          )}
+          {noSandboxHere && (
+            <p className="text-caption text-fg-3">
+              {t("shoal.send.sandboxWindows")}
+            </p>
+          )}
+          {asksTrust && (
+            <p className="text-caption text-fg-3">
+              {t("shoal.send.copilotTrust")}
+            </p>
           )}
         </div>
         {(refused ?? error) && (

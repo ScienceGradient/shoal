@@ -24,7 +24,9 @@ pub fn born() {
     BORN.get_or_init(Instant::now);
     // A build made for measuring never opens a person's real data: it runs only in a throwaway home
     if cfg!(feature = "probe") && std::env::var_os("SHOAL_WORKBENCH_TEST_HOME").is_none() {
-        eprintln!("this build is for acceptance runs: it starts only with SHOAL_WORKBENCH_TEST_HOME set");
+        eprintln!(
+            "this build is for acceptance runs: it starts only with SHOAL_WORKBENCH_TEST_HOME set"
+        );
         std::process::exit(2);
     }
 }
@@ -33,7 +35,11 @@ pub fn born() {
 pub fn mark(name: &str) {
     let ms = BORN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0;
     log::info!("perf:{name} {ms:.1}ms");
-    MARKS.get_or_init(Default::default).lock().unwrap().push((name.to_string(), ms));
+    MARKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .push((name.to_string(), ms));
 }
 
 /// The page tells the shell a moment has come.
@@ -45,7 +51,12 @@ pub fn perf_mark(name: String) {
 /// The page answers a script the door ran.
 #[tauri::command]
 pub fn probe_reply(id: u64, ok: bool, value: String) {
-    if let Some(tx) = WAITING.get_or_init(Default::default).lock().unwrap().remove(&id) {
+    if let Some(tx) = WAITING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .remove(&id)
+    {
         let _ = tx.send(if ok { Ok(value) } else { Err(value) });
     }
 }
@@ -54,7 +65,11 @@ async fn eval(app: AppHandle, script: String) -> Result<String, String> {
     let window = app.get_webview_window("main").ok_or("no main window")?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
-    WAITING.get_or_init(Default::default).lock().unwrap().insert(id, tx);
+    WAITING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .insert(id, tx);
     // The script is the body of an async function; what it returns goes back as JSON
     let wrapped = format!(
         "(async()=>{{const say=(ok,value)=>window.__TAURI_INTERNALS__.invoke('probe_reply',{{id:{id},ok,value}});\
@@ -66,7 +81,11 @@ async fn eval(app: AppHandle, script: String) -> Result<String, String> {
         Ok(Ok(answer)) => answer,
         Ok(Err(_)) => Err("the page went away".into()),
         Err(_) => {
-            WAITING.get_or_init(Default::default).lock().unwrap().remove(&id);
+            WAITING
+                .get_or_init(Default::default)
+                .lock()
+                .unwrap()
+                .remove(&id);
             Err("the page did not answer in 30 s".into())
         }
     }
@@ -74,7 +93,10 @@ async fn eval(app: AppHandle, script: String) -> Result<String, String> {
 
 /// Open the door if this run asked for one.
 pub fn serve(app: &AppHandle) {
-    let Some(port) = std::env::var("SHOAL_PROBE").ok().and_then(|p| p.parse::<u16>().ok()) else {
+    let Some(port) = std::env::var("SHOAL_PROBE")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+    else {
         return;
     };
     let app = app.clone();
@@ -97,7 +119,8 @@ pub fn serve(app: &AppHandle) {
                 "/marks",
                 get(|| async {
                     let marks = MARKS.get_or_init(Default::default).lock().unwrap().clone();
-                    serde_json::to_string(&marks.into_iter().collect::<HashMap<_, _>>()).unwrap_or_default()
+                    serde_json::to_string(&marks.into_iter().collect::<HashMap<_, _>>())
+                        .unwrap_or_default()
                 }),
             )
             .route("/pid", get(|| async { std::process::id().to_string() }));

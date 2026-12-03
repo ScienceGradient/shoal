@@ -811,7 +811,7 @@ mod tests {
             "ALL_PROXY",
             "all_proxy",
         ];
-        let saved: Vec<_> = keys.iter().map(|key| std::env::var_os(key)).collect();
+        let saved: Vec<_> = keys.iter().map(std::env::var_os).collect();
 
         for key in &keys {
             std::env::remove_var(key);

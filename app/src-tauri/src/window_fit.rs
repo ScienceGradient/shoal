@@ -23,6 +23,10 @@ pub fn may_save(window: &WebviewWindow) -> bool {
 /// What the plugin's file holds for the window: the size it will restore and whether that was maximized on
 /// purpose. `None` when there is no file yet or it cannot be read (then there is nothing to heal).
 fn saved_geometry(window: &WebviewWindow) -> Option<(PhysicalSize<u32>, bool)> {
+    // a home of the app's own keeps no window state (`own_home`)
+    if crate::own_home::active() {
+        return None;
+    }
     let file = window
         .app_handle()
         .path()

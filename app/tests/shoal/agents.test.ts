@@ -17,8 +17,12 @@ import {
   WORKING_WINDOW_MS,
   type QuotaWindow,
   agentOfSession,
+  childPath,
+  homePath,
   inWorkspace,
   jobOf,
+  partsBelow,
+  shortPath,
   splitActivity,
   taskFolder,
 } from "@/shoal/agents";
@@ -324,6 +328,74 @@ describe("jobOf", () => {
     expect(taskFolder("ada/tsp-heuristics#41")).toBe("ada-tsp-heuristics-41");
     expect(taskFolder("ada/tsp")).toBeNull();
     expect(taskFolder("ada/../x#1")).toBeNull();
+  });
+
+  it("ties a session to its task on Windows, however the client writes the folder", () => {
+    const winWs = "C:\\Users\\Ada\\Shoal";
+    // Claude Code names folders with `/`, Codex with `\`; the drive's case and a resolved path's `\\?\` vary
+    for (const dir of [
+      "C:\\Users\\Ada\\Shoal\\ada-tsp-41\\src",
+      "C:/Users/Ada/Shoal/ada-tsp-41/src",
+      "c:\\users\\ada\\shoal\\ada-tsp-41",
+      "\\\\?\\C:\\Users\\Ada\\Shoal\\ada-tsp-41",
+    ]) {
+      expect(jobOf({ projectDir: dir, title: null }, winWs)).toBe("ada-tsp-41");
+      expect(inWorkspace(dir, winWs)).toBe(true);
+    }
+    // the task's folder keeps its own case
+    expect(
+      jobOf(
+        { projectDir: "C:\\Users\\Ada\\Shoal\\Ada-TSP-41", title: null },
+        winWs,
+      ),
+    ).toBe("Ada-TSP-41");
+    expect(inWorkspace("C:\\Users\\Ada\\Shoal", winWs)).toBe(true);
+    expect(inWorkspace("C:\\Users\\Ada\\Shoal2\\x", winWs)).toBe(false);
+    expect(inWorkspace("D:\\Users\\Ada\\Shoal\\x", winWs)).toBe(false);
+    expect(jobOf({ projectDir: winWs, title: null }, winWs)).toBeNull();
+    // on macOS and Linux a folder's case is its own
+    expect(partsBelow("/Users/ada/shoal/x", "/Users/ada/Shoal")).toBeNull();
+    expect(partsBelow("/Users/ada/Shoal/x/y", "/Users/ada/Shoal/")).toEqual([
+      "x",
+      "y",
+    ]);
+  });
+});
+
+describe("paths as the pages show them", () => {
+  it("writes the home folder as ~ on every system", () => {
+    expect(homePath("/Users/ada/Shoal/mbp_shoal_claude")).toBe(
+      "~/Shoal/mbp_shoal_claude",
+    );
+    expect(homePath("/home/ada")).toBe("~");
+    expect(homePath("C:\\Users\\Ada\\Shoal\\ada-tsp-41")).toBe(
+      "~\\Shoal\\ada-tsp-41",
+    );
+    expect(homePath("C:/Users/Ada/Shoal")).toBe("~/Shoal");
+    expect(homePath("\\\\?\\C:\\Users\\Ada")).toBe("~");
+    // a folder outside the home stays as it is
+    expect(homePath("D:\\work\\tsp")).toBe("D:\\work\\tsp");
+  });
+
+  it("shortens deep folders to their last two, with the separator they have", () => {
+    expect(shortPath("/Users/ada/research/heilbronn")).toBe(
+      "~/research/heilbronn",
+    );
+    expect(shortPath("/opt/work/a/b/c")).toBe("…/b/c");
+    expect(shortPath("C:\\Users\\Ada\\research\\heilbronn")).toBe(
+      "~\\research\\heilbronn",
+    );
+    expect(shortPath("D:\\work\\a\\b\\c")).toBe("…\\b\\c");
+    expect(shortPath("C:/Users/Ada/a/b/c")).toBe("…/b/c");
+  });
+
+  it("names a folder inside another with that one's separator", () => {
+    expect(childPath("/Users/ada/Shoal", "ada-tsp-41")).toBe(
+      "/Users/ada/Shoal/ada-tsp-41",
+    );
+    expect(childPath("C:\\Users\\Ada\\Shoal\\", "ada-tsp-41")).toBe(
+      "C:\\Users\\Ada\\Shoal\\ada-tsp-41",
+    );
   });
 });
 

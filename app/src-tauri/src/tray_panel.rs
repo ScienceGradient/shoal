@@ -1105,6 +1105,74 @@ mod tests {
         assert_eq!(placement.bounds_top, SCREEN_MARGIN - y);
     }
 
+    /// A Windows taskbar on any edge (Windows 10 lets it be put on each; the work area is the screen without it): the
+    /// panel opens beside the icon, inside the work area, at any scale.
+    #[test]
+    fn a_taskbar_on_any_edge_has_the_panel_beside_its_icon() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let (w, h, bar) = (1920.0 / scale, 1080.0 / scale, 62.0 / scale);
+            let icon = 32.0 / scale;
+            let inside = |x: f64, y: f64, p: &PanelPlacement, work: Area| {
+                let (left, right) = if p.side == "left" {
+                    (x - p.gap - p.sub_width, x + p.main_width)
+                } else {
+                    (x, x + p.main_width + p.gap + p.sub_width)
+                };
+                assert!(left >= work.left + SCREEN_MARGIN - 0.001, "{scale}: {left}");
+                assert!(
+                    right <= work.right - SCREEN_MARGIN + 0.001,
+                    "{scale}: {right}"
+                );
+                assert!(
+                    y >= work.top - 0.001 && y <= work.bottom + 0.001,
+                    "{scale}: {y}"
+                );
+            };
+            // on the left, its icons near the bottom: beside the bar, opening upward from the icon
+            let work = Area {
+                left: bar,
+                top: 0.0,
+                right: w,
+                bottom: h,
+            };
+            let (x, y, p) = place((bar / 4.0, h - 3.0 * icon, icon, icon), work, 1, scale);
+            assert_eq!(
+                (p.edge, x),
+                ("bottom", work.left + SCREEN_MARGIN),
+                "{scale}"
+            );
+            assert!(y <= h - 3.0 * icon);
+            inside(x, y, &p, work);
+            // on the right: beside the bar, the second card to the left
+            let work = Area {
+                left: 0.0,
+                top: 0.0,
+                right: w - bar,
+                bottom: h,
+            };
+            let (x, y, p) = place(
+                (w - bar + bar / 4.0, h - 3.0 * icon, icon, icon),
+                work,
+                1,
+                scale,
+            );
+            assert_eq!((p.edge, p.side), ("bottom", "left"), "{scale}");
+            assert_eq!(x, work.right - SCREEN_MARGIN - p.main_width);
+            inside(x, y, &p, work);
+            // on the top: below the bar, opening downward
+            let work = Area {
+                left: 0.0,
+                top: bar,
+                right: w,
+                bottom: h,
+            };
+            let (x, y, p) = place((w - 6.0 * icon, bar / 4.0, icon, icon), work, 1, scale);
+            assert_eq!(p.edge, "top", "{scale}");
+            assert!(y >= work.top);
+            inside(x, y, &p, work);
+        }
+    }
+
     #[test]
     fn both_columns_fit_scaled_work_areas_including_negative_monitor_coordinates() {
         for (width, height) in [(1280.0, 720.0), (1366.0, 768.0), (2560.0, 1440.0)] {
