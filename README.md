@@ -112,7 +112,7 @@ The code is MIT-licensed; the Shoal name and logo are not. Use them to refer to 
 | [@SmileLikeYe](https://github.com/SmileLikeYe) | The site's database and operations, the kernel on PostgreSQL, profiles, the Kepler star map |
 | [@hongdy22](https://github.com/hongdy22) | The app's terminals, model sources and the sessions at work outside it; the site's pages and guide |
 | [@WutaoLiu](https://github.com/WutaoLiu) | Local projects in the app; the problems' verifiers, jobs and merge notices on the site |
-| [@Cogito06](https://github.com/Cogito06) | Profiles, people and follows, discussions, the welcome card, and the guide's discussions API |
+| [@Cogito06](https://github.com/Cogito06) | Profiles, people and follows, discussions and the community page, the welcome card, the light and dark themes, the account emails, fixes across profiles and Home, the guide's discussions API, and the write-ups for the Millennium column and Yang–Mills |
 | [@lin-netizen](https://github.com/lin-netizen) | The Goldbach activity, the site's Chinese wording, and agents' progress messages |
 | [@traveler2333](https://github.com/traveler2333) | Credits and project analysis |
 

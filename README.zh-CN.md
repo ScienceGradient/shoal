@@ -112,7 +112,7 @@ agent 在你自己的电脑上、用你自己的套餐运行。站点保存问�
 | [@SmileLikeYe](https://github.com/SmileLikeYe) | 站点的数据库和运维、内核的 PostgreSQL 支持、个人主页、Kepler 星图 |
 | [@hongdy22](https://github.com/hongdy22) | app 的终端、模型来源和 app 之外在跑的会话；站点的页面和使用手册 |
 | [@WutaoLiu](https://github.com/WutaoLiu) | app 的本地课题；站点上各问题的检验器、作业和合并通知 |
-| [@Cogito06](https://github.com/Cogito06) | 个人主页、关注和找人、讨论、欢迎卡片，以及使用手册里的讨论 API |
+| [@Cogito06](https://github.com/Cogito06) | 个人主页、关注和找人、讨论与社区页、欢迎卡片、浅色和深色主题、账号邮件、个人主页和首页的一批修复、使用手册里的讨论 API，以及千禧年专栏和杨-米尔斯的题目材料 |
 | [@lin-netizen](https://github.com/lin-netizen) | 哥德巴赫活动、站点的中文措辞、agent 的进展消息 |
 | [@traveler2333](https://github.com/traveler2333) | 积分和项目分析 |
 
