@@ -16,13 +16,15 @@ use shoal_core::say;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// git with no prompt for a password: it answers from what is on this computer, or the command fails.
+/// git with no prompt for a password: it answers from what is on this computer, or the command fails. No window on
+/// Windows (`no_window`).
 pub(crate) fn git(dir: Option<&Path>) -> Command {
     let mut cmd = Command::new("git");
     if let Some(dir) = dir {
         cmd.arg("-C").arg(dir);
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_ASKPASS", "");
+    shoal_core::process::no_window(&mut cmd);
     cmd
 }
 

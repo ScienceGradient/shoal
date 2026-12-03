@@ -47,13 +47,23 @@ pub const TERMINAL_VAR: &str = "SHOAL_TERMINAL_ID";
 pub const PORT_VAR: &str = "SHOAL_HOOK_PORT";
 pub const HEADER_VAR: &str = "SHOAL_HOOK_HEADER";
 
+/// The folder of the terminals' hook files: each one's token (`write_token_header`) and, on Windows, its settings.
+pub fn hook_dir() -> PathBuf {
+    std::env::temp_dir().join("shoal-workbench-hooks")
+}
+
+/// Where a terminal's token file is (`write_token_header`).
+pub fn token_header_path(id: &str) -> PathBuf {
+    hook_dir().join(id)
+}
+
 /// Writes a terminal's token as curl's header file, in a folder only the person can read: given to curl as
 /// `-H @file`, the token is in no process's arguments, which other users of the computer could list. The terminal
 /// deletes it when it ends.
 pub fn write_token_header(id: &str, token: &str) -> std::io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join("shoal-workbench-hooks");
+    let dir = hook_dir();
     std::fs::create_dir_all(&dir)?;
-    let file = dir.join(id);
+    let file = token_header_path(id);
     let text = format!("X-Shoal-Token: {token}\n");
     #[cfg(unix)]
     {
@@ -102,17 +112,68 @@ fn ask_command() -> String {
 /// notification), so no hook reads Claude Code's JSON but the one for a permission (`ask_command`), whose own time
 /// limit (`timeout`, in seconds) is a little past the longest the app holds a question.
 pub fn claude_hooks() -> serde_json::Value {
-    let hook = |activity: &str| serde_json::json!([{ "hooks": [{ "type": "command", "command": hook_command(activity) }] }]);
-    let matched = |matcher: &str, activity: &str| serde_json::json!([{ "matcher": matcher, "hooks": [{ "type": "command", "command": hook_command(activity) }] }]);
+    let state = |activity: &str| serde_json::json!({ "type": "command", "command": hook_command(activity) });
+    let ask = serde_json::json!({ "type": "command", "command": ask_command(), "timeout": HOLD.as_secs() + 60 });
+    hooks_of(state, ask)
+}
+
+/// The hooks for each event: `state` for what the client does, `ask` for a permission.
+fn hooks_of(
+    state: impl Fn(&str) -> serde_json::Value,
+    ask: serde_json::Value,
+) -> serde_json::Value {
+    let hook = |activity: &str| serde_json::json!([{ "hooks": [state(activity)] }]);
+    let matched = |matcher: &str, activity: &str| serde_json::json!([{ "matcher": matcher, "hooks": [state(activity)] }]);
     serde_json::json!({
         "UserPromptSubmit": hook("working"),
         "PreToolUse": hook("working"),
         "PostToolUse": hook("working"),
-        "PermissionRequest": [{ "hooks": [{ "type": "command", "command": ask_command(), "timeout": HOLD.as_secs() + 60 }] }],
+        "PermissionRequest": [{ "hooks": [ask] }],
         "Notification": matched("permission_prompt|elicitation_dialog|agent_needs_input", "waiting"),
         "Stop": hook("done"),
         "StopFailure": hook("failed"),
     })
+}
+
+/// Windows' own curl (`%SystemRoot%\System32\curl.exe`, Windows 10 1803 and later), when it is there.
+pub fn windows_curl() -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot")
+        .filter(|r| !r.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    Some(root.join("System32").join("curl.exe")).filter(|curl| curl.is_file())
+}
+
+/// The same hooks as Windows runs them. Claude Code runs a hook given as a line in Git Bash where that is installed
+/// and else in PowerShell, which reads `$NAME`, `>/dev/null` and `|| true` otherwise; given as a program and its words
+/// (`args`) it starts the program itself, through no shell (https://code.claude.com/docs/en/hooks, read 2026-12-01).
+/// The program is `curl` (Windows' own, by its full path), and with no shell to read the terminal's variables, its
+/// words carry this terminal's id, the app's port and the token's file: the token stays in its file. A hook that
+/// cannot reach the app ends with an error Claude Code passes over, and a question is then asked in the terminal.
+pub fn claude_hooks_exec(curl: &Path, port: u16, id: &str, header: &Path) -> serde_json::Value {
+    let curl = curl.to_string_lossy().into_owned();
+    let header = format!("@{}", header.display());
+    let url = |path: &str| format!("http://127.0.0.1:{port}/{path}");
+    let state = |activity: &str| {
+        serde_json::json!({
+            "type": "command",
+            "command": curl,
+            "args": [
+                "-s", "-m", "2", "--noproxy", "127.0.0.1", "-X", "POST", "-H", header, "-o", "NUL",
+                url(&format!("state/{id}/{activity}")),
+            ],
+        })
+    };
+    let ask = serde_json::json!({
+        "type": "command",
+        "command": curl,
+        "args": [
+            "-sf", "-m", (HOLD.as_secs() + 10).to_string(), "--noproxy", "127.0.0.1", "-X", "POST", "-H", header,
+            "-H", "Content-Type: application/json", "--data-binary", "@-", url(&format!("ask/{id}")),
+        ],
+        "timeout": HOLD.as_secs() + 60,
+    });
+    hooks_of(state, ask)
 }
 
 /// What a Claude Code session asks leave for, while the app holds the question for the person to answer away from
@@ -243,20 +304,24 @@ pub fn claude_guard(site_hosts: &[String], sandboxed: bool) -> Vec<String> {
     deny
 }
 
-/// Claude Code's arguments with this session's settings added: the hooks, the sandbox when one is asked for
-/// (`claude_sandbox`), and the deny rules of a claimed task (`claude_guard`), after any the settings already have. A
-/// provider's launch already passes its own temporary settings file (`--settings <file>`, one of `ours`): they go
-/// into that file, as Claude Code takes one `--settings`. Otherwise they go in as JSON. Settings the person passed
-/// themselves are left as they are, without hooks or deny rules; a sandbox cannot be added to them, so a launch that
-/// asks for one is refused.
+/// Claude Code's arguments with this session's settings added: its hooks (`claude_hooks`, `claude_hooks_exec`), the
+/// sandbox when one is asked for (`claude_sandbox`), and the deny rules of a claimed task (`claude_guard`), after any
+/// the settings already have. A provider's launch already passes its own temporary settings file (`--settings <file>`,
+/// one of `ours`): they go into that file, as Claude Code takes one `--settings`. Otherwise they go in as JSON, or
+/// into `file` where one is given (on Windows). Settings the person passed themselves are left as they are, without
+/// hooks or deny rules; a sandbox cannot be added to them, so a launch that asks for one is refused.
 pub fn with_claude_settings(
     args: Vec<String>,
     ours: &[PathBuf],
+    hooks: Option<serde_json::Value>,
     sandbox: Option<serde_json::Value>,
     guard: &[String],
+    file: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     let add = |settings: &mut serde_json::Map<String, serde_json::Value>| {
-        settings.insert("hooks".to_string(), claude_hooks());
+        if let Some(hooks) = hooks.clone() {
+            settings.insert("hooks".to_string(), hooks);
+        }
         if let Some(sandbox) = sandbox.clone() {
             settings.insert("sandbox".to_string(), sandbox);
         }
@@ -296,8 +361,18 @@ pub fn with_claude_settings(
             let mut args = args;
             let mut settings = serde_json::Map::new();
             add(&mut settings);
-            let settings = serde_json::Value::Object(settings);
-            args.splice(0..0, ["--settings".to_string(), settings.to_string()]);
+            let settings = serde_json::Value::Object(settings).to_string();
+            let given = match file {
+                Some(file) => {
+                    if let Some(dir) = file.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    std::fs::write(file, &settings).map_err(|e| e.to_string())?;
+                    file.to_string_lossy().into_owned()
+                }
+                None => settings,
+            };
+            args.splice(0..0, ["--settings".to_string(), given]);
             Ok(args)
         }
     }
@@ -539,11 +614,14 @@ mod tests {
         std::fs::write(&ours, r#"{"env":{"ANTHROPIC_BASE_URL":"https://glm"}}"#).unwrap();
         let ours_str = ours.to_string_lossy().into_owned();
 
+        let hooks = || Some(claude_hooks());
         let args = with_claude_settings(
             vec!["--settings".into(), ours_str.clone()],
             std::slice::from_ref(&ours),
+            hooks(),
             None,
             &[],
+            None,
         )
         .unwrap();
         assert_eq!(args, vec!["--settings".to_string(), ours_str]);
@@ -554,12 +632,27 @@ mod tests {
 
         let theirs = vec!["--settings".to_string(), "/home/me/mine.json".to_string()];
         assert_eq!(
-            with_claude_settings(theirs.clone(), std::slice::from_ref(&ours), None, &[]).unwrap(),
+            with_claude_settings(
+                theirs.clone(),
+                std::slice::from_ref(&ours),
+                hooks(),
+                None,
+                &[],
+                None
+            )
+            .unwrap(),
             theirs
         );
 
-        let added =
-            with_claude_settings(vec!["--resume".into(), "abc".into()], &[], None, &[]).unwrap();
+        let added = with_claude_settings(
+            vec!["--resume".into(), "abc".into()],
+            &[],
+            hooks(),
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
         assert_eq!(added[0], "--settings");
         let inline: serde_json::Value = serde_json::from_str(&added[1]).unwrap();
         let stop = inline["hooks"]["Stop"][0]["hooks"][0]["command"]
@@ -571,6 +664,81 @@ mod tests {
             "a hook that cannot reach the app fails quietly"
         );
         assert_eq!(&added[2..], ["--resume", "abc"]);
+
+        // given a file (Windows), the settings go there and only its name is a word
+        let file = dir.path().join("hooks").join("t1.settings.json");
+        let filed = with_claude_settings(
+            vec!["--resume".into(), "abc".into()],
+            &[],
+            hooks(),
+            None,
+            &[],
+            Some(&file),
+        )
+        .unwrap();
+        assert_eq!(
+            filed,
+            [
+                "--settings".to_string(),
+                file.to_string_lossy().into_owned(),
+                "--resume".into(),
+                "abc".into()
+            ]
+        );
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(written["hooks"]["Stop"].is_array());
+    }
+
+    #[test]
+    fn on_windows_the_hooks_start_curl_through_no_shell_with_this_terminal_s_words() {
+        let curl = Path::new(r"C:\Windows\System32\curl.exe");
+        let header =
+            Path::new(r"C:\Users\Ada Lovelace\AppData\Local\Temp\shoal-workbench-hooks\t1");
+        let hooks = claude_hooks_exec(curl, 4242, "t1", header);
+        let stop = &hooks["Stop"][0]["hooks"][0];
+        assert_eq!(stop["type"], "command");
+        assert_eq!(stop["command"], r"C:\Windows\System32\curl.exe");
+        let args: Vec<&str> = stop["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        // the token's file as one word (a space in the profile's name changes nothing), and no shell's words
+        assert!(
+            args.contains(&r"@C:\Users\Ada Lovelace\AppData\Local\Temp\shoal-workbench-hooks\t1")
+        );
+        assert_eq!(args.last(), Some(&"http://127.0.0.1:4242/state/t1/done"));
+        assert!(!args
+            .iter()
+            .any(|a| a.contains('$') || a.contains("/dev/null")));
+        // a permission's hook hands over what is asked on its input, prints the answer and waits as on macOS
+        let ask = &hooks["PermissionRequest"][0]["hooks"][0];
+        let ask_args: Vec<&str> = ask["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        assert!(ask_args.windows(2).any(|w| w == ["--data-binary", "@-"]));
+        assert!(
+            !ask_args.contains(&"NUL"),
+            "the answer is what the hook prints"
+        );
+        assert_eq!(ask_args.last(), Some(&"http://127.0.0.1:4242/ask/t1"));
+        let waits = HOLD.as_secs();
+        assert!(ask_args
+            .windows(2)
+            .any(|w| w[0] == "-m" && w[1] == (waits + 10).to_string()));
+        assert_eq!(ask["timeout"], waits + 60);
+        // every event the line hooks have
+        let keys = |v: &serde_json::Value| {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&hooks), keys(&claude_hooks()));
     }
 
     #[test]
@@ -587,9 +755,15 @@ mod tests {
                 "network": { "allowedDomains": ["shoal.club"] },
             })
         );
-        let added =
-            with_claude_settings(vec!["do the job".into()], &[], Some(sandbox.clone()), &[])
-                .unwrap();
+        let added = with_claude_settings(
+            vec!["do the job".into()],
+            &[],
+            Some(claude_hooks()),
+            Some(sandbox.clone()),
+            &[],
+            None,
+        )
+        .unwrap();
         let inline: serde_json::Value = serde_json::from_str(&added[1]).unwrap();
         assert_eq!(inline["sandbox"], sandbox);
         assert!(inline["hooks"]["Stop"].is_array());
@@ -604,8 +778,10 @@ mod tests {
         with_claude_settings(
             args,
             std::slice::from_ref(&ours),
+            Some(claude_hooks()),
             Some(sandbox.clone()),
             &[],
+            None,
         )
         .unwrap();
         let written: serde_json::Value =
@@ -619,7 +795,15 @@ mod tests {
             vec!["--settings=/home/me/mine.json".to_string()],
         ] {
             assert_eq!(
-                with_claude_settings(theirs, &[], Some(sandbox.clone()), &[]).unwrap_err(),
+                with_claude_settings(
+                    theirs,
+                    &[],
+                    Some(claude_hooks()),
+                    Some(sandbox.clone()),
+                    &[],
+                    None
+                )
+                .unwrap_err(),
                 "shoal.errors.sandboxSettings"
             );
         }
@@ -774,7 +958,15 @@ mod tests {
         assert_eq!(sandboxed, rules[1..]);
 
         // as JSON beside the hooks
-        let added = with_claude_settings(vec!["do the job".into()], &[], None, &rules).unwrap();
+        let added = with_claude_settings(
+            vec!["do the job".into()],
+            &[],
+            Some(claude_hooks()),
+            None,
+            &rules,
+            None,
+        )
+        .unwrap();
         let inline: serde_json::Value = serde_json::from_str(&added[1]).unwrap();
         assert_eq!(inline["permissions"], serde_json::json!({ "deny": rules }));
         assert!(inline["hooks"]["Stop"].is_array());
@@ -791,7 +983,15 @@ mod tests {
             "--settings".to_string(),
             ours.to_string_lossy().into_owned(),
         ];
-        with_claude_settings(args, std::slice::from_ref(&ours), None, &rules).unwrap();
+        with_claude_settings(
+            args,
+            std::slice::from_ref(&ours),
+            Some(claude_hooks()),
+            None,
+            &rules,
+            None,
+        )
+        .unwrap();
         let written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&ours).unwrap()).unwrap();
         let deny = written["permissions"]["deny"].as_array().unwrap();
@@ -809,7 +1009,7 @@ mod tests {
         );
 
         // a session of the person's own gets no rule
-        let own = with_claude_settings(vec![], &[], None, &[]).unwrap();
+        let own = with_claude_settings(vec![], &[], Some(claude_hooks()), None, &[], None).unwrap();
         let inline: serde_json::Value = serde_json::from_str(&own[1]).unwrap();
         assert!(inline.get("permissions").is_none());
     }

@@ -3,6 +3,7 @@
 //! Terminals (a pseudo-terminal for each client, and the session host that keeps them running when the app is
 //! gone) and the few helpers they share. Nothing here knows Tauri, so a plain binary can use it the way the app does.
 
+pub mod process;
 pub mod terminal;
 pub mod terminal_host;
 pub mod terminal_record;
@@ -10,8 +11,20 @@ pub mod terminal_state;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A path's real form, links followed, as other programs name it. `std::fs::canonicalize` puts `\\?\` before a
+/// Windows path (`\\?\C:\Users\…`), and Node.js, git and the clients take that for another folder than `C:\Users\…`:
+/// this leaves it out wherever the path names the same file without it. A path that cannot be resolved is as given.
+pub fn real_path(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A path as written without Windows' `\\?\` where it names the same file without it; nothing is looked up.
+pub fn plain_path(path: &Path) -> &Path {
+    dunce::simplified(path)
+}
 
 /// What a command tells the person, in their language: the app shows `shoal.errors.<key>` with these values
 /// (src/shoal/errors.ts, `errorText`). One string, as commands answer `Result<_, String>`.
