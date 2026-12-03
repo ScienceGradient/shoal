@@ -526,7 +526,10 @@ pub fn extend_existing_child_search_paths(
 }
 
 #[cfg(target_os = "windows")]
-pub fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
+pub fn extend_windows_cli_manager_search_paths(
+    paths: &mut IndexSet<std::path::PathBuf>,
+    home: &Path,
+) {
     push_env_single_dir(paths, std::env::var_os("PNPM_HOME"));
     push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
     push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));

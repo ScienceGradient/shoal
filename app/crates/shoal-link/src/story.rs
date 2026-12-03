@@ -588,6 +588,24 @@ mod tests {
 
     const AT: i64 = 1_800_000_000;
 
+    /// A folder, opened so that its time can be set. Windows opens a folder only with backup semantics
+    /// (`FILE_FLAG_BACKUP_SEMANTICS`), and sets its time only with the right to write its attributes.
+    fn folder_for_its_time(dir: &Path) -> std::fs::File {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .access_mode(0x0100) // FILE_WRITE_ATTRIBUTES
+                .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+                .open(dir)
+                .unwrap()
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::File::open(dir).unwrap()
+        }
+    }
+
     fn mark(run: &Path, name: &str, said: Value) {
         let mark = json!({
             "session": name, "client": "claude-code", "login": "bo-claude", "cwd": "/Users/ada/Shoal/ada-tsp-41",
@@ -764,7 +782,7 @@ mod tests {
 
         // a folder nothing was written to is not read again: its time is as it was at the last look
         let then = SystemTime::now() - Duration::from_secs(60);
-        let folder = std::fs::File::open(&run).unwrap();
+        let folder = folder_for_its_time(&run);
         folder.set_modified(then).unwrap();
         heard.folder = Some(then);
         std::fs::write(
