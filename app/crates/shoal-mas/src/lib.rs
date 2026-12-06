@@ -8,5 +8,6 @@ mod commands;
 pub mod forge;
 pub mod local_mas;
 pub mod schedule;
+pub mod shift;
 
 pub use commands::*;

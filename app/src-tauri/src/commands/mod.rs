@@ -23,5 +23,6 @@ pub mod story;
 pub mod setup;
 // mod: mas
 pub mod mas;
+pub mod shift;
 // mod: tray
 pub mod tray;

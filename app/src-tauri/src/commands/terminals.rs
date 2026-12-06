@@ -399,6 +399,8 @@ pub async fn shoal_terminal_write(
     id: String,
     data: String,
 ) -> Result<(), String> {
+    // a shift's maintainer is not typed to in the middle of the person's own words
+    super::shift::typed(&id, &data);
     terminals.write(&id, data.as_bytes())
 }
 

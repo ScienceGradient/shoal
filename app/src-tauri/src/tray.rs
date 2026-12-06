@@ -1371,6 +1371,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     app.listen_any("usage-cache-updated", move |_| {
         schedule_tray_refresh(&handle)
     });
+    // a shift changed (`commands::shift`): the tray's line follows it as it follows a plan's reading
+    let shifted = app.clone();
+    app.listen_any("shift-changed", move |_| schedule_tray_refresh(&shifted));
     if native {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || refresh_tray_menu(&app));

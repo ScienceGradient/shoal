@@ -27,6 +27,38 @@ pub trait Starter: Send + Sync {
     fn trust<'a>(&'a self, app: &'a str, dir: &'a str) -> Doing<'a, ()>;
     /// Starts a launch in a terminal in the app; `size` is its columns and rows.
     fn start<'a>(&'a self, launch: Launch, size: (u16, u16)) -> Doing<'a, TerminalInfo>;
+
+    // What a shift (`shift`) asks of the shell beyond starting sessions. A shell that does not say has none of it:
+    // no windows to watch, no costs, nobody typing, nobody to tell.
+
+    /// A client's plan windows as last read, or read now (`fresh`): what a shift's budget watches.
+    fn quota<'a>(
+        &'a self,
+        _client: &'a str,
+        _fresh: bool,
+    ) -> Doing<'a, Vec<crate::shift::Reading>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    /// What a client's session used, read from the client's own records now; `session` is its id when the terminal
+    /// knows it, else it is found by its folder.
+    fn spent<'a>(
+        &'a self,
+        _app: &'a str,
+        _session: Option<&'a str>,
+        _dir: &'a std::path::Path,
+    ) -> Doing<'a, Option<crate::shift::Cost>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// When the person last typed into this terminal, ms since the epoch.
+    fn typed_at(&self, _terminal: &str) -> Option<i64> {
+        None
+    }
+    /// How long since the person last pressed a key or moved the pointer, ms; none when that cannot be read.
+    fn away_ms(&self) -> Option<u64> {
+        None
+    }
+    /// The shift as it now is, for the page.
+    fn shift_changed(&self, _shift: &crate::shift::Shift) {}
 }
 
 /// The tokens a client's session has used so far, input and output together, asked by `(app, session)`; `None`
@@ -251,6 +283,9 @@ async fn start_route(
         budget_seconds: None,
         sandbox: false,
         sandbox_hosts: Vec::new(),
+        unasked: false,
+        name: None,
+        deny: Vec::new(),
     };
     starter.start(launch, (cols, rows)).await
 }
@@ -632,8 +667,8 @@ async fn tick_project(
 
 /// 每一拍之间的间隔，和「两拍之间空多久算关过应用」
 const TICK_MS: u64 = 5_000;
-const DEFAULT_COLS: u16 = 120;
-const DEFAULT_ROWS: u16 = 32;
+pub(crate) const DEFAULT_COLS: u16 = 120;
+pub(crate) const DEFAULT_ROWS: u16 = 32;
 
 /// 调度器自己的一把锁：一拍只动一个课题，页面上的操作也排在这把锁后面
 static TICK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -692,12 +727,23 @@ where
                     Ok(Ok(_)) => {}
                 }
             }
+            // the shift that runs, if one does, on the same clock; a tick that fails or panics is that tick's alone
+            let (starter, terminals) = (starter.clone(), terminals.clone());
+            let shift = tokio::spawn(async move {
+                crate::shift::run::tick(starter.as_ref(), (*terminals).as_ref()).await
+            })
+            .await;
+            match shift {
+                Ok(Err(e)) => log::warn!("the shift: {e}"),
+                Err(e) => log::warn!("the shift stopped this tick: {e}"),
+                Ok(Ok(())) => {}
+            }
         }
     }
 }
 
 /// 写客户端信任设置的一把锁（见 `start_route`）
-static TRUST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static TRUST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 这一步没做成：记一次，连续三次就停下并说明原因，不再每五秒重试
 fn failed(project: &mut Project, why: &str) {

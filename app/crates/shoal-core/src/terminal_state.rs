@@ -258,6 +258,23 @@ pub fn with_claude_settings(
     let add = |settings: &mut serde_json::Map<String, serde_json::Value>| {
         settings.insert("hooks".to_string(), claude_hooks());
         if let Some(sandbox) = sandbox.clone() {
+            // A session that runs what its sandbox holds unasked allows Bash itself: with auto-allow alone Claude Code
+            // still asks about a command of several parts (`a; b`), the project's check among them (measured on
+            // 2.1.337, 2026-12-06). Every command still runs in the sandbox (`allowUnsandboxedCommands: false`), and
+            // the deny rules below still refuse what they name (a forced push stayed refused).
+            if sandbox["autoAllowBashIfSandboxed"] == true {
+                let permissions = settings
+                    .entry("permissions")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(permissions) = permissions.as_object_mut() {
+                    let allow = permissions
+                        .entry("allow")
+                        .or_insert_with(|| serde_json::json!([]));
+                    if let Some(allow) = allow.as_array_mut() {
+                        allow.push("Bash".into());
+                    }
+                }
+            }
             settings.insert("sandbox".to_string(), sandbox);
         }
         if !guard.is_empty() {

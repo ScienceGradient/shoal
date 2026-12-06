@@ -102,12 +102,20 @@ fn load_keys() -> Keys {
 fn save_keys(keys: &Keys) -> Result<(), String> {
     let path = keys_path();
     let text = serde_json::to_string_pretty(keys).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let say = |e: std::io::Error| format!("{}: {e}", path.display());
+    // readable by the person alone from the moment it exists, not from a moment after
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        file.mode(0o600);
+        // a file an older build made with the default mode
+        if path.exists() {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(say)?;
+        }
     }
+    std::io::Write::write_all(&mut file.open(&path).map_err(say)?, text.as_bytes()).map_err(say)?;
     Ok(())
 }
 
@@ -252,6 +260,13 @@ pub fn ensure() -> Result<Forge, String> {
         };
     }
     let log = std::fs::File::create(dir.join("forge.log")).map_err(|e| e.to_string())?;
+    // The person's maintainer of a shift (`shift`) acts for them on their own projects: it merges and closes as they
+    // would. Named whether or not a shift ever runs: an agent never registered gains nothing by it.
+    let person = if keys.person.is_empty() {
+        person_name()
+    } else {
+        keys.person.clone()
+    };
     let mut child = Command::new(&node)
         .arg(&launcher)
         .current_dir(&swarmforge)
@@ -260,6 +275,7 @@ pub fn ensure() -> Result<Forge, String> {
         .env("SWARMFORGE", &swarmforge)
         .env("DATA_DIR", &dir)
         .env("PORT", keys.port.to_string())
+        .env("ONCALL", format!("{person}-keeper"))
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log)
@@ -350,6 +366,16 @@ pub fn agent(forge: &Forge, client: &str) -> Result<(String, String), String> {
 }
 
 impl Forge {
+    /// A forge that is not started, for what only needs its address and names.
+    #[cfg(test)]
+    pub(crate) fn for_tests(origin: &str, person: &str) -> Self {
+        Self {
+            origin: origin.into(),
+            person: person.into(),
+            own: "sf_person".into(),
+        }
+    }
+
     /// The forge's API as the person. Blocking.
     pub fn api(
         &self,
@@ -358,6 +384,17 @@ impl Forge {
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         call(method, &self.origin, path, &self.own, body)
+    }
+
+    /// The forge's API as an agent of the person's, with its token (`agent`). Blocking.
+    pub fn api_as(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        call(method, &self.origin, path, token, body)
     }
 
     /// The clone address of a repository of the person's

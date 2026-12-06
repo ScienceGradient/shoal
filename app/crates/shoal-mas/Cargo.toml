@@ -14,6 +14,7 @@ doctest = false
 shoal-base.workspace = true
 shoal-core.workspace = true
 shoal-link.workspace = true
+shoal-quota.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true

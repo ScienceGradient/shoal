@@ -58,6 +58,14 @@ pub struct Launch {
     pub sandbox: bool,
     /// Hosts a sandboxed client may reach besides its own: the paired site, to push the job
     pub sandbox_hosts: Vec<String>,
+    /// With the sandbox on, the commands it holds run without asking: for a session nobody is there to answer (a
+    /// shift's), whose sandbox is what keeps it in bounds. Off, they are asked about as without the sandbox.
+    pub unasked: bool,
+    /// The terminal's name, kept whatever title the client sets (a shift's sessions are named by what they do)
+    pub name: Option<String>,
+    /// Paths a guarded session may not read, beyond the guard's own (`terminal_state::claude_guard`), in Claude
+    /// Code's permission syntax for a path (`~/…` or `//…`)
+    pub deny: Vec<String>,
 }
 
 /// Whose a terminal is: the person's own session, or a task an agent claimed, which the person watches.
@@ -767,6 +775,8 @@ struct Terminal {
     asked: Mutex<Option<EndedBy>>,
     /// The names its program goes by, which a title only repeats (`client_name`)
     programs: Vec<String>,
+    /// Its name was given at its start (`Launch::name`): the client's title does not replace it
+    named: bool,
 }
 
 impl Terminal {
@@ -827,6 +837,9 @@ impl Terminal {
 
     /// Takes the client's title as the terminal's name, and says so if that changed.
     fn set_title(&self, title: &str) {
+        if self.named {
+            return;
+        }
         let changed = match self.info.lock() {
             Ok(mut info) => {
                 let name = client_name(title, &self.programs, info.cwd.as_deref());
@@ -1226,20 +1239,38 @@ impl Sessions {
         if launch.sandbox && (launch.plain || launch.app != "claude") {
             return Err(say("sandboxUnsupported", &[("client", &launch.app)]));
         }
-        let sandbox = launch
-            .sandbox
-            .then(|| terminal_state::claude_sandbox(&launch.sandbox_hosts));
+        let sandbox = launch.sandbox.then(|| {
+            let mut sandbox = terminal_state::claude_sandbox(&launch.sandbox_hosts);
+            if launch.unasked {
+                sandbox["autoAllowBashIfSandboxed"] = true.into();
+                // A kernel on this computer is reached directly: inside the sandbox NO_PROXY names 127.0.0.1, so git
+                // and Python skip the sandbox's proxy for it, and a direct connection to this computer is refused
+                // unless local binding is allowed (measured on Claude Code 2.1.337, 2026-12-06: curl to the kernel
+                // gave 000 without it and 404 with it)
+                if launch
+                    .sandbox_hosts
+                    .iter()
+                    .any(|h| h == "127.0.0.1" || h == "localhost")
+                {
+                    sandbox["network"]["allowLocalBinding"] = true.into();
+                }
+            }
+            sandbox
+        });
         let args = match launch.app.as_str() {
             _ if launch.plain => launch.args.clone(),
             "claude" => {
                 let (args, id) = claude_session(launch.args.clone());
                 session = id;
-                // a claimed task is kept from the keys and from rewriting what it pushed
-                let guard = match launch.tier {
-                    Tier::Claimed => {
-                        terminal_state::claude_guard(&launch.sandbox_hosts, launch.sandbox)
-                    }
-                    Tier::Own => Vec::new(),
+                // a claimed task, and any session that runs unasked, is kept from the keys and from rewriting what it
+                // pushed
+                let guard = if launch.tier == Tier::Claimed || launch.unasked {
+                    let mut guard =
+                        terminal_state::claude_guard(&launch.sandbox_hosts, launch.sandbox);
+                    guard.extend(launch.deny.iter().map(|path| format!("Read({path})")));
+                    guard
+                } else {
+                    Vec::new()
                 };
                 terminal_state::with_claude_settings(args, &launch.cleanup, sandbox, &guard)
                     .map_err(|e| say("terminalStart", &[("error", &e)]))?
@@ -1348,6 +1379,7 @@ impl Sessions {
             sandbox: launch.sandbox,
             deadline: launch.budget_seconds.map(|s| deadline(started_at, s)),
             budget_seconds: launch.budget_seconds,
+            name: launch.name.clone(),
             ..TerminalInfo::default()
         };
         let mut programs = vec![launch.app.clone()];
@@ -1375,6 +1407,7 @@ impl Sessions {
             on_change,
             asked: Mutex::new(None),
             programs,
+            named: launch.name.is_some(),
         });
         self.open
             .lock()
@@ -2565,6 +2598,36 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_name_given_at_the_start_stays_whatever_title_the_client_sets() {
+        let terminals = Sessions::default();
+        let dir = tempfile::tempdir().unwrap();
+        let client = script(
+            dir.path(),
+            r#"printf '\033]0;\342\234\263 Fix the tests\007'; printf 'set\n'; read line"#,
+        );
+        let (on_change, _) = changes();
+        terminals
+            .start(
+                Launch {
+                    app: "claude".into(),
+                    program: client,
+                    plain: true,
+                    name: Some("#3 Fix slugify".into()),
+                    ..Launch::default()
+                },
+                base(),
+                &[],
+                (80, 24),
+                on_change,
+            )
+            .unwrap();
+        assert_eq!(terminals.list()[0].name.as_deref(), Some("#3 Fix slugify"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(terminals.list()[0].name.as_deref(), Some("#3 Fix slugify"));
+    }
+
     /// Starts a client that waits for a line, prints 20 000 lines of 40 characters (some 840 kB, far past the high
     /// mark), then `END`, and exits.
     #[cfg(unix)]
@@ -2918,12 +2981,74 @@ mod tests {
         );
         assert!(settings["hooks"].is_object());
 
+        // a session nobody is there to answer runs what the sandbox holds unasked; nothing else changes
+        std::fs::remove_file(&out).unwrap();
+        start(Launch {
+            unasked: true,
+            ..launch("claude")
+        })
+        .unwrap();
+        wait_for(|| out.exists());
+        let args = std::fs::read_to_string(&out).unwrap();
+        let mut args = args.lines().skip_while(|a| *a != "--settings");
+        let settings: serde_json::Value = serde_json::from_str(args.nth(1).unwrap()).unwrap();
+        let mut unasked = terminal_state::claude_sandbox(&["shoal.club".to_string()]);
+        unasked["autoAllowBashIfSandboxed"] = true.into();
+        assert_eq!(settings["sandbox"], unasked);
+        // and it is guarded as a claimed task is, with the paths it was told to keep away from
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        assert!(deny.contains(&"Read(~/.ssh/**)".into()), "{deny:?}");
+        // Bash itself is allowed, so a command of several parts is not asked about either; it still runs in the
+        // sandbox, which is not opened to this computer's own ports for a site elsewhere
+        assert_eq!(
+            settings["permissions"]["allow"],
+            serde_json::json!(["Bash"])
+        );
+        assert!(settings["sandbox"]["network"]["allowLocalBinding"].is_null());
+        // a kernel on this computer is reached directly, which the sandbox lets through only when told to
+        std::fs::remove_file(&out).unwrap();
+        start(Launch {
+            unasked: true,
+            sandbox_hosts: vec!["127.0.0.1".into()],
+            ..launch("claude")
+        })
+        .unwrap();
+        wait_for(|| out.exists());
+        let args = std::fs::read_to_string(&out).unwrap();
+        let mut args = args.lines().skip_while(|a| *a != "--settings");
+        let settings: serde_json::Value = serde_json::from_str(args.nth(1).unwrap()).unwrap();
+        assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
+        assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+        std::fs::remove_file(&out).unwrap();
+        start(Launch {
+            unasked: true,
+            deny: vec!["~/Shoal/shifts/*/keys/**".into()],
+            ..launch("claude")
+        })
+        .unwrap();
+        wait_for(|| out.exists());
+        let args = std::fs::read_to_string(&out).unwrap();
+        let mut args = args.lines().skip_while(|a| *a != "--settings");
+        let settings: serde_json::Value = serde_json::from_str(args.nth(1).unwrap()).unwrap();
+        assert!(settings["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .contains(&"Read(~/Shoal/shifts/*/keys/**)".into()));
+        // a launch of the person's own, as before: no guard
+        std::fs::remove_file(&out).unwrap();
+        start(launch("claude")).unwrap();
+        wait_for(|| out.exists());
+        let args = std::fs::read_to_string(&out).unwrap();
+        let mut args = args.lines().skip_while(|a| *a != "--settings");
+        let settings: serde_json::Value = serde_json::from_str(args.nth(1).unwrap()).unwrap();
+        assert!(settings["permissions"].is_null());
+
         // Codex's own sandbox is not turned on from here yet: not started, rather than started without one
         assert_eq!(
             start(launch("codex")).unwrap_err(),
             r#"shoal.errors.sandboxUnsupported {"client":"codex"}"#
         );
-        assert_eq!(sessions.list().len(), 1);
+        assert_eq!(sessions.list().len(), 5);
     }
 
     #[test]

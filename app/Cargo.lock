@@ -4727,6 +4727,7 @@ dependencies = [
  "shoal-base",
  "shoal-core",
  "shoal-link",
+ "shoal-quota",
  "tempfile",
  "tokio",
 ]

@@ -9,12 +9,13 @@ use shoal_base::database::Database;
 use shoal_core::terminal::{Launch, TerminalInfo, Terminals};
 use shoal_mas::local_mas::{Draft, Project, RouteNow};
 use shoal_mas::schedule::Plan;
+use shoal_mas::shift::{Cost, Reading, Shift};
 use shoal_mas::{Doing, Starter, Usage};
 use shoal_usage::usage_stats::UsageStats;
 use tauri::{AppHandle, Manager};
 
-/// The app, as a project's routes need it: it starts their sessions and keeps the terminals they run in.
-struct Shell(AppHandle);
+/// The app, as a project's routes and a shift need it: it starts their sessions and keeps the terminals they run in.
+pub(super) struct Shell(pub(super) AppHandle);
 
 impl Starter for Shell {
     fn base_env(&self) -> Vec<(String, String)> {
@@ -31,6 +32,31 @@ impl Starter for Shell {
 
     fn start<'a>(&'a self, launch: Launch, size: (u16, u16)) -> Doing<'a, TerminalInfo> {
         Box::pin(super::terminals::start_in_app(&self.0, launch, size))
+    }
+
+    fn quota<'a>(&'a self, client: &'a str, fresh: bool) -> Doing<'a, Vec<Reading>> {
+        Box::pin(super::shift::quota(&self.0, client, fresh))
+    }
+
+    fn spent<'a>(
+        &'a self,
+        app: &'a str,
+        session: Option<&'a str>,
+        dir: &'a std::path::Path,
+    ) -> Doing<'a, Option<Cost>> {
+        Box::pin(super::shift::spent(&self.0, app, session, dir))
+    }
+
+    fn typed_at(&self, terminal: &str) -> Option<i64> {
+        super::shift::typed_at(terminal)
+    }
+
+    fn away_ms(&self) -> Option<u64> {
+        shoal_mas::shift::run::away_ms()
+    }
+
+    fn shift_changed(&self, shift: &Shift) {
+        super::shift::changed(&self.0, shift);
     }
 }
 
