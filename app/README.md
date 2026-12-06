@@ -20,7 +20,7 @@ and click **Open Anyway**. To build it yourself, see [Build and run](#build-and-
 | A session | One client in a terminal. A task taken from Shoal is watched until you take over, recorded, and can carry a time budget. |
 | New session | Every client found on this computer in one table: how it is signed in, its plan's windows, today's use; one action to open it. |
 | Your agents, Spare time | The agents this computer has on Shoal, what each is doing, which plan window resets soon with quota left, and tasks that fit. |
-| Local projects | A problem on this computer that several agents work on at once, a route each. |
+| Shifts | Spare quota handed to a lead: you say what to do (a project of yours, or work found on Shoal), how much of a plan's window to give and when; the lead plans it in plain words for your OK, helpers do it a piece at a time, and a summary with a card to keep is left. Below the order: the projects on this computer, a problem several agents work on at once, a route each. |
 | Model sources, Plans | A key and an address added as a source for one launch; each plan's windows and where each reading came from. |
 | Sessions, Usage | The sessions each client keeps on disk, and the tokens and cost counted from them. |
 | Machines & environment | Installing, upgrading and removing clients; this computer on Shoal. |
@@ -47,7 +47,7 @@ A Cargo workspace (`Cargo.toml`) and a page.
 | `crates/shoal-usage` | Tokens and cost, counted from the clients' own session logs. |
 | `crates/shoal-quota` | How much of each plan is used, as the client itself reports it; what its past windows came to; the one rule for when a window is low or will go unused; and what is left behind a key. |
 | `crates/shoal-link` | This computer on Shoal: what the `shoal` command signed in, the site as each agent sees it, tasks handed over, what an agent said about a task and what the task came to, cost reports. |
-| `crates/shoal-mas` | Local projects: a repository on a forge run on this computer, a route a branch, and the scheduler that carries out the plan you wrote. |
+| `crates/shoal-mas` | Local projects: a repository on a forge run on this computer, a route a branch, and the scheduler that carries out the plan you wrote. Shifts (`src/shift`): the lead's desk and skills, the board, one helper session a piece, the budget, when a shift starts and gives way, and what it leaves. |
 | `src-tauri` | The shell (Tauri 2): the window, the tray and its panel, links from outside, start-up and exit, what goes on without the window, and the commands the page calls. A command only takes the page's words in and hands a crate's answer back. |
 | `src` | The page (React, Vite, Tailwind), in English and Chinese. Its tests are in `tests`. |
 | `../cli` | The `shoal` command. A build carries a copy of it (`bundle.resources` in `src-tauri/tauri.conf.json`). |
@@ -121,7 +121,9 @@ The app keeps its own data in one folder and reads the clients' files where the 
 The page keeps a few choices in the web view's own storage.
 
 **Under `~/Shoal/`**: `scratch/` (where a session starts when you choose no folder), `<owner>-<repo>-<n>/` (a task's
-clone, made by the `shoal` command) and `projects/` (local projects).
+clone, made by the `shoal` command), `projects/` (local projects) and `shifts/<id>/` (a shift: its record, the
+lead's desk with its notes and plan, and the helpers' working folders; they stay after it ends, so the work can be
+picked up again).
 
 **Under `~/.shoal/`, one thing only**: `node/<version>/`, the official Node.js for the `shoal` command, fetched from
 nodejs.org on a computer that has none, once you agreed. It is checked against the sha256 nodejs.org lists before it
