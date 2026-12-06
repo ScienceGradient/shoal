@@ -29,6 +29,7 @@ import {
   type TerminalSize,
 } from "@/lib/api/shoal";
 import { errorText } from "./errors";
+import { ShiftCrumb, ShiftIcon } from "./ShiftParts";
 import { StateDot, type AgentState } from "./StateDot";
 import { launchSize, useTerminals } from "./terminal";
 
@@ -1088,9 +1089,15 @@ export function ConfirmCheck({
 function ProjectView({
   project,
   onBack,
+  crumb,
+  onHandOver,
 }: {
   project: LocalProject;
   onBack: () => void;
+  /** Under the Shifts tab: the way back is the tab's name before the project's */
+  crumb?: boolean;
+  /** Opens a shift order with this project chosen */
+  onHandOver?: () => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1156,13 +1163,17 @@ function ProjectView({
     <>
       <AppPageHeader
         leading={
-          <button
-            type="button"
-            onClick={onBack}
-            className="rounded p-1 text-fg-3 hover:bg-accent hover:text-fg-1"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
+          crumb ? (
+            <ShiftCrumb onBack={onBack} />
+          ) : (
+            <button
+              type="button"
+              onClick={onBack}
+              className="rounded p-1 text-fg-3 hover:bg-accent hover:text-fg-1"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          )
         }
         title={project.title}
         subtitle={
@@ -1171,22 +1182,34 @@ function ProjectView({
             : project.dir
         }
         actions={
-          <button
-            type="button"
-            onClick={() => {
-              for (const route of project.routes) judge.mutate(route.name);
-              void now.refetch();
-            }}
-            disabled={judge.isPending || project.routes.length === 0}
-            className="inline-flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-caption text-fg-2 hover:bg-accent hover:text-fg-1 disabled:opacity-40"
-          >
-            {judge.isPending ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+          <>
+            {onHandOver && (
+              <button
+                type="button"
+                onClick={onHandOver}
+                className="inline-flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-caption text-fg-2 hover:bg-accent hover:text-fg-1"
+              >
+                <ShiftIcon className="h-3.5 w-3.5" />
+                {t("shoal.shift.home.handOver")}
+              </button>
             )}
-            {t("shoal.local.checkAll")}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                for (const route of project.routes) judge.mutate(route.name);
+                void now.refetch();
+              }}
+              disabled={judge.isPending || project.routes.length === 0}
+              className="inline-flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-caption text-fg-2 hover:bg-accent hover:text-fg-1 disabled:opacity-40"
+            >
+              {judge.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              {t("shoal.local.checkAll")}
+            </button>
+          </>
         }
       />
       <div
@@ -1552,13 +1575,33 @@ function ForgeNotice({ why }: { why: string }) {
   );
 }
 
-/** 课题列表：一行一个，右边是过了几条、有多少 session 在跑。 */
-export function LocalMasPage() {
+/**
+ * 课题列表：一行一个，右边是过了几条、有多少 session 在跑。
+ *
+ * Under the Shifts tab (`onHome`), the list is the tab's own: this page is then one project's (`start`, its id) or
+ * a new project's (`create`), and its way back leads to the tab.
+ */
+export function LocalMasPage({
+  start,
+  create = false,
+  onHome,
+  onHandOver,
+}: {
+  start?: string;
+  create?: boolean;
+  onHome?: () => void;
+  onHandOver?: (project: LocalProject) => void;
+} = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const terminals = useTerminals();
-  const [open, setOpen] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState<string | null>(start ?? null);
+  const [creating, setCreating] = useState(create);
+  // with nothing of its own to show, the tab's list is the place
+  const lost = Boolean(onHome) && !open && !creating;
+  useEffect(() => {
+    if (lost) onHome?.();
+  }, [lost, onHome]);
 
   const projects = useQuery({
     queryKey: ["local-mas", "projects"],
@@ -1573,7 +1616,7 @@ export function LocalMasPage() {
   if (creating)
     return (
       <NewProject
-        onClose={() => setCreating(false)}
+        onClose={() => (onHome ? onHome() : setCreating(false))}
         onDone={(p) => {
           setCreating(false);
           setOpen(p.id);
@@ -1585,11 +1628,14 @@ export function LocalMasPage() {
     return (
       <ProjectView
         project={shown}
+        crumb={Boolean(onHome)}
+        onHandOver={onHandOver && (() => onHandOver(shown))}
         onBack={() => {
-          setOpen(null);
           void queryClient.invalidateQueries({
             queryKey: ["local-mas", "projects"],
           });
+          if (onHome) onHome();
+          else setOpen(null);
         }}
       />
     );

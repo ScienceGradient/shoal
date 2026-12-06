@@ -20,6 +20,7 @@ import {
 } from "./api";
 import { usePanelTheme } from "./usePanelTheme";
 import { UsageTab } from "./UsageTab";
+import { ShiftLine } from "./ShiftLine";
 import { useTranslation } from "react-i18next";
 import {
   countdown,
@@ -586,6 +587,11 @@ export function TrayPanel() {
                   onOpen={() => action(row.nav)}
                 />
               ))}
+              <ShiftLine
+                refreshKey={shownCount}
+                focusRing={FOCUS_RING}
+                onOpen={() => action("nav:page:shift")}
+              />
               {spare && spareMs > 0 && (
                 <button
                   type="button"

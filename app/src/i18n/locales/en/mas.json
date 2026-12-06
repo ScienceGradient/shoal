@@ -10,7 +10,7 @@
       "local": "Local projects"
     },
     "local": {
-      "projects": "Local projects",
+      "projects": "Projects on this computer",
       "subtitle": "One problem, several routes in parallel",
       "new": "New project",
       "empty": "No projects yet. Make one: a title, what done means, and a check — that makes a problem repository on this computer.",

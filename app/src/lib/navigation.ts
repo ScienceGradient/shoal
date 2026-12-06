@@ -10,6 +10,7 @@ export type GlobalPage =
   | "new"
   | "now"
   | "idle"
+  | "shift"
   | "plans"
   | "usage"
   | "providers"
@@ -40,6 +41,7 @@ const GLOBAL_PAGES: GlobalPage[] = [
   "new",
   "now",
   "idle",
+  "shift",
   "plans",
   "usage",
   "providers",

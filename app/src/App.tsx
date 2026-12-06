@@ -39,6 +39,9 @@ import { APP_IDS, DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { AgentsPage } from "@/shoal/AgentsPage";
 import { useSpareOnReturn } from "@/shoal/agents";
 import { SparePage } from "@/shoal/SparePage";
+import { ShiftCard } from "@/shoal/ShiftCard";
+import { ShiftPage } from "@/shoal/ShiftPage";
+import type { OrderStart } from "@/shoal/ShiftOrder";
 import { PlansPage } from "@/shoal/PlansPage";
 import { SourcesPage } from "@/shoal/SourcesPage";
 import { StartMarks } from "@/shoal/StartMarks";
@@ -227,6 +230,18 @@ function App() {
     if (usageFromSpare && currentView !== "usage") setUsageFromSpare(false);
   }, [currentView, usageFromSpare]);
 
+  // What the Shifts tab opens with, read once by the page as it opens: an order for a project handed over from
+  // its page, or one project's page (or a new project's) from the tab's list
+  const [shiftOrder, setShiftOrder] = useState<OrderStart | null>(null);
+  const [localStart, setLocalStart] = useState<{
+    project?: string;
+    create?: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (currentView === "shift" && shiftOrder) setShiftOrder(null);
+    if (currentView === "local" && localStart) setLocalStart(null);
+  }, [currentView, shiftOrder, localStart]);
+
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
   useEffect(() => {
@@ -323,6 +338,24 @@ function App() {
               setUsageFromSpare(true);
             }}
             onOpenPlans={() => openPage("plans")}
+            onOpenShift={() => openPage("shift")}
+          />
+        );
+      case "shift":
+        return (
+          <ShiftPage
+            apps={storyApps}
+            initial={shiftOrder}
+            aside={(shift) => <ShiftCard shift={shift} />}
+            onOpenSession={openSession}
+            onOpenProject={(project) => {
+              setLocalStart({ project });
+              openPage("local");
+            }}
+            onNewProject={() => {
+              setLocalStart({ create: true });
+              openPage("local");
+            }}
           />
         );
       case "usage":
@@ -354,7 +387,26 @@ function App() {
       case "apps":
         return <AppsPage />;
       case "local":
-        return <LocalSlot />;
+        // a project's own page, under the Shifts tab: its way back is the tab's list
+        return (
+          <LocalSlot
+            start={localStart?.project}
+            create={localStart?.create}
+            onHome={() => openPage("shift")}
+            onHandOver={(project) => {
+              setShiftOrder({
+                source: {
+                  kind: "own",
+                  folder: project.dir,
+                  repo: project.id,
+                  check: project.check || null,
+                  doneWhen: project.done.join("; ") || null,
+                },
+              });
+              openPage("shift");
+            }}
+          />
+        );
     }
   };
 

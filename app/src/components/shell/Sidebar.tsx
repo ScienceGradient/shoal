@@ -8,7 +8,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Clock,
-  FlaskConical,
   Folder,
   Info,
   KeyRound,
@@ -37,6 +36,9 @@ import { UsageFoot } from "@/shoal/UsageFoot";
 import { ChannelCount, StateDot, type AgentState } from "@/shoal/StateDot";
 import { useAgentStates } from "@/shoal/sessions";
 import { useKeepPercent } from "@/shoal/prefs";
+import { countStates, useShift, waitsForYou } from "@/shoal/shift";
+import { useTerminals } from "@/shoal/terminal";
+import { ShiftIcon } from "@/shoal/ShiftParts";
 import {
   openPairing,
   profileUrl,
@@ -296,6 +298,18 @@ function MainDirectory({
   const [keep] = useKeepPercent();
   const spare = spareWindow(quotaWindows(t, quotas), keep, now);
   const spareMs = spare ? msUntil(spare.line.resetsAt, now) : null;
+  // A shift that has not ended: the Shifts row says how it is going
+  const { data: shift } = useShift();
+  const { data: terminals } = useTerminals();
+  const onShift = shift && shift.state !== "ended" ? shift : null;
+  const shiftWaits = onShift ? waitsForYou(onShift, terminals) : false;
+  const shiftSays = onShift
+    ? shiftWaits
+      ? t("shoal.shift.nav.waits")
+      : onShift.state === "running"
+        ? `${countStates(onShift.board).merged}/${onShift.board.length}`
+        : t(`shoal.shift.nav.${onShift.state}`)
+    : null;
 
   const tools: {
     page: GlobalPage;
@@ -399,10 +413,35 @@ function MainDirectory({
 
         <NavItem
           collapsed={collapsed}
-          selected={view === "local"}
-          icon={FlaskConical}
-          label={t("shoal.local.projects")}
-          onClick={() => onSelectPage("local")}
+          // the projects on this computer are pages of this tab
+          selected={view === "shift" || view === "local"}
+          icon={ShiftIcon}
+          label={t("shoal.shift.title")}
+          // A shift under way says how it is going, in sand when it waits for the person
+          trailing={shiftSays ?? undefined}
+          trailingTone={shiftWaits ? "waiting" : "muted"}
+          trailingDot={
+            onShift && !shiftWaits
+              ? onShift.state === "running" || onShift.state === "planning"
+                ? "working"
+                : "idle"
+              : undefined
+          }
+          dot={collapsed && shiftWaits}
+          dotTone="sand"
+          trailingLabel={
+            onShift
+              ? onShift.state === "running" && !shiftWaits
+                ? t("shoal.shift.nav.running", {
+                    merged: countStates(onShift.board).merged,
+                    count: onShift.board.length,
+                  })
+                : t("shoal.shift.nav.label", {
+                    state: t(`shoal.shift.stateIn.${onShift.state}`),
+                  })
+              : undefined
+          }
+          onClick={() => onSelectPage("shift")}
         />
 
         <span aria-hidden="true" className="min-h-3 flex-1" />
@@ -586,6 +625,7 @@ function NavItem({
   trailingLabel,
   trailingTone = "muted",
   trailingDots,
+  trailingDot,
   count,
   dot = false,
   dotTone = "neutral",
@@ -606,6 +646,8 @@ function NavItem({
   trailingTone?: "muted" | "sand" | "waiting";
   /** Drawn in place of the trailing words (which stay as the row's hover text): one state dot each */
   trailingDots?: AgentState[];
+  /** A state's dot before the trailing words: what they say is going on now */
+  trailingDot?: AgentState;
   /** After the trailing part: how many items wait in the channels, with what that is said in the row's name */
   count?: { value: number; label: string };
   /** A dot: an update is available */
@@ -714,6 +756,13 @@ function NavItem({
                       : "text-fg-3",
                 )}
               >
+                {trailingDot && (
+                  <StateDot
+                    state={trailingDot}
+                    size="sm"
+                    className="me-1.5 inline-block align-[1px]"
+                  />
+                )}
                 {trailingLines.map((line) => (
                   <span
                     key={line}

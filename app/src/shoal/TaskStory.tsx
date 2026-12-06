@@ -213,7 +213,7 @@ export function Said({
  * A measured figure, set as the site sets a stat: its digits, and what is not a digit (its unit, a currency's sign)
  * small and quiet beside them. The two a person looks for first, the time and the cost, lead in a larger size.
  */
-function Figure({
+export function Figure({
   text,
   lead = false,
   title,

@@ -31,6 +31,8 @@ import { FitsNow, WaitingSend } from "./SendJob";
 import { enter } from "./motion";
 import { MAX_KEEP, useKeepPercent } from "./prefs";
 import { leftClass } from "./Meter";
+import { useShift } from "./shift";
+import { ShiftIcon, ShiftLine } from "./ShiftParts";
 import { SourceTag } from "./SourceTag";
 import { useTide, type TideEntry } from "./tide";
 
@@ -39,6 +41,8 @@ interface SparePageProps {
   onOpenUsage: () => void;
   /** Model sources' Plans tab, where a client can be read with its sign-in */
   onOpenPlans: () => void;
+  /** The shift's page: the composer, with what was typed here, or the shift there is */
+  onOpenShift: () => void;
 }
 
 /**
@@ -46,7 +50,12 @@ interface SparePageProps {
  * resets; results stay. Shoal never calls anyone's quota: the workbench reads it here, on this computer, and only
  * the part left of your keep line is ever offered to work.
  */
-export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
+export function SparePage({
+  apps,
+  onOpenUsage,
+  onOpenPlans,
+  onOpenShift,
+}: SparePageProps) {
   const { t, i18n } = useTranslation();
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
   const { quotas, pending } = useAgentQuotasState(apps);
@@ -132,6 +141,7 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
           </div>
 
           <aside className="shoal-spare-side">
+            <ShiftBand due={spare != null} onOpen={onOpenShift} />
             <section className="mt-8">
               <h2 className="font-display text-[18px] font-normal text-fg-1">
                 {t("shoal.spare.fitsNow")}
@@ -251,6 +261,45 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * The way to a shift, above what fits now. With none, one line of what handing this spare time over means, and the
+ * way to the order (the sand button only while there is spare quota to hand over now). With one, its state on one
+ * line and the way to it; in sand when it waits for the person.
+ */
+function ShiftBand({ due, onOpen }: { due: boolean; onOpen: () => void }) {
+  const { t } = useTranslation();
+  const { data: shift } = useShift();
+  if (shift && shift.state !== "ended")
+    return <ShiftLine shift={shift} onOpen={onOpen} />;
+  return (
+    <section
+      aria-label={t("shoal.shift.title")}
+      className={cn(
+        "flex items-center gap-3 border-b border-border py-3",
+        due && "shoal-sand-band",
+      )}
+    >
+      <ShiftIcon className="h-4 w-4 shrink-0 text-fg-3" strokeWidth={1.5} />
+      <div className="min-w-0 flex-1 text-body">
+        <span className="font-medium text-fg-1">
+          {t("shoal.shift.band.title")}
+        </span>
+        <span className="ms-2.5 text-caption text-fg-2">
+          {t("shoal.shift.band.body")}
+        </span>
+      </div>
+      <Button
+        variant="neutral"
+        size="compact"
+        className={cn("shrink-0", due && "shoal-sand-button")}
+        onClick={onOpen}
+      >
+        {t("shoal.shift.band.plan")}
+      </Button>
+    </section>
   );
 }
 

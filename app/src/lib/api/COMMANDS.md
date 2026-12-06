@@ -72,6 +72,18 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `set_auto_launch` | `lib/api/settings.ts` | `{ enabled }` | `boolean` |
 | `set_global_proxy_url` | `lib/api/globalProxy.ts` | `{ url }` | `void` |
 | `set_window_theme` | `components/theme-provider.tsx` | `{ theme: "dark" \| "light" \| "system" }` | `void` (errors ignored) |
+| `shift_card_save` | `shoal/shift.ts` | `{ id, name, png }` (`png`: the card as base64) | `{ path }`: where it was written under `~/Pictures/Shoal`, never over another file |
+| `shift_confirm` | `shoal/shift.ts` | `{ id }` | `Shift` |
+| `shift_end` | `shoal/shift.ts` | `{ id }` | `Shift` |
+| `shift_now` | `shoal/shift.ts` | — | `Shift \| null`: the shift that is armed, planning, waiting for the OK, running or paused |
+| `shift_past` | `shoal/shift.ts` | — | `Shift[]`: ended shifts, newest first, without their `log` |
+| `shift_pause` | `shoal/shift.ts` | `{ id }` | `Shift` |
+| `shift_resume` | `shoal/shift.ts` | `{ id }` | `Shift` |
+| `shift_say` | `shoal/shift.ts` | `{ id, text }` | `Shift` (the line is typed to the lead as the person's) |
+| `shift_start` | `shoal/shift.ts` | `{ asked, source, budget }` | `Shift` |
+| `shift_take_back` | `shoal/shift.ts` | `{ id }` | `{ branch }`: an own project's merged work, fetched into a branch of the person's repository |
+| `shift_tray` | `shoal/shift.ts` | — | `ShiftTray \| null`: the running shift as the tray says it |
+| `shift_wake` | `shoal/shift.ts` | `{ id, on }` | `Shift` |
 | `shoal_agents_now` | `lib/api/shoal.ts` | — | `AgentNow[]` |
 | `shoal_channel_waiting` | `lib/api/shoal.ts` | — | `Record<string, number>` |
 | `shoal_channels` | `lib/api/shoal.ts` | — | `string \| null` |
