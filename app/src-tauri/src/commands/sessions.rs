@@ -113,8 +113,7 @@ pub async fn shoal_outside_sessions() -> Result<Vec<OutsideSession>, String> {
 
 /// Where Pi keeps its sessions, as far as they can be listed (the Sessions page says when a project folder is needed).
 #[tauri::command]
-pub async fn get_pi_session_discovery(
-) -> Result<shoal_sessions::providers::pi::PiSessionDiscovery, String> {
+pub async fn get_pi_session_discovery() -> Result<shoal_sessions::providers::pi::PiSessionDiscovery, String> {
     tauri::async_runtime::spawn_blocking(shoal_sessions::providers::pi::session_discovery)
         .await
         .map_err(|e| e.to_string())
