@@ -13,7 +13,16 @@ import { LINK, shown } from "./fixtures";
 
 const query = new URLSearchParams(location.search);
 const card = query.get("card");
-const shift = shown();
+const whole = shown();
+// `&short=1`: the shortest shift there is, as a metered key gives it: one piece, and no window read
+const shift =
+  whole && query.has("short")
+    ? {
+        ...whole,
+        board: whole.board.slice(0, 1),
+        spent: { ...whole.spent, windows: [] },
+      }
+    : whole;
 if (card && shift) {
   const [idea, shape] = card.split(".") as [CardIdea, CardShape];
   const [width, height] = CARD_SIZE[shape];

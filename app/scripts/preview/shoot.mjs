@@ -54,6 +54,9 @@ const SET = [
   ),
   // an own project's, the pieces' names kept off it
   ...["slip", "site", "bar", "night"].map((idea) => `card-own.${idea}.wide.zh`),
+  "card-short.slip.wide.zh",
+  "card-short.slip.tall.zh",
+  "card-short.slip.wide.en",
 ];
 
 const [out, ...names] = process.argv.slice(2);
@@ -78,11 +81,13 @@ try {
     const [scene, layout, theme, lang, size] = name.split(".");
     // `card.<idea>.<shape>.<lang>`: the card alone, of last night's shift on Shoal, at the card's own pixels;
     // `card-own.…`: of the afternoon's on ada's project, the pieces' names kept off it
-    if (scene === "card" || scene === "card-own") {
+    // `card-short.…`: of the shortest shift there is (one piece, no window read)
+    if (scene === "card" || scene === "card-own" || scene === "card-short") {
       const [, idea, shape, language] = name.split(".");
       const [w, h] = shape === "tall" ? [1080, 1440] : [1200, 630];
-      const own = scene === "card-own";
-      const address = `${base}?scene=${own ? "ended" : "shoal-ended"}&card=${idea}.${shape}&lang=${language}${own ? "&names=0" : ""}`;
+      const short = scene === "card-short";
+      const own = scene === "card-own" || short;
+      const address = `${base}?scene=${own ? "ended" : "shoal-ended"}&card=${idea}.${shape}&lang=${language}${own ? "&names=0" : ""}${short ? "&short=1" : ""}`;
       const picture = path.resolve(out, `${name}.png`);
       await new Promise((done) =>
         spawn(CHROME, [

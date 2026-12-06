@@ -133,8 +133,11 @@ const WORDS = {
       `${n === 1 ? "1 piece" : `${n} pieces`}, ${m} merged in`,
     usedOf: (quota: string) => `Used of the ${quota}`,
     givenWord: "Given",
-    stampQuota: "RESETS ON TIME",
-    stampDone: "SHIFT DONE",
+    tookWord: "Took",
+    tokensWord: "Tokens",
+    // short, as a rubber stamp is: a long one would lie over the figures
+    stampQuota: "IN TIME",
+    stampDone: "DONE",
     scope: {} as Record<string, string>,
     agentOf: (who: string) => `@${who}'s agent`,
     minutes: (m: number) =>
@@ -171,6 +174,8 @@ const WORDS = {
     total: (n: number, m: number) => `${n} 块，${m} 块已合入`,
     usedOf: (quota: string) => `用掉${quota}`,
     givenWord: "给了",
+    tookWord: "用时",
+    tokensWord: "用了 token",
     stampQuota: "到点清零",
     stampDone: "已收工",
     scope: {
@@ -407,6 +412,14 @@ function resultMark(
   g.stroke();
 }
 
+/** Tokens as a card says them: 5.99M, 412k */
+const tokenText = (tokens: number) =>
+  tokens >= 1_000_000
+    ? `${(tokens / 1_000_000).toFixed(2)}M`
+    : tokens >= 1000
+      ? `${Math.round(tokens / 1000)}k`
+      : String(tokens);
+
 /** "用掉周额度 1.8% / 给了 16%", or nothing where no window was read */
 const shareLine = (pen: Pen, f: CardFacts) =>
   f.share
@@ -530,28 +543,43 @@ function paper(pen: Pen, f: CardFacts, length: number, torn: "top" | "both") {
     max: right - left + 8,
   });
   const figures = y;
-  if (f.share) {
-    y += 34;
-    write(g, words.usedOf(f.share.quota), left, y, 20, INK);
-    write(g, `${shareText(f.share.used)}%`, right, y, 21, INK, {
+  // where no window was read (a key that is metered), what the record does hold: how long, and the tokens
+  const pair: [string, string][] = f.share
+    ? [
+        [words.usedOf(f.share.quota), `${shareText(f.share.used)}%`],
+        [words.givenWord, `${shareText(f.share.given)}%`],
+      ]
+    : [
+        [
+          words.tookWord,
+          words.minutes(
+            Math.max(1, Math.round((f.endedAt - f.startedAt) / 60_000)),
+          ),
+        ],
+        [words.tokensWord, tokenText(f.tokens.all)],
+      ];
+  y += 34;
+  pair.forEach(([name, value], i) => {
+    if (i) y += 28;
+    write(g, name, left, y, 20, INK);
+    write(g, value, right, y, 21, INK, {
       align: "right",
-      face: MONO,
+      face: f.share || i ? MONO : undefined,
     });
-    y += 28;
-    write(g, words.givenWord, left, y, 20, INK);
-    write(g, `${shareText(f.share.given)}%`, right, y, 21, INK, {
-      align: "right",
-      face: MONO,
-    });
-  }
-  // the rubber stamp, turned the other way: the one place a red is used
+  });
+  // the rubber stamp, turned the other way, under the total and between the names and the figures: the one place
+  // a red is used
   const stamp = f.share ? words.stampQuota : words.stampDone;
   g.save();
-  g.translate(centre + 30, figures + (f.share ? 40 : 26));
-  g.rotate(-0.17);
-  g.globalAlpha = 0.88;
   g.font = `800 31px ${FACE}`;
   const sw = g.measureText(stamp).width + 34;
+  // a long stamp moves left: it may lie over the names, never over the figures
+  g.translate(
+    Math.min(centre + (f.share ? 30 : 6), right - 78 - sw / 2),
+    figures + 44,
+  );
+  g.rotate(-0.17);
+  g.globalAlpha = 0.88;
   g.strokeStyle = STAMP;
   g.lineWidth = 3.6;
   g.beginPath();
@@ -573,16 +601,7 @@ function paper(pen: Pen, f: CardFacts, length: number, torn: "top" | "both") {
 /** How long a slip's content is, without drawing it: the head, a row a piece, the total, the figures, the foot */
 function paperLength(f: CardFacts): number {
   const rows = Math.min(f.pieces.length, 9);
-  return (
-    180 +
-    rows * 28 -
-    12 +
-    46 +
-    (f.share ? 62 : 0) +
-    18 +
-    (f.person ? 32 : 0) +
-    26
-  );
+  return 180 + rows * 28 - 12 + 46 + 62 + 18 + (f.person ? 32 : 0) + 26;
 }
 
 /** The brand's lockup: the mark, the name, and what this is */
@@ -614,11 +633,19 @@ function slip(pen: Pen, f: CardFacts, options: CardOptions) {
     write(g, words.statement[1], 62, 336, 66, BRAND, { weight: 700 });
     write(g, dated, 64, 394, 28, SOFT);
     lockup(pen, 62, H - 52, 1);
+    const length = paperLength(f);
     g.save();
-    g.translate(742, 26);
-    g.rotate(0.05);
-    // longer than the card: its lower edge runs off
-    paper(pen, f, H + 60, "top");
+    if (length < H - 150) {
+      // a short shift's slip is whole, torn at both ends, in the middle of the card's height
+      g.translate(742, (H - length) / 2 - 8);
+      g.rotate(0.05);
+      paper(pen, f, length, "both");
+    } else {
+      g.translate(742, 26);
+      g.rotate(0.05);
+      // longer than the card: its lower edge runs off
+      paper(pen, f, H + 60, "top");
+    }
     g.restore();
     return;
   }
