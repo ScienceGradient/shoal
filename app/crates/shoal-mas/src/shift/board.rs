@@ -262,6 +262,12 @@ pub struct Chosen {
     pub plain: Option<String>,
 }
 
+pub fn task_key(task: &str) -> Option<Key> {
+    let (repo, n) = task.split_once('#')?;
+    let n = n.parse::<u64>().ok()?;
+    (n > 0 && shoal_link::jobs::valid_repo(repo)).then(|| (repo.to_owned(), n))
+}
+
 /// The picks on the desk, in the order they start; those that do not name a task are left out.
 pub fn picks(desk: &Path) -> Vec<Chosen> {
     let read: Vec<Pick> = std::fs::read_to_string(desk.join("plan").join("picks.json"))
@@ -1095,6 +1101,9 @@ mod tests {
         // a task from Shoal shows the lead's line, from the record, read or not this beat
         shift.source = crate::shift::Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         let shown = super::items(&shift, &board, &[], false, 0);

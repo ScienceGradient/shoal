@@ -87,6 +87,38 @@ describe("the shoal:// links the page takes", () => {
     vi.restoreAllMocks();
   });
 
+  it("opens a web order as a local draft without starting a shift", async () => {
+    signIn();
+    server.use(http.post(`${TAURI}/shift_now`, () => HttpResponse.json(null)));
+    const onOrder = vi.fn();
+    render(<DeepLinks onOrder={onOrder} />);
+    act(() =>
+      deliver({
+        kind: "order",
+        draft: JSON.stringify({
+          version: 1,
+          site: "https://shoal.club",
+          first: "ada/math#2",
+          say: "Check the proof",
+          repeat: false,
+          tokens: 200000,
+        }),
+      }),
+    );
+    await waitFor(() =>
+      expect(onOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tokens: "200000",
+          asked: "Check the proof",
+          source: expect.objectContaining({
+            singleTask: true,
+            first: "ada/math#2",
+          }),
+        }),
+      ),
+    );
+  });
+
   it("parks a task sent from the site for the spare page, and clears it once that page took it", async () => {
     render(<DeepLinks />);
     const waits = parked();

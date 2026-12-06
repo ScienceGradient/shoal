@@ -48,6 +48,7 @@ import {
   type ShiftWhen,
 } from "./shift";
 import { ShiftBar, SpareBar, quotaName } from "./ShiftBudget";
+import { normalizeTask, readDelegation } from "./delegation";
 import { folderName } from "./terminal";
 
 /**
@@ -81,6 +82,9 @@ interface Draft {
   doneWhen: string;
   check: string;
   scope: string[];
+  first: string;
+  repeat: boolean;
+  tokens: string;
   say: string;
   when: ShiftWhen;
 }
@@ -107,6 +111,8 @@ export interface OrderStart {
   when?: ShiftWhen;
   /** The time limit of the shift this order repeats */
   minutes?: number;
+  tokens?: string;
+  points?: number | null;
 }
 
 /** A time limit as its pill says it: 30m, 1h */
@@ -230,6 +236,10 @@ export function ShiftOrder({
       folder: (from?.kind === "own" ? from.folder : left.folder) ?? "",
       check: (from?.kind === "own" ? from.check : left.check) ?? "",
       doneWhen: (from?.kind === "own" ? from.doneWhen : left.doneWhen) ?? "",
+      first: (from?.kind === "shoal" ? from.first : left.first) ?? "",
+      repeat:
+        from?.kind === "shoal" ? !from.singleTask : (left.repeat ?? false),
+      tokens: initial?.tokens ?? left.tokens ?? "",
       scope: (from?.kind === "shoal" ? from.scope : left.scope) ?? [],
       aim: from?.kind === "shoal" ? "" : aim || (from ? "" : (left.aim ?? "")),
       say:
@@ -247,6 +257,8 @@ export function ShiftOrder({
   const { kind, folder, aim, doneWhen, check, scope, say, when } = draft;
 
   // the share: what would go unused, until the person sets one themselves
+  const [shareStatus, setShareStatus] = useState(false);
+  const [points, setPoints] = useState<number | null>(initial?.points ?? null);
   const [mine, setMine] = useState(false);
   const [mark, setMark] = useState<number | null>(null);
   const [minutes, setMinutes] = useState(initial?.minutes ?? 0);
@@ -300,21 +312,23 @@ export function ShiftOrder({
   const used = main ? 100 - main.line.left : 0;
   const spare = main ? usableSpare(main.line, keep, now) : 0;
   const ahead = main ? forecast(main.line, now) : null;
-  const own = mine || spare === 0;
+  const own = points != null || mine || spare === 0;
   const upTo = !main
     ? null
-    : own
-      ? (mark ??
-        defaultUpTo(
-          used,
-          ahead?.kind === "unused"
-            ? ahead.percent
-            : ahead?.kind === "runsOut"
-              ? 0
-              : null,
-          keep,
-        ))
-      : Math.min(100 - keep, used + spare);
+    : points != null
+      ? Math.min(100 - keep, used + points)
+      : own
+        ? (mark ??
+          defaultUpTo(
+            used,
+            ahead?.kind === "unused"
+              ? ahead.percent
+              : ahead?.kind === "runsOut"
+                ? 0
+                : null,
+            keep,
+          ))
+        : Math.min(100 - keep, used + spare);
   // another window of the same client is said only when the shift would stop on it first: little is left of it
   // before the person's own share, or at this pace it runs out
   const binding = theirs.filter(
@@ -323,6 +337,15 @@ export function ShiftOrder({
       (w.line.left - keep <= 10 || forecast(w.line, now)?.kind === "runsOut"),
   );
 
+  const tokens = Number(draft.tokens);
+  const windowEnd = Date.parse(main?.line.resetsAt ?? "");
+  const missingWindow = points != null && !(windowEnd > now);
+  const badTokens =
+    !Number.isSafeInteger(tokens) ||
+    tokens < 0 ||
+    (draft.tokens !== "" && tokens === 0);
+  const first = normalizeTask(draft.first, link?.site);
+  const badFirst = kind === "shoal" && draft.first.trim() !== "" && !first;
   const starts =
     when.now || when.idleMinutes != null || !!when.nightly || when.beforeReset;
   const asked =
@@ -331,23 +354,32 @@ export function ShiftOrder({
       : // work from Shoal may be ordered by its scope alone: no words are put in the person's mouth
         say.trim();
   // what the order still lacks, the first thing first: a dimmed button always has its reason beside it
-  const lacks = !starts
-    ? "needOne"
-    : !keeper
-      ? "needClient"
-      : kind === "own" && !folder
-        ? "needFolder"
-        : kind === "own" && !aim.trim()
-          ? "needAim"
-          : kind === "shoal" && !(paired && link)
-            ? "needPair"
-            : !main && minutes === 0
-              ? "needLimit"
-              : null;
+  const lacks = missingWindow
+    ? "needWindow"
+    : badTokens
+      ? "badTokens"
+      : badFirst
+        ? "badFirst"
+        : !starts
+          ? "needOne"
+          : !keeper
+            ? "needClient"
+            : kind === "own" && !folder
+              ? "needFolder"
+              : kind === "own" && !aim.trim()
+                ? "needAim"
+                : kind === "shoal" && !(paired && link)
+                  ? "needPair"
+                  : !main && minutes === 0 && !tokens
+                    ? "needLimit"
+                    : null;
   const start: ShiftStart | null =
     keeper &&
     starts &&
-    (main || minutes > 0) &&
+    !missingWindow &&
+    !badFirst &&
+    !badTokens &&
+    (main || minutes > 0 || tokens > 0) &&
     (kind === "own" ? folder && aim.trim() : paired && link)
       ? {
           asked,
@@ -360,7 +392,16 @@ export function ShiftOrder({
                   check: check.trim() || null,
                   doneWhen: doneWhen.trim() || null,
                 }
-              : { kind: "shoal", site: link!.site, scope },
+              : {
+                  kind: "shoal",
+                  site: link!.site,
+                  scope,
+                  first,
+                  singleTask: !draft.repeat,
+                  reportAs: shareStatus
+                    ? agents.find((a) => a.app === keeper)?.login
+                    : undefined,
+                },
           budget: {
             // the window given a share of, then the others of the clients at work, which stop it only at the
             // person's own share
@@ -369,6 +410,7 @@ export function ShiftOrder({
               .map((w) => ({
                 client: w.app,
                 window: w.line.key,
+                expiresAt: w === main && points != null ? windowEnd : undefined,
                 upTo: w === main && upTo != null ? upTo : 100 - keep,
               }))
               .sort((a, b) =>
@@ -379,7 +421,7 @@ export function ShiftOrder({
                     : 0,
               ),
             minutes,
-            tokens: 0,
+            tokens,
             parallel,
             clients,
             keeper,
@@ -590,7 +632,99 @@ export function ShiftOrder({
                 )}
               </Part>
 
+              {kind === "shoal" && paired && (
+                <Part name={t("shoal.shift.order.task")}>
+                  <input
+                    aria-label={t("shoal.shift.order.task")}
+                    className={cn(fieldClass, "h-8")}
+                    value={draft.first}
+                    placeholder={t("shoal.shift.order.taskHint")}
+                    onChange={(e) => change({ first: e.target.value })}
+                  />
+                  <label className="mt-2 flex items-center gap-2 text-caption">
+                    <input
+                      type="checkbox"
+                      checked={draft.repeat}
+                      onChange={(e) => change({ repeat: e.target.checked })}
+                    />
+                    {t("shoal.shift.order.repeat")}
+                  </label>
+                  {agents.some((a) => a.app === keeper) && (
+                    <label className="mt-2 flex items-center gap-2 text-caption">
+                      <input
+                        type="checkbox"
+                        checked={shareStatus}
+                        onChange={(e) => setShareStatus(e.target.checked)}
+                      />
+                      {t("shoal.shift.order.shareStatus")}
+                    </label>
+                  )}
+                  <label className="mt-2 block text-caption text-fg-3">
+                    {t("shoal.shift.order.import")}
+                    <input
+                      className="ms-2"
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        try {
+                          if (file.size > 16384) throw new Error();
+                          const order = readDelegation(
+                            await file.text(),
+                            link?.site,
+                          );
+                          setPoints(order.points);
+                          change({ ...order, scope: [] });
+                        } catch {
+                          toast.error(t("shoal.shift.order.invalidFile"));
+                        }
+                      }}
+                    />
+                  </label>
+                </Part>
+              )}
+              <Part name={t("shoal.shift.order.say")}>
+                <div className="story-own [&::before]:top-[5px]">
+                  <input
+                    aria-label={t("shoal.shift.order.say")}
+                    className={cn(fieldClass, "h-8 ps-[17px]")}
+                    maxLength={SAY_MAX}
+                    value={say}
+                    placeholder={t(
+                      kind === "own"
+                        ? "shoal.shift.order.sayOwn"
+                        : "shoal.shift.order.sayShoal",
+                    )}
+                    onChange={(event) => change({ say: event.target.value })}
+                  />
+                </div>
+              </Part>
+              <Part name={t("shoal.shift.order.tokenLimit")}>
+                <input
+                  className={cn(fieldClass, "h-8")}
+                  type="number"
+                  min="1"
+                  step="1"
+                  aria-label={t("shoal.shift.order.tokenLimit")}
+                  value={draft.tokens}
+                  placeholder={t("shoal.shift.order.optional")}
+                  onChange={(e) => change({ tokens: e.target.value })}
+                />
+                <p className="mt-1 text-caption text-fg-3">
+                  {t("shoal.shift.order.tokenHint")}
+                </p>
+              </Part>
               <Part name={t("shoal.shift.order.howMuch")}>
+                {points != null && (
+                  <p className="text-caption">
+                    {t("shoal.shift.order.extraPoints", { points })}{" "}
+                    <button type="button" onClick={() => setPoints(null)}>
+                      {t("shoal.shift.order.clearPoints")}
+                    </button>
+                  </p>
+                )}
                 {!keeper ? null : !main ? (
                   // no plan is read for this client: only a time limit can bound the shift
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
@@ -616,7 +750,10 @@ export function ShiftOrder({
                         <button
                           type="button"
                           aria-pressed={mine}
-                          onClick={() => setMine(!mine)}
+                          onClick={() => {
+                            setPoints(null);
+                            setMine(!mine);
+                          }}
                           className="whitespace-nowrap rounded-full border border-border px-2.5 py-0.5 text-fg-2 transition-colors hover:border-border-strong hover:text-fg-1"
                         >
                           {t(
@@ -641,7 +778,10 @@ export function ShiftOrder({
                           client: APP_DISPLAY_NAME[main.app],
                           window: main.label,
                         })}
-                        onMark={setMark}
+                        onMark={(n) => {
+                          setPoints(null);
+                          setMark(n);
+                        }}
                       />
                     ) : (
                       <SpareBar
@@ -931,23 +1071,6 @@ export function ShiftOrder({
                 <p className="m-0 pt-[3px] text-caption text-fg-2">
                   {t("shoal.shift.order.stopsValue")}
                 </p>
-              </Part>
-
-              <Part name={t("shoal.shift.order.say")}>
-                <div className="story-own [&::before]:top-[5px]">
-                  <input
-                    aria-label={t("shoal.shift.order.say")}
-                    className={cn(fieldClass, "h-8 ps-[17px]")}
-                    maxLength={SAY_MAX}
-                    value={say}
-                    placeholder={t(
-                      kind === "own"
-                        ? "shoal.shift.order.sayOwn"
-                        : "shoal.shift.order.sayShoal",
-                    )}
-                    onChange={(event) => change({ say: event.target.value })}
-                  />
-                </div>
               </Part>
             </div>
           </form>

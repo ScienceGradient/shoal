@@ -78,7 +78,7 @@
         "markName": "{{client}} {{window}}：最多用到",
         "keepNote": "给自己留的 {{keep}}% 它不碰",
         "noSpare": "照现在的用法，这份额度没有用不上的部分：自己定一个数",
-        "noReading": "这里读不到它的套餐：做到时间上限为止",
+        "noReading": "暂时读不到套餐。可以使用 token 或时间上限。",
         "binds": "{{window}}还剩 {{left}}%，会先在这里停",
         "when": "什么时候",
         "now": "现在开始",
@@ -117,7 +117,7 @@
         "needFolder": "先选项目的文件夹。",
         "needAim": "先写一句目标。",
         "needPair": "先接入 Shoal。",
-        "needLimit": "这里读不到套餐的额度：先选一个时间上限。",
+        "needLimit": "请填写 token 上限，或选择时间上限。",
         "moreNow": "{{review}} · {{confirm}} · {{wake}}",
         "confirmOn": "计划先给我看",
         "confirmOff": "排好直接开工",
@@ -125,7 +125,22 @@
         "wakeOff": "不叫醒",
         "limitNone": "不限时间",
         "limitOf": "最多 {{time}}",
-        "pair": "登录 Shoal 后可以从站上找事做"
+        "pair": "登录 Shoal 后可以从站上找事做",
+        "task": "起始题目",
+        "taskHint": "题目链接或 owner/repo#12，留空自动找题",
+        "repeat": "完成后继续按留言找题",
+        "import": "导入网页委托",
+        "invalidFile": "文件无效，或来自其他站点",
+        "tokenLimit": "Token 上限",
+        "optional": "选填",
+        "tokenHint": "整次托管共用。余量不足时停止派活，进行中的调用可能继续消耗。",
+        "badTokens": "请输入正整数 token 上限",
+        "badFirst": "请输入本站题目链接或 owner/repo#编号",
+        "shareStatus": "允许我的 Shoal 账号查看本次状态、token 用量和上限，并停止派活",
+        "needWindow": "请等待套餐读数，或移除百分点预算再设 token 上限。",
+        "extraPoints": "本次最多再用 {{points}} 个百分点",
+        "clearPoints": "移除百分点预算",
+        "activeOrder": "已有托管正在进行。请在结束后重新打开这份委托。"
       },
       "armed": {
         "head": "已托管，还没开始。",
@@ -317,7 +332,8 @@
         "noReading": "还没读到 {{client}} {{window}}窗口的读数",
         "noReadingStale": "{{client}} {{window}}窗口的读数太久没更新，先不再开新帮手",
         "overBudget": "给的额度已经用完：{{cause}}",
-        "error": "{{message}}"
+        "error": "{{message}}",
+        "windowExpired": "已授权的套餐窗口已重置"
       },
       "card": {
         "title": "留一张卡片",

@@ -28,7 +28,14 @@ export type ShiftSource =
       doneWhen: string | null;
     }
   /** `scope` holds activity or project names; none: the lead picks */
-  | { kind: "shoal"; site: string; scope: string[] };
+  | {
+      kind: "shoal";
+      site: string;
+      scope: string[];
+      first?: string | null;
+      singleTask?: boolean;
+      reportAs?: string;
+    };
 
 /** What the scope chips of a Shoal order send: the activities' names on the site, by the chip's id */
 export const SCOPES = [
@@ -50,6 +57,7 @@ export interface ShiftCeiling {
   window: string;
   /** The used share at which the shift stops, 0–100 */
   upTo: number;
+  expiresAt?: number;
 }
 
 /**
@@ -482,6 +490,7 @@ export const WHY_CODES = [
   "budget-window",
   "budget-minutes",
   "budget-tokens",
+  "window-expired",
   "nothing-left",
   "ended-by-person",
   "paused-by-person",

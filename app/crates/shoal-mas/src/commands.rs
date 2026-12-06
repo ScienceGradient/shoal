@@ -694,6 +694,21 @@ where
     let terminals = Arc::new(terminals);
     async move {
         log::info!("local-mas: the scheduler is watching");
+        let (remote_starter, remote_terminals) = (starter.clone(), terminals.clone());
+        tokio::spawn(async move {
+            let mut timer = tokio::time::interval(std::time::Duration::from_secs(15));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut finished = None;
+            loop {
+                timer.tick().await;
+                crate::shift::run::report_remote(
+                    remote_starter.as_ref(),
+                    (*remote_terminals).as_ref(),
+                    &mut finished,
+                )
+                .await;
+            }
+        });
         let mut beat = tokio::time::interval(std::time::Duration::from_millis(TICK_MS));
         loop {
             beat.tick().await;

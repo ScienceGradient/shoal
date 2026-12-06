@@ -137,6 +137,18 @@ fn refusal(url: &str) -> String {
 /// to read.
 fn receive(url: &str) -> bool {
     let mut store = store();
+    if let Ok(link) = url::Url::parse(url) {
+        if link.scheme() == "shoal"
+            && link.host_str() == Some("v1")
+            && link.path() == "/order"
+            && url.len() <= 20000
+        {
+            if let Some((_, draft)) = link.query_pairs().find(|(k, _)| k == "draft") {
+                store.newest = Some(pending(json!({"kind":"order", "draft": draft})));
+                return true;
+            }
+        }
+    }
     if !is_task_link(url) {
         let link = answer(url, Err(refusal(url)));
         store.newest = Some(pending(link));

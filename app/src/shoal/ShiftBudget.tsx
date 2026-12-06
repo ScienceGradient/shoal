@@ -412,13 +412,25 @@ export function ShiftBudget({
   className?: string;
 }) {
   const { t } = useTranslation();
-  if (only) return <Gauge shift={shift} />;
+  const gauge = (
+    <div>
+      <Gauge shift={shift} />
+      {shift.budget.tokens > 0 && (
+        <p className="text-caption text-fg-2">
+          {t("shoal.shift.order.tokenLimit")} ·{" "}
+          {shift.spent.tokens.toLocaleString()} /{" "}
+          {shift.budget.tokens.toLocaleString()}
+        </p>
+      )}
+    </div>
+  );
+  if (only) return gauge;
   return (
     <section
       aria-label={t("shoal.shift.gauge.quota")}
       className={cn("grid grid-cols-2 gap-x-6", className)}
     >
-      <Gauge shift={shift} />
+      {gauge}
       <ShiftClock shift={shift} />
     </section>
   );

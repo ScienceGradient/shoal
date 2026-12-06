@@ -378,6 +378,7 @@ describe("what the views of a shift share", () => {
         at: 62,
       },
       "budget-minutes": { minutes: 40, ahead: true },
+      "window-expired": {},
       "budget-tokens": { tokens: 2_000_000 },
       "nothing-left": {},
       "ended-by-person": {},

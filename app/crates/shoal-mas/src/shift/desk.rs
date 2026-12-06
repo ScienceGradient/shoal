@@ -128,7 +128,15 @@ pub fn view(shift: &Shift, now: i64) -> serde_json::Value {
             done_when,
             ..
         } => serde_json::json!({ "repo": repo, "check": check, "doneWhen": done_when }),
-        Source::Shoal { site, scope } => serde_json::json!({ "site": site, "scope": scope }),
+        Source::Shoal {
+            site,
+            scope,
+            first,
+            single_task,
+            ..
+        } => {
+            serde_json::json!({ "site": site, "scope": scope, "first": first, "singleTask": single_task })
+        }
     };
     let windows: Vec<serde_json::Value> = s
         .windows
@@ -222,6 +230,7 @@ mod tests {
             },
             budget: Budget {
                 windows: vec![Watch {
+                    expires_at: None,
                     client: "claude".into(),
                     window: "five_hour".into(),
                     up_to: 70.0,
@@ -360,6 +369,9 @@ mod tests {
         // from Shoal: its own role and skills
         let shoal = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         let other = dir.path().join("desk2");

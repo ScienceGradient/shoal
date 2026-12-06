@@ -186,6 +186,14 @@ pub async fn start(
     if asked.trim().is_empty() && source.own() {
         return Err(shoal_core::say("shiftNoAsk", &[]));
     }
+    if let Source::Shoal {
+        first: Some(first), ..
+    } = &source
+    {
+        if board::task_key(first).is_none() {
+            return Err("Invalid first task".into());
+        }
+    }
     budget.parallel = budget.parallel.clamp(1, 6);
     if budget.clients.is_empty() {
         return Err(shoal_core::say("shiftClients", &[]));
@@ -1245,6 +1253,9 @@ async fn start_site_job(
     head: Option<String>,
 ) -> Result<Session, String> {
     let link = blocking(|| Ok(shoal_link::commands::shoal_link())).await?;
+    if !matches!(&shift.source, Source::Shoal { site, .. } if site == &link.site) {
+        return Err("This shift belongs to a different site".into());
+    }
     let login = link
         .agents
         .iter()
@@ -1520,6 +1531,37 @@ fn board_since(shift: &Shift) -> i64 {
     shift.track.since.unwrap_or(shift.started_at)
 }
 
+/// A pinned first task takes priority over the lead's picks, including when it is unavailable.
+fn order_picks(
+    mut picks: Vec<board::Chosen>,
+    source: &Source,
+    started: Option<&Key>,
+) -> Vec<board::Chosen> {
+    if let Source::Shoal {
+        first, single_task, ..
+    } = source
+    {
+        let pinned = first.as_deref().and_then(board::task_key);
+        if let Some(key) =
+            pinned.or_else(|| started.filter(|_| *single_task == Some(true)).cloned())
+        {
+            picks.retain(|p| p.key != key);
+            picks.insert(
+                0,
+                board::Chosen {
+                    key,
+                    size: None,
+                    plain: None,
+                },
+            );
+        }
+        if *single_task == Some(true) || (first.is_some() && started.is_none()) {
+            picks.truncate(1);
+        }
+    }
+    picks
+}
+
 /// The board now: the kernel's every beat (it is on this computer), the site's every half minute.
 async fn read_board(shift: &Shift) -> Result<Board, String> {
     let mut board = match &shift.source {
@@ -1552,6 +1594,13 @@ async fn read_board(shift: &Shift) -> Result<Board, String> {
             .await?
         }
         Source::Shoal { site, .. } => {
+            let home = home();
+            let link = shoal_link::link::load(&home, std::env::var("SHOAL_SITE").ok().as_deref());
+            if site != &link.site {
+                return Err("This shift belongs to a different site".into());
+            }
+            let token = shoal_link::link::first_token(&home, &link)
+                .ok_or("This computer is disconnected")?;
             let now = now_ms();
             let mut previous = None;
             if let Ok(last) = SITE.lock() {
@@ -1582,14 +1631,19 @@ async fn read_board(shift: &Shift) -> Result<Board, String> {
                 Ok((board::picks(&desk), branches))
             })
             .await?;
-            let home = home();
-            let link = shoal_link::link::load(&home, std::env::var("SHOAL_SITE").ok().as_deref());
             let ours: Vec<String> = link.agents.iter().map(|a| a.login.clone()).collect();
             let client = shoal_link::site::Client::new(
                 shoal_base::http_client::get_for_url(site),
                 site,
-                shoal_link::link::first_token(&home, &link),
+                Some(token),
             );
+            let started = shift
+                .track
+                .sessions
+                .iter()
+                .find(|s| s.role == Role::Worker)
+                .map(|s| s.key());
+            let picks = order_picks(picks, &shift.source, started.as_ref());
             let board =
                 board::read_site(&client, &picks, &branches, &ours, previous.as_ref()).await;
             if let Ok(mut last) = SITE.lock() {
@@ -1715,6 +1769,63 @@ fn finish(shift: &mut Shift, now: i64) {
     set_why(shift, stopped);
     shift.keeper.state = KeeperState::Off;
     shift.keeper.doing = None;
+}
+
+/// The local opt-in selects a single account on the paired site. Only counters and state leave the machine.
+pub async fn report_remote(
+    starter: &dyn Starter,
+    terminals: &Terminals,
+    finished: &mut Option<String>,
+) {
+    let Some(s) = tokio::task::spawn_blocking(current).await.ok().flatten() else {
+        return;
+    };
+    let Source::Shoal {
+        site,
+        report_as: Some(login),
+        ..
+    } = &s.source
+    else {
+        return;
+    };
+    if finished.as_ref() == Some(&s.id) {
+        return;
+    }
+    let home = home();
+    let link = shoal_link::link::load(&home, std::env::var("SHOAL_SITE").ok().as_deref());
+    if site != &link.site
+        || !link
+            .agents
+            .iter()
+            .any(|a| &a.login == login && a.app == s.budget.keeper)
+    {
+        return;
+    }
+    let Some(token) = shoal_link::link::read_token(&home, site, login) else {
+        return;
+    };
+    let client = shoal_link::site::Client::new(
+        shoal_base::http_client::get_for_url(site),
+        site,
+        Some(token),
+    );
+    let state = if s.state != State::Ended && s.track.stop.is_some() {
+        serde_json::json!("stopping")
+    } else {
+        serde_json::json!(s.state)
+    };
+    let report =
+        serde_json::json!({"id":s.id,"state":state,"used":s.spent.tokens,"cap":s.budget.tokens});
+    if let Ok(reply) = client
+        .post_json("/api/delegation/report", Some(&report))
+        .await
+    {
+        if s.state == State::Ended {
+            *finished = Some(s.id);
+        } else if reply["stop"] == true && s.track.stop.is_none() {
+            let _ = end(starter, terminals, &s.id).await;
+        }
+    }
 }
 
 /// One beat of the shift that runs, if one does.
@@ -2303,8 +2414,16 @@ async fn carry_out(
             } else {
                 match next_client(shift) {
                     Ok(client) => {
-                        start_site_job(starter, shift, &task, &client, None, Role::Worker, None)
-                            .await
+                        start_site_job(
+                            starter,
+                            shift,
+                            &task,
+                            &client,
+                            Some(shift.asked.trim()).filter(|s| !s.is_empty()),
+                            Role::Worker,
+                            None,
+                        )
+                        .await
                     }
                     Err(e) => Err(e),
                 }
@@ -2475,6 +2594,9 @@ mod tests {
             asked: "Fix it".into(),
             source: Source::Shoal {
                 site: "https://shoal.club".into(),
+                first: None,
+                report_as: None,
+                single_task: None,
                 scope: Vec::new(),
             },
             budget: Budget {
@@ -2492,8 +2614,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_single_order_never_substitutes_a_second_task() {
+        let chosen = |n| board::Chosen {
+            key: ("demo/geometry".into(), n),
+            plain: None,
+            size: None,
+        };
+        let order = |first: Option<&str>, single| Source::Shoal {
+            site: "https://shoal.club".into(),
+            scope: vec![],
+            first: first.map(str::to_owned),
+            single_task: Some(single),
+            report_as: None,
+        };
+        let candidates = || vec![chosen(2), chosen(3)];
+        let first = chosen(1).key;
+        assert_eq!(
+            order_picks(candidates(), &order(Some("demo/geometry#1"), true), None),
+            vec![chosen(1)]
+        );
+        assert_eq!(
+            order_picks(candidates(), &order(None, true), Some(&first)),
+            vec![chosen(1)]
+        );
+        assert_eq!(
+            order_picks(candidates(), &order(Some("demo/geometry#1"), false), None),
+            vec![chosen(1)]
+        );
+        assert_eq!(
+            order_picks(
+                candidates(),
+                &order(Some("demo/geometry#1"), false),
+                Some(&first)
+            ),
+            vec![chosen(1), chosen(2), chosen(3)]
+        );
+    }
+
     fn five_hour(up_to: f64) -> Vec<super::super::Watch> {
         vec![super::super::Watch {
+            expires_at: None,
             client: "claude".into(),
             window: "five_hour".into(),
             up_to,
@@ -2900,6 +3061,9 @@ mod tests {
         let mut site = decide_shift();
         site.source = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         assert_eq!(hosts(&site), vec!["shoal.club"]);

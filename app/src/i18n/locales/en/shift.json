@@ -78,7 +78,7 @@
         "markName": "{{client}} {{window}}: use up to",
         "keepNote": "The {{keep}}% you keep for yourself it never touches",
         "noSpare": "At this pace nothing of it would go unused: set a share yourself",
-        "noReading": "No plan is read here: it runs until the time limit",
+        "noReading": "No plan reading yet. Set a token or time limit.",
         "binds": "{{window}}: {{left}}% left, it will stop here first",
         "when": "When",
         "now": "Start now",
@@ -117,7 +117,7 @@
         "needFolder": "Choose the project's folder first.",
         "needAim": "Say the aim in a sentence first.",
         "needPair": "Connect to Shoal first.",
-        "needLimit": "No plan's quota is read here: pick a time limit first.",
+        "needLimit": "Set a token or time limit.",
         "moreNow": "{{review}} · {{confirm}} · {{wake}}",
         "confirmOn": "plan shown first",
         "confirmOff": "starts without asking",
@@ -125,7 +125,22 @@
         "wakeOff": "no waking",
         "limitNone": "no time limit",
         "limitOf": "{{time}} at most",
-        "pair": "Sign in to Shoal to find work there"
+        "pair": "Sign in to Shoal to find work there",
+        "task": "First task",
+        "taskHint": "Task URL or owner/repo#12. Leave blank to find a task.",
+        "repeat": "Keep finding tasks that match my instructions",
+        "import": "Import web order",
+        "invalidFile": "Invalid order file or site mismatch",
+        "tokenLimit": "Token limit",
+        "optional": "Optional",
+        "tokenHint": "Shared across the shift. Low balance stops new work. In-flight calls can still use tokens.",
+        "badTokens": "Enter a positive whole token limit",
+        "badFirst": "Enter a task URL on this site or owner/repo#number",
+        "shareStatus": "Let my Shoal account see status, token usage and limit, and stop new work",
+        "needWindow": "Wait for a plan reading or remove the points budget and set a token limit.",
+        "extraPoints": "Up to {{points}} additional percentage points",
+        "clearPoints": "Remove points budget",
+        "activeOrder": "A shift is already active. Open this order again when it ends."
       },
       "armed": {
         "head": "Handed over. Nothing has started.",
@@ -320,7 +335,8 @@
         "noReading": "no reading yet of {{client}}'s {{window}} window",
         "noReadingStale": "no recent reading of {{client}}'s {{window}} window: no new helper starts",
         "overBudget": "what was given is already used: {{cause}}",
-        "error": "{{message}}"
+        "error": "{{message}}",
+        "windowExpired": "the authorized quota window has reset"
       },
       "card": {
         "title": "A card to keep",

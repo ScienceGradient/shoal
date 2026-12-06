@@ -5,6 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { deeplinkApi, type PendingDeepLink } from "@/lib/api/deeplink";
 import { toast } from "@/lib/toast";
 import { errorText } from "./errors";
+import { shiftApi } from "./shift";
+import { readDelegation } from "./delegation";
+import type { OrderStart } from "./ShiftOrder";
+import { shoalApi } from "@/lib/api/shoal";
 import { requestSend, rereadLink } from "./link";
 
 /**
@@ -14,7 +18,13 @@ import { requestSend, rereadLink } from "./link";
  * Who is signed in here is read again before a task is handed on: a computer signed in at a terminal a moment ago
  * gets the task's sheet, not the offer to connect.
  */
-export function DeepLinks() {
+export function DeepLinks({
+  onOrder,
+}: {
+  onOrder?: (order: OrderStart) => void;
+}) {
+  const openOrder = useRef(onOrder);
+  openOrder.current = onOrder;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // The effect runs once per mount and must not depend on t: the language is corrected at startup, which replaces t,
@@ -40,6 +50,36 @@ export function DeepLinks() {
 
     const showPending = async (pending: PendingDeepLink): Promise<boolean> => {
       if (disposed) return false;
+      if (pending.kind === "order") {
+        try {
+          const [link, active] = await Promise.all([
+            shoalApi.link(),
+            shiftApi.now(),
+          ]);
+          const d = readDelegation(pending.draft, link.site);
+          if (disposed) return false;
+          if (!link.agents.some((a) => a.key)) throw new Error();
+          if (active && active.state !== "ended") {
+            toast.error(tRef.current("shoal.shift.order.activeOrder"));
+            return true;
+          }
+          openOrder.current?.({
+            source: {
+              kind: "shoal",
+              site: link.site,
+              scope: [],
+              first: d.first,
+              singleTask: !d.repeat,
+            },
+            asked: d.say,
+            tokens: d.tokens,
+            points: d.points,
+          });
+        } catch {
+          toast.error(tRef.current("shoal.shift.order.invalidFile"));
+        }
+        return true;
+      }
       if (pending.kind === "send") {
         const before = notices;
         await rereadLink(queryClient);

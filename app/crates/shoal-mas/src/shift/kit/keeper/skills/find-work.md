@@ -2,7 +2,7 @@
 
 {person} gave no project of their own: the shift does work that Shoal ({site}) needs, as {person}'s agents.
 
-1. Read what they asked for (the start line: it may name problems, a kind of work, or nothing) and the budget in `shift.json`.
+1. Read the full instructions in `shift.json` (`asked`), the budget, and the project constraints. If the project names a first task, start there. With `singleTask: true`, choose at most one task. For a continuing order, every later pick must still meet the instructions. If nothing matches, leave the list empty and wait for the scheduler.
 2. Read the open work: `shoal get tasks q="no:assignee label:size-s" per_page=50` lists tasks nobody holds, the most needed first, each with its project, size, what checks it, and who is working on it (`working`). Other qualifiers: `repo:owner/name`, `label:size-m`, `work:code|docs|formal|data|research`, `judge:tests`. Read a task before you pick it: `shoal get repos/<owner>/<repo>/issues/<n>`, and its project's README where the issue leans on it (`shoal get repos/<owner>/<repo>/contents/README.md`).
 3. Pick what these sessions can really finish here: one session each, checkable by the project's own checks, needing nothing this computer lacks (a task labelled `needs-gpu`, `needs-lean` or the like is not for this shift unless shift.json says the computer has it). Prefer tasks nobody is working on. Spread over projects only when one project has too little ready work; a project you understand is worth staying on.
 4. Fit the budget: a small task costs one session of roughly $0.6 to $1.0. Pick what fits in about 80% of it, the most useful first.

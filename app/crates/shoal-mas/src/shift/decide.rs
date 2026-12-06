@@ -270,11 +270,29 @@ pub fn minutes_left(shift: &Shift, now: i64) -> Option<u64> {
 /// Whether a budget's reason can never pass by waiting: its minutes or its tokens are used, or what is left of them
 /// covers no more session. (A window resets, so a shift that waits on one may start again.)
 pub fn final_reason(why: &Why) -> bool {
-    matches!(why.code.as_str(), "budget-minutes" | "budget-tokens")
+    matches!(
+        why.code.as_str(),
+        "budget-minutes" | "budget-tokens" | "window-expired"
+    )
 }
 
 pub fn used_up(shift: &Shift, now: i64) -> Option<Why> {
     let (budget, spent) = (&shift.budget, &shift.spent);
+    if budget.windows.iter().any(|watch| {
+        watch.expires_at.is_some_and(|end| {
+            now >= end
+                || spent
+                    .windows
+                    .iter()
+                    .any(|w| w.client == watch.client && w.window == watch.window && w.reset)
+        })
+    }) {
+        return Some(Why::new(
+            "window-expired",
+            json!({}),
+            "the authorized quota window has reset",
+        ));
+    }
     for w in spent.windows.iter().filter(|w| w.read_at.is_some()) {
         if w.now >= limit(w) {
             return Some(Why::new(
@@ -314,6 +332,10 @@ pub fn used_up(shift: &Shift, now: i64) -> Option<Why> {
 /// length, since sessions run side by side.
 /// (`args.ahead` is true for the ones that would not cover what comes, rather than are used.)
 pub fn over(shift: &Shift, now: i64) -> Option<Why> {
+    reserve_for(shift, now, 1)
+}
+
+fn reserve_for(shift: &Shift, now: i64, additional: u64) -> Option<Why> {
     if let Some(why) = used_up(shift, now) {
         return Some(why);
     }
@@ -351,7 +373,7 @@ pub fn over(shift: &Shift, now: i64) -> Option<Why> {
     } else {
         PRIOR_CLOSING_TOKENS
     };
-    let reserve = running + 1;
+    let reserve = running + additional;
     if budget.tokens > 0 && spent.tokens + reserve * each_tokens + closing > budget.tokens {
         return Some(Why::new(
             "budget-tokens",
@@ -919,6 +941,13 @@ pub fn steps(shift: &Shift, board: &Board, now: i64) -> Vec<Step> {
     let done = |k: &str| shift.track.done.contains(k);
     let keeper_free = matches!(shift.keeper.state, KeeperState::Idle | KeeperState::Off);
     let own = shift.source.own();
+    let continuous = matches!(
+        shift.source,
+        Source::Shoal {
+            single_task: Some(false),
+            ..
+        }
+    );
     let has_check = shift.source.check().is_some() && board.checks;
     let usable = usable(shift, now);
 
@@ -1232,11 +1261,39 @@ pub fn steps(shift: &Shift, board: &Board, now: i64) -> Vec<Step> {
             .count()
             + backs;
         let room = shift.budget.parallel.saturating_sub(busy);
-        out.extend(ready.iter().take(room).cloned().map(Step::Start));
+        out.extend(
+            ready
+                .iter()
+                .take(room)
+                .enumerate()
+                .take_while(|(i, _)| {
+                    reserve_for(shift, now, *i as u64 + 1 + backs as u64).is_none()
+                })
+                .map(|(_, key)| Step::Start(key.clone())),
+        );
         // from Shoal: fewer picks left than sessions at once, and budget remains
         let left = ready.len().saturating_sub(room);
-        let low = format!("low:{}", board.tasks.len());
-        if !own && left < shift.budget.parallel && !done(&low) {
+        let low = if continuous && ready.is_empty() {
+            // At most one new search per quarter hour when the board is quiet.
+            format!(
+                "wait:{}:{}",
+                board.tasks.len(),
+                now.saturating_sub(shift.started_at) / 900_000
+            )
+        } else {
+            format!("low:{}", board.tasks.len())
+        };
+        if !own
+            && !matches!(
+                shift.source,
+                Source::Shoal {
+                    single_task: Some(true),
+                    ..
+                }
+            )
+            && left < shift.budget.parallel
+            && !done(&low)
+        {
             out.push(Step::Mark(low));
             out.push(Step::Wake(format!(
                 "[shift] picks low: {left} picks are left to start, with up to {} sessions at once, and budget remains. \
@@ -1274,6 +1331,7 @@ pub fn steps(shift: &Shift, board: &Board, now: i64) -> Vec<Step> {
         && running.is_empty()
         && quiet
         && ready.is_empty()
+        && !continuous
         && announced
     {
         // a delivery still open with no verdict: the maintainer is told once (it is stuck then), and its turn on it
@@ -2003,6 +2061,9 @@ mod tests {
         let mut site = shift(Review::Keeper);
         site.source = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         let mut p = pull(4, Some(Check::Passed));
@@ -2178,6 +2239,9 @@ mod tests {
         s.asked = "  ".into();
         s.source = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: vec!["千禧年".into()],
         };
         let line = start_line(&s, "ada");
@@ -2420,6 +2484,9 @@ mod tests {
         let mut site = shift(Review::Keeper);
         site.source = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         let out = steps(&site, &board(vec![p(), task(2)]), T0);
@@ -2624,6 +2691,9 @@ mod tests {
         let mut site = shift(Review::Keeper);
         site.source = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         site.track.done.insert(head_key(&key(1), "sha4"));
@@ -2692,6 +2762,9 @@ mod tests {
         let mut site = own.clone();
         site.source = Source::Shoal {
             site: "https://shoal.club".into(),
+            first: None,
+            report_as: None,
+            single_task: None,
             scope: Vec::new(),
         };
         assert!(wakes(&steps(&site, &pending(), T0))[0].starts_with("[shift] end:"));

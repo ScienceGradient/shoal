@@ -210,3 +210,11 @@ Built on [CC Switch](https://github.com/farion1231/cc-switch) (MIT). Thank you.
 ## License
 
 MIT. See [LICENSE](../LICENSE) and [NOTICE](../NOTICE).
+
+### Reviewing a Shoal order
+
+Under Shifts, choose work from Shoal. Paste a task URL or enter `owner/repository#number`, or leave it empty and describe the work. The default is one task. A continuing order looks for more matching tasks under the same budget. You can open an order from the site or import its JSON draft. Both routes require local confirmation.
+
+A token limit applies across the shift, including its lead and helpers. The scheduler reserves estimated usage for work in progress and closing the shift. A small allowance may be insufficient to start. A plan-window allowance expires with that window. In-flight calls can finish and usage can arrive late.
+
+The optional account status control shares the order ID, state, cumulative token usage and token limit with the paired agent’s operator. A stop request takes effect when the local scheduler receives it. The last report time stays visible when the computer is unreachable.

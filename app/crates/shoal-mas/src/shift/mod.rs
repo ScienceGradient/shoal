@@ -83,6 +83,12 @@ pub enum Source {
         site: String,
         #[serde(default)]
         scope: Vec<String>,
+        #[serde(default)]
+        first: Option<String>,
+        #[serde(default, rename = "singleTask")]
+        single_task: Option<bool>,
+        #[serde(default, rename = "reportAs")]
+        report_as: Option<String>,
     },
 }
 
@@ -230,6 +236,8 @@ pub struct Batch {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
+    #[serde(default)]
+    pub expires_at: Option<i64>,
     pub client: String,
     pub window: String,
     pub up_to: f64,
