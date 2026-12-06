@@ -1772,14 +1772,30 @@ fn finish(shift: &mut Shift, now: i64) {
 }
 
 /// The local opt-in selects a single account on the paired site. Only counters and state leave the machine.
-pub async fn report_remote(
-    starter: &dyn Starter,
-    terminals: &Terminals,
-    finished: &mut Option<String>,
-) {
-    let Some(s) = tokio::task::spawn_blocking(current).await.ok().flatten() else {
+pub async fn report_remote(starter: &dyn Starter, terminals: &Terminals) {
+    let Ok(shifts) = tokio::task::spawn_blocking(all).await else {
         return;
     };
+    // An offline finish must still be acknowledged after a restart or after the next order begins.
+    for s in shifts {
+        if !matches!(
+            s.source,
+            Source::Shoal {
+                report_as: Some(_),
+                ..
+            }
+        ) {
+            continue;
+        }
+        let receipt = places(&s.id).dir.join("web-receipt-sent");
+        if s.state == State::Ended && receipt.is_file() {
+            continue;
+        }
+        report_one(starter, terminals, &s, &receipt).await;
+    }
+}
+
+async fn report_one(starter: &dyn Starter, terminals: &Terminals, s: &Shift, receipt: &Path) {
     let Source::Shoal {
         site,
         report_as: Some(login),
@@ -1788,9 +1804,6 @@ pub async fn report_remote(
     else {
         return;
     };
-    if finished.as_ref() == Some(&s.id) {
-        return;
-    }
     let home = home();
     let link = shoal_link::link::load(&home, std::env::var("SHOAL_SITE").ok().as_deref());
     if site != &link.site
@@ -1821,7 +1834,7 @@ pub async fn report_remote(
         .await
     {
         if s.state == State::Ended {
-            *finished = Some(s.id);
+            let _ = std::fs::write(receipt, []);
         } else if reply["stop"] == true && s.track.stop.is_none() {
             let _ = end(starter, terminals, &s.id).await;
         }

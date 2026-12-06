@@ -698,13 +698,11 @@ where
         tokio::spawn(async move {
             let mut timer = tokio::time::interval(std::time::Duration::from_secs(15));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut finished = None;
             loop {
                 timer.tick().await;
                 crate::shift::run::report_remote(
                     remote_starter.as_ref(),
                     (*remote_terminals).as_ref(),
-                    &mut finished,
                 )
                 .await;
             }
