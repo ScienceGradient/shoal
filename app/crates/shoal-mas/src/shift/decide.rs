@@ -245,6 +245,34 @@ fn limit(w: &super::WindowNow) -> f64 {
 
 /// The budget's own limits: a window that was read reached where it stops the shift, or the minutes or the tokens
 /// are used.
+/// How long it has run, ms: what the record keeps (`Track::ran_ms`) and the run in progress, if one is. A wait for
+/// the person's OK, a pause and a wait to start again do not count.
+pub fn ran_ms(shift: &Shift, now: i64) -> u64 {
+    shift.track.ran_ms
+        + shift
+            .track
+            .run_from
+            .map_or(0, |from| now.saturating_sub(from).max(0) as u64)
+}
+
+/// Whether the shift's clock runs in this state: it plans or works, once it really started (an order for later that
+/// is planned ahead, before its trigger, does not).
+pub fn clock_runs(shift: &Shift) -> bool {
+    matches!(shift.state, State::Planning | State::Running) && shift.track.trigger.is_some()
+}
+
+/// The minutes it has left; none without a limit.
+pub fn minutes_left(shift: &Shift, now: i64) -> Option<u64> {
+    (shift.budget.minutes > 0)
+        .then(|| (shift.budget.minutes * 60_000).saturating_sub(ran_ms(shift, now)) / 60_000)
+}
+
+/// Whether a budget's reason can never pass by waiting: its minutes or its tokens are used, or what is left of them
+/// covers no more session. (A window resets, so a shift that waits on one may start again.)
+pub fn final_reason(why: &Why) -> bool {
+    matches!(why.code.as_str(), "budget-minutes" | "budget-tokens")
+}
+
 pub fn used_up(shift: &Shift, now: i64) -> Option<Why> {
     let (budget, spent) = (&shift.budget, &shift.spent);
     for w in spent.windows.iter().filter(|w| w.read_at.is_some()) {
@@ -262,7 +290,7 @@ pub fn used_up(shift: &Shift, now: i64) -> Option<Why> {
             ));
         }
     }
-    let elapsed = now.saturating_sub(shift.started_at).max(0) as u64;
+    let elapsed = ran_ms(shift, now);
     if budget.minutes > 0 && elapsed >= budget.minutes * 60_000 {
         return Some(Why::new(
             "budget-minutes",
@@ -334,7 +362,7 @@ pub fn over(shift: &Shift, now: i64) -> Option<Why> {
             ),
         ));
     }
-    let elapsed = now.saturating_sub(shift.started_at).max(0) as u64;
+    let elapsed = ran_ms(shift, now);
     if budget.minutes > 0 && elapsed + each_ms > budget.minutes * 60_000 {
         return Some(Why::new(
             "budget-minutes",
@@ -376,7 +404,8 @@ pub fn rate_of(shift: &Shift, w: &super::WindowNow) -> Option<f64> {
         .sessions
         .iter()
         .any(|s| s.role != Role::Keeper && !s.live() && s.terminal.is_some());
-    if finished && shift.spent.tokens > 0 && w.read_at.is_some() && w.now > w.from {
+    // a window that reset during the shift: its movement no longer measures what the shift spent
+    if finished && !w.reset && shift.spent.tokens > 0 && w.read_at.is_some() && w.now > w.from {
         return Some((w.now - w.from) / shift.spent.tokens as f64);
     }
     shift
@@ -552,10 +581,10 @@ pub fn rules(shift: &Shift, zh: bool) -> Vec<String> {
 }
 
 /// The shift in the tray's line. `night_end`: when the night it may run in next ends, ms.
-pub fn tray(shift: &Shift, night_end: Option<i64>) -> super::Tray {
+pub fn tray(shift: &Shift, night_end: Option<i64>, now: i64) -> super::Tray {
     let w = tightest(shift);
     let round = |x: f64| (x * 10.0).round() / 10.0;
-    let stops_at = stops_at(shift, night_end);
+    let stops_at = stops_at(shift, night_end, now);
     super::Tray {
         id: shift.id.clone(),
         state: shift.state,
@@ -715,10 +744,12 @@ pub fn not_started(cause: &Why) -> Why {
 
 /// When the shift stops by the clock: its minutes from when it started running, and the night's end (`night_end`) for
 /// a shift the night started; the earlier of the two.
-pub fn stops_at(shift: &Shift, night_end: Option<i64>) -> Option<i64> {
-    let running = shift.track.begun && shift.track.trigger.is_some();
-    let by_minutes = (shift.budget.minutes > 0 && running)
-        .then(|| shift.started_at + shift.budget.minutes as i64 * 60_000);
+pub fn stops_at(shift: &Shift, night_end: Option<i64>, now: i64) -> Option<i64> {
+    if !clock_runs(shift) {
+        return None;
+    }
+    let by_minutes = (shift.budget.minutes > 0)
+        .then(|| now + (shift.budget.minutes * 60_000).saturating_sub(ran_ms(shift, now)) as i64);
     let by_night = night_end.filter(|_| shift.track.trigger == Some(Trigger::Night));
     match (by_minutes, by_night) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -728,7 +759,7 @@ pub fn stops_at(shift: &Shift, night_end: Option<i64>) -> Option<i64> {
 
 /// The clients a session may start in now: the shift's, but one with a watched window that was never read (none is
 /// known to be left of it, which is not the same as none being used).
-pub fn usable(shift: &Shift) -> Vec<&String> {
+pub fn usable(shift: &Shift, now: i64) -> Vec<&String> {
     shift
         .budget
         .clients
@@ -738,19 +769,34 @@ pub fn usable(shift: &Shift) -> Vec<&String> {
                 .spent
                 .windows
                 .iter()
-                .any(|w| w.client == **c && w.read_at.is_none())
+                .any(|w| w.client == **c && !fresh(w, now))
         })
         .collect()
 }
 
+/// A reading older than this is as good as none: a window it no longer shows could be spent.
+pub const STALE_MS: i64 = 15 * 60_000;
+
+/// Whether a window's reading is recent enough to start a session on.
+pub fn fresh(w: &super::WindowNow, now: i64) -> bool {
+    w.read_at.is_some_and(|at| now - at < STALE_MS)
+}
+
 /// Why no session starts on some client, while one of its watched windows has no reading.
-pub fn unread(shift: &Shift) -> Option<Why> {
-    let w = shift.spent.windows.iter().find(|w| w.read_at.is_none())?;
+pub fn unread(shift: &Shift, now: i64) -> Option<Why> {
+    let w = shift.spent.windows.iter().find(|w| !fresh(w, now))?;
+    // a reading that stopped coming is said as such (`stale`), beside one that never came
+    let stale = w.read_at.is_some();
+    let what = if stale {
+        "no recent reading of"
+    } else {
+        "no reading yet of"
+    };
     Some(Why::new(
         "no-reading",
-        json!({ "client": w.client, "window": w.window }),
+        json!({ "client": w.client, "window": w.window, "stale": stale }),
         format!(
-            "no reading yet of {}'s {} window: no session starts in {} until there is one",
+            "{what} {}'s {} window: no session starts in {} until there is one",
             w.client, w.window, w.client
         ),
     ))
@@ -874,7 +920,7 @@ pub fn steps(shift: &Shift, board: &Board, now: i64) -> Vec<Step> {
     let keeper_free = matches!(shift.keeper.state, KeeperState::Idle | KeeperState::Off);
     let own = shift.source.own();
     let has_check = shift.source.check().is_some() && board.checks;
-    let usable = usable(shift);
+    let usable = usable(shift, now);
 
     // The sessions whose part is over: closed, with a stuck line when they left nothing behind
     let mut closing: Vec<&Session> = Vec::new();
@@ -1292,7 +1338,10 @@ pub fn steps(shift: &Shift, board: &Board, now: i64) -> Vec<Step> {
                 .iter()
                 .rev()
                 .find(|l| l.line.starts_with("[shift] end"));
-            if keeper_free && end_line.is_none_or(|l| l.sent) {
+            // its turn on the end line is over; or the line has waited past `END_WAIT` (a lead that cannot be started,
+            // a terminal that never says its turn is over): it ends without the receipt
+            let waited = end_line.is_some_and(|l| now - l.at >= END_WAIT_MS);
+            if (keeper_free && end_line.is_none_or(|l| l.sent)) || waited {
                 out.push(Step::End);
             }
         }
@@ -1313,6 +1362,12 @@ pub fn part_over(s: &Session, now: i64) -> bool {
 fn always_typed(line: &str) -> bool {
     line.starts_with("[person]") || line.starts_with("[shift] end")
 }
+
+/// How long a shift waits for the lead's turn on its end line before it ends without one.
+pub const END_WAIT_MS: i64 = 10 * 60_000;
+
+/// What the person typed into the lead's terminal and has not sent holds the lines this long after their last key.
+pub const HOLD_MS: i64 = 3 * 60_000;
 
 /// Remembered once the end line is queued.
 pub const END: &str = "end";
@@ -1374,8 +1429,11 @@ pub fn next_line(shift: &Shift, typed_at: Option<i64>, now: i64) -> Option<usize
         return None;
     }
     // the person typed into it since its turn ended and has not sent it: no line goes into the middle of their words
+    // (for `HOLD_MS` after their last key: an unsent key left behind does not hold the lines, the end's among them,
+    // for as long as the terminal lives)
     if shift.keeper.state == KeeperState::Idle
-        && typed_at.is_some_and(|at| at > shift.track.turn_at.unwrap_or(i64::MIN))
+        && typed_at
+            .is_some_and(|at| at > shift.track.turn_at.unwrap_or(i64::MIN) && now - at < HOLD_MS)
     {
         return None;
     }
@@ -1425,6 +1483,7 @@ mod tests {
             why_code: None,
             why_args: Default::default(),
             stops_at: None,
+            minutes_left: None,
             started_at: T0,
             ended_at: None,
             spent: Spent::default(),
@@ -1439,7 +1498,12 @@ mod tests {
             receipt: None,
             batch: Default::default(),
             rules: Vec::new(),
-            track: Track::default(),
+            // started now, and running since T0: its clock runs
+            track: Track {
+                trigger: Some(Trigger::Now),
+                run_from: Some(T0),
+                ..Track::default()
+            },
         }
     }
 
@@ -1631,6 +1695,7 @@ mod tests {
             keep: 30.0,
             resets_at: None,
             read_at: Some(T0),
+            reset: false,
         }];
         assert_eq!(used_up(&s, T0), None, "59 is under both 60 and 100 − 30");
         // (`over` stops it already: one more session at the prior's 4 points would pass 60)
@@ -1711,6 +1776,7 @@ mod tests {
             keep: 0.0,
             resets_at: None,
             read_at: Some(T0),
+            reset: false,
         }];
         assert_eq!(over(&w, T0), None);
         w.spent.windows[0].now = 50.0;
@@ -1729,6 +1795,7 @@ mod tests {
             keep: 0.0,
             resets_at: None,
             read_at: Some(T0),
+            reset: false,
         }];
         // no evidence: 4 points for a session and 4 for the closing turn are guessed, and 62 is past 60
         assert!(over(&s, T0).is_some());
@@ -1997,7 +2064,8 @@ mod tests {
         s.budget.minutes = 40;
         s.track.begun = true;
         // planned but not running yet: no clock
-        assert_eq!(tray(&s, None).stops_at, None);
+        s.track.trigger = None;
+        assert_eq!(tray(&s, None, T0).stops_at, None);
         s.track.trigger = Some(Trigger::Now);
         s.spent.windows = vec![WindowNow {
             client: "claude".into(),
@@ -2012,7 +2080,7 @@ mod tests {
         s.track
             .sessions
             .push(session(Role::Worker, 1, Now::Working));
-        let t = tray(&s, None);
+        let t = tray(&s, None, T0);
         assert_eq!(
             (t.used_share, t.given_share, t.helpers, t.stops_at),
             (Some(12.5), Some(40.0), 1, Some(T0 + 40 * 60_000))
@@ -2022,10 +2090,13 @@ mod tests {
             to: "08:00".into(),
         });
         // the night's end stops only a shift the night started
-        assert_eq!(tray(&s, Some(T0 + 60_000)).stops_at, Some(T0 + 40 * 60_000));
+        assert_eq!(
+            tray(&s, Some(T0 + 60_000), T0).stops_at,
+            Some(T0 + 40 * 60_000)
+        );
         s.track.trigger = Some(Trigger::Night);
-        assert_eq!(tray(&s, Some(T0 + 60_000)).stops_at, Some(T0 + 60_000));
-        assert_eq!(stops_at(&s, Some(T0 + 60_000)), Some(T0 + 60_000));
+        assert_eq!(tray(&s, Some(T0 + 60_000), T0).stops_at, Some(T0 + 60_000));
+        assert_eq!(stops_at(&s, Some(T0 + 60_000), T0), Some(T0 + 60_000));
     }
 
     #[test]
@@ -2059,7 +2130,7 @@ mod tests {
         assert_eq!(not_started(&w).code, "over-budget");
         assert_eq!(not_started(&w).args["cause"], json!("budget-window"));
         s.spent.windows[0].read_at = None;
-        assert_eq!(unread(&s).unwrap().code, "no-reading");
+        assert_eq!(unread(&s, T0).unwrap().code, "no-reading");
 
         let idle = When {
             now: false,
@@ -2519,6 +2590,7 @@ mod tests {
             keep: 0.0,
             resets_at: None,
             read_at: Some(T0),
+            reset: false,
         }];
         assert_eq!(over(&w, T0), None);
         w.spent.windows[0].now = 53.0;
@@ -2541,10 +2613,10 @@ mod tests {
                 .any(|s| matches!(s, Step::Start(_) | Step::Stop(_))),
             "{out:?}"
         );
-        assert!(unread(&s).unwrap().text.contains("claude's five_hour"));
+        assert!(unread(&s, T0).unwrap().text.contains("claude's five_hour"));
         s.spent.windows[0].read_at = Some(T0);
         assert!(steps(&s, &b, T0).contains(&Step::Start(key(1))));
-        assert_eq!(unread(&s), None);
+        assert_eq!(unread(&s, T0), None);
     }
 
     #[test]
@@ -2659,6 +2731,113 @@ mod tests {
         assert!(unheard(Some(T0), Some(T0 - 1), T0 + 60_000));
         assert!(!unheard(Some(T0), Some(T0 + 1), T0 + 120_000));
         assert!(!unheard(None, None, T0));
+    }
+
+    #[test]
+    fn a_reading_that_stopped_coming_counts_as_none() {
+        let mut s = shift(Review::Keeper);
+        s.spent.windows = vec![WindowNow {
+            client: "claude".into(),
+            window: "five_hour".into(),
+            up_to: 60.0,
+            read_at: Some(T0 - 16 * 60_000),
+            ..WindowNow::default()
+        }];
+        assert!(usable(&s, T0).is_empty());
+        let why = unread(&s, T0).unwrap();
+        assert_eq!(
+            (why.code.as_str(), &why.args["stale"]),
+            ("no-reading", &json!(true))
+        );
+        assert!(
+            why.text
+                .starts_with("no recent reading of claude's five_hour window"),
+            "{}",
+            why.text
+        );
+        assert!(!steps(&s, &board(vec![task(1)]), T0)
+            .iter()
+            .any(|s| matches!(s, Step::Start(_))));
+        s.spent.windows[0].read_at = Some(T0 - 5 * 60_000);
+        assert_eq!(usable(&s, T0).len(), 1);
+        assert!(steps(&s, &board(vec![task(1)]), T0).contains(&Step::Start(key(1))));
+    }
+
+    #[test]
+    fn the_clock_runs_only_while_it_plans_or_works() {
+        let mut s = shift(Review::Keeper);
+        s.budget.minutes = 30;
+        // planned in 2 minutes, then waited 25 for the OK: 28 minutes are left, and no clock time is said
+        s.state = State::Confirm;
+        s.track.run_from = None;
+        s.track.ran_ms = 2 * 60_000;
+        assert!(!clock_runs(&s));
+        assert_eq!(minutes_left(&s, T0 + 25 * 60_000), Some(28));
+        assert_eq!(stops_at(&s, None, T0 + 25 * 60_000), None);
+        assert_eq!(used_up(&s, T0 + 25 * 60_000), None);
+        // running again since T0: one more minute run, 27 left, said as a time
+        s.state = State::Running;
+        s.track.run_from = Some(T0);
+        assert_eq!(ran_ms(&s, T0 + 60_000), 3 * 60_000);
+        assert_eq!(
+            stops_at(&s, None, T0 + 60_000),
+            Some(T0 + 60_000 + 27 * 60_000)
+        );
+        for state in [State::Paused, State::Armed, State::Confirm] {
+            s.state = state;
+            assert!(!clock_runs(&s), "{state:?}");
+        }
+        // what decides whether it may wait: a window resets; minutes and tokens do not
+        let minutes = Why::new("budget-minutes", json!({}), "");
+        let window = Why::new("budget-window", json!({}), "");
+        assert!(final_reason(&minutes) && !final_reason(&window));
+    }
+
+    #[test]
+    fn an_unsent_key_holds_the_lines_a_few_minutes_not_for_ever() {
+        let mut s = shift(Review::Keeper);
+        s.log.push(line("[shift] end: ended by you. …", false));
+        // its turn ended an hour ago; the person left a key in its input since
+        s.track.turn_at = Some(T0 - 60 * 60_000);
+        assert_eq!(next_line(&s, Some(T0 - 2 * 60_000), T0), None);
+        assert_eq!(next_line(&s, Some(T0 - 4 * 60_000), T0), Some(1));
+    }
+
+    #[test]
+    fn after_a_window_resets_its_own_movement_is_not_the_rate() {
+        let mut s = shift(Review::Keeper);
+        s.track.sessions.push(ended(Role::Worker, 1, 100_000, 5));
+        s.spent.tokens = 100_000;
+        s.spent.windows = vec![WindowNow {
+            client: "claude".into(),
+            window: "five_hour".into(),
+            from: 2.0,
+            now: 4.0,
+            up_to: 90.0,
+            read_at: Some(T0),
+            ..WindowNow::default()
+        }];
+        assert_eq!(rate_of(&s, &s.spent.windows[0]), Some(2e-5));
+        // it reset during the shift: 2 points over all of the shift's tokens would be far too few
+        s.spent.windows[0].reset = true;
+        assert_eq!(rate_of(&s, &s.spent.windows[0]), None);
+        s.track.rates.insert("claude/five_hour".into(), 1e-4);
+        assert_eq!(rate_of(&s, &s.spent.windows[0]), Some(1e-4));
+    }
+
+    #[test]
+    fn an_end_line_nobody_takes_up_ends_the_shift_after_a_while() {
+        let mut s = shift(Review::Keeper);
+        s.track.stop = Some("ended by you".into());
+        s.track.done.insert(END.into());
+        s.keeper.state = KeeperState::Off;
+        s.log.push(Line {
+            at: T0,
+            line: "[shift] end: ended by you. …".into(),
+            sent: false,
+        });
+        assert!(!steps(&s, &board(vec![]), T0 + 9 * 60_000).contains(&Step::End));
+        assert!(steps(&s, &board(vec![]), T0 + END_WAIT_MS).contains(&Step::End));
     }
 
     #[test]

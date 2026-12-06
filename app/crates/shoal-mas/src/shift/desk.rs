@@ -241,6 +241,7 @@ mod tests {
             why_code: None,
             why_args: Default::default(),
             stops_at: None,
+            minutes_left: None,
             started_at: T0,
             ended_at: None,
             spent: Spent {
@@ -255,6 +256,7 @@ mod tests {
                     keep: 40.0,
                     resets_at: Some(T0 + 150 * 60_000),
                     read_at: Some(T0),
+                    reset: false,
                 }],
                 ..Spent::default()
             },

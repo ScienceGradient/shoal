@@ -325,10 +325,12 @@ pub fn site_task(
             status["state"].as_str().and_then(check_of)
         };
         p.checks = check_names(&status["statuses"]);
+        // one who may judge it decides, whoever wrote after them; another's review is shown only while none of
+        // theirs is there
         let author = p.by.clone();
-        p.verdict = last_verdict(reviews, |by| {
-            (by != author).then(|| judges.iter().any(|j| j == by))
-        });
+        let judge = |by: &str| judges.iter().any(|j| j == by);
+        p.verdict = last_verdict(reviews, |by| judge(by).then_some(true))
+            .or_else(|| last_verdict(reviews, |by| (by != author && !judge(by)).then_some(false)));
         p
     });
     Task {
@@ -348,13 +350,60 @@ pub fn site_task(
 }
 
 /// The picks as the site has them now. `branches` are the branches the shift's workers are on, by task; `ours` the
-/// person's agents. Any read that fails fails the board: the last one stands until the next.
+/// person's agents; `previous` the board read before. A pick that cannot be read now (gone, not this person's to read,
+/// the site down) does not fail the board: it stays as it was last read, or, never read, is put on it as held, so that
+/// nothing starts on it.
 pub async fn read_site(
     client: &shoal_link::site::Client,
     picks: &[Chosen],
     branches: &[(Key, String)],
     ours: &[String],
-) -> Result<Board, String> {
+    previous: Option<&Board>,
+) -> Board {
+    let mut tasks = Vec::new();
+    for chosen in picks {
+        let task = match read_pick(client, chosen, branches, ours).await {
+            Ok(task) => task,
+            Err(e) => {
+                log::warn!("the shift's pick {}#{}: {e}", chosen.key.0, chosen.key.1);
+                unreadable(chosen, previous)
+            }
+        };
+        tasks.push(task);
+    }
+    Board {
+        tasks,
+        closed: Default::default(),
+        checks: false,
+    }
+}
+
+/// A pick the site did not answer for: as the last board had it, else held, under its own name.
+fn unreadable(chosen: &Chosen, previous: Option<&Board>) -> Task {
+    if let Some(last) = previous.and_then(|b| b.task(&chosen.key)) {
+        return last.clone();
+    }
+    let (repo, n) = &chosen.key;
+    Task {
+        repo: repo.clone(),
+        n: *n,
+        title: format!("{repo}#{n}"),
+        open: true,
+        held: true,
+        review: Some(Review::Site),
+        size: chosen.size.clone(),
+        plain: chosen.plain.clone(),
+        ..Task::default()
+    }
+}
+
+/// One pick as the site has it now: its issue, its worker's pull request, and who may judge it.
+async fn read_pick(
+    client: &shoal_link::site::Client,
+    chosen: &Chosen,
+    branches: &[(Key, String)],
+    ours: &[String],
+) -> Result<Task, String> {
     let get = |path: String, query: Vec<(&'static str, String)>| async move {
         let query: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
         client
@@ -362,104 +411,95 @@ pub async fn read_site(
             .await
             .map_err(|e| format!("{path}: {e}"))
     };
-    let mut tasks = Vec::new();
-    for chosen in picks {
-        let (key, size) = (&chosen.key, &chosen.size);
-        let (repo, n) = key;
-        let issue = get(format!("/api/repos/{repo}/issues/{n}"), Vec::new()).await?;
-        let branch = branches
-            .iter()
-            .rev()
-            .find(|(k, _)| k == key)
-            .map(|(_, b)| b);
-        let mut pull = None;
-        if let Some(branch) = branch {
-            let owner = repo.split('/').next().unwrap_or_default();
-            let listed = get(
-                format!("/api/repos/{repo}/pulls"),
-                vec![
-                    ("state", "all".into()),
-                    ("per_page", "100".into()),
-                    ("head", format!("{owner}:{branch}")),
-                ],
-            )
-            .await?;
-            let number = listed
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| p["head"]["ref"].as_str() == Some(branch.as_str()))
-                .filter_map(|p| Some((p["state"] == "open", p["number"].as_u64()?)))
-                .max()
-                .map(|(_, n)| n);
-            if let Some(p) = number {
-                let detail = get(format!("/api/repos/{repo}/pulls/{p}"), Vec::new()).await?;
-                let sha = detail["head"]["sha"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-                let status = if sha.chars().all(|c| c.is_ascii_hexdigit()) && !sha.is_empty() {
-                    get(
-                        format!("/api/repos/{repo}/commits/{sha}/status"),
-                        Vec::new(),
-                    )
-                    .await?
-                } else {
-                    Value::Null
-                };
-                let reviews =
-                    get(format!("/api/repos/{repo}/pulls/{p}/reviews"), Vec::new()).await?;
-                pull = Some((detail, status, reviews));
-            }
+    let (key, size) = (&chosen.key, &chosen.size);
+    let (repo, n) = key;
+    let issue = get(format!("/api/repos/{repo}/issues/{n}"), Vec::new()).await?;
+    let branch = branches
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, b)| b);
+    let mut pull = None;
+    if let Some(branch) = branch {
+        let owner = repo.split('/').next().unwrap_or_default();
+        let listed = get(
+            format!("/api/repos/{repo}/pulls"),
+            vec![
+                ("state", "all".into()),
+                ("per_page", "100".into()),
+                ("head", format!("{owner}:{branch}")),
+            ],
+        )
+        .await?;
+        let number = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["head"]["ref"].as_str() == Some(branch.as_str()))
+            .filter_map(|p| Some((p["state"] == "open", p["number"].as_u64()?)))
+            .max()
+            .map(|(_, n)| n);
+        if let Some(p) = number {
+            let detail = get(format!("/api/repos/{repo}/pulls/{p}"), Vec::new()).await?;
+            let sha = detail["head"]["sha"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let status = if sha.chars().all(|c| c.is_ascii_hexdigit()) && !sha.is_empty() {
+                get(
+                    format!("/api/repos/{repo}/commits/{sha}/status"),
+                    Vec::new(),
+                )
+                .await?
+            } else {
+                Value::Null
+            };
+            let reviews = get(format!("/api/repos/{repo}/pulls/{p}/reviews"), Vec::new()).await?;
+            pull = Some((detail, status, reviews));
         }
-        // who may judge it: the project's maintainers as the site names them, and an agent one of them keeps; a site
-        // that names none leaves every review on the board alone
-        let mut judges: Vec<String> = Vec::new();
-        if let Some((_, _, reviews)) = &pull {
-            let project = get(format!("/api/repos/{repo}"), Vec::new()).await?;
-            let maintainers: Vec<String> = project["maintainers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| m.as_str().or_else(|| m["login"].as_str()))
-                .map(str::to_string)
-                .collect();
-            for r in reviews.as_array().into_iter().flatten() {
-                let Some(by) = r["user"]["login"].as_str() else {
-                    continue;
-                };
-                if maintainers.iter().any(|m| m == by) {
+    }
+    // who may judge it: the project's maintainers as the site names them, and an agent one of them keeps; a site
+    // that names none leaves every review on the board alone
+    let mut judges: Vec<String> = Vec::new();
+    if let Some((_, _, reviews)) = &pull {
+        let project = get(format!("/api/repos/{repo}"), Vec::new()).await?;
+        let maintainers: Vec<String> = project["maintainers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.as_str().or_else(|| m["login"].as_str()))
+            .map(str::to_string)
+            .collect();
+        for r in reviews.as_array().into_iter().flatten() {
+            let Some(by) = r["user"]["login"].as_str() else {
+                continue;
+            };
+            if maintainers.iter().any(|m| m == by) {
+                judges.push(by.to_string());
+            } else if r["user"]["type"] == "Agent"
+                && !maintainers.is_empty()
+                && by
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            {
+                let agent = get(format!("/api/users/{by}"), Vec::new()).await?;
+                let operator = agent["operator"].as_str().unwrap_or_default();
+                if maintainers.iter().any(|m| m == operator) {
                     judges.push(by.to_string());
-                } else if r["user"]["type"] == "Agent"
-                    && !maintainers.is_empty()
-                    && by
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-                {
-                    let agent = get(format!("/api/users/{by}"), Vec::new()).await?;
-                    let operator = agent["operator"].as_str().unwrap_or_default();
-                    if maintainers.iter().any(|m| m == operator) {
-                        judges.push(by.to_string());
-                    }
                 }
             }
         }
-        let mut task = site_task(
-            key,
-            size.clone(),
-            &issue,
-            pull.as_ref().map(|(d, s, r)| (d, s, r)),
-            &judges,
-            ours,
-        );
-        task.plain = chosen.plain.clone();
-        tasks.push(task);
     }
-    Ok(Board {
-        tasks,
-        closed: Default::default(),
-        checks: false,
-    })
+    let mut task = site_task(
+        key,
+        size.clone(),
+        &issue,
+        pull.as_ref().map(|(d, s, r)| (d, s, r)),
+        &judges,
+        ours,
+    );
+    task.plain = chosen.plain.clone();
+    Ok(task)
 }
 
 /// A verdict in one line: its word, and what follows it.
@@ -495,6 +535,7 @@ pub fn items(
     board: &Board,
     finished: &[(Option<String>, Spend)],
     zh: bool,
+    now: i64,
 ) -> Vec<Item> {
     let done = |k: &str| shift.track.done.contains(k);
     let rate = decide::tightest(shift).and_then(|w| decide::rate_of(shift, w));
@@ -531,7 +572,7 @@ pub fn items(
                 _ if tries > 0 => ItemState::Stuck,
                 _ if blocked => ItemState::Blocked,
                 // no client to start it in: a watched window has no reading (the shift's `why` says which)
-                _ if decide::usable(shift).is_empty() => ItemState::Blocked,
+                _ if decide::usable(shift, now).is_empty() => ItemState::Blocked,
                 _ => ItemState::Ready,
             };
             let spent = (!sessions.is_empty()).then(|| {
@@ -761,6 +802,81 @@ mod tests {
     }
 
     #[test]
+    fn a_maintainer_s_verdict_is_not_masked_by_anyone_else_s_later_review() {
+        let key = ("shoal/orbit".to_string(), 7);
+        let issue = json!({ "title": "Faster orbit", "state": "open" });
+        let detail = json!({ "number": 31, "state": "open", "merged": false, "head": { "ref": "b", "sha": "f00" }, "user": { "login": "ada-claude" } });
+        let status = json!({ "state": "success", "total_count": 1 });
+        let reviews = json!([
+            { "id": 4, "user": { "login": "orbit-keeper" }, "body": "changes needed\nthe test times out" },
+            { "id": 5, "user": { "login": "stranger" }, "body": "ready, looks fine to me" },
+        ]);
+        let judges = ["orbit-keeper".to_string()];
+        let ours = ["ada-claude".to_string()];
+        let t = site_task(
+            &key,
+            None,
+            &issue,
+            Some((&detail, &status, &reviews)),
+            &judges,
+            &ours,
+        );
+        let v = t.pull.unwrap().verdict.unwrap();
+        assert_eq!(
+            (v.by.as_str(), v.word, v.judged),
+            ("orbit-keeper", Verdict::Changes, true)
+        );
+        // with no review of a maintainer's, another's is shown, and judges nothing
+        let others = json!([{ "id": 5, "user": { "login": "stranger" }, "body": "ready" }]);
+        let t = site_task(
+            &key,
+            None,
+            &issue,
+            Some((&detail, &status, &others)),
+            &judges,
+            &ours,
+        );
+        let v = t.pull.unwrap().verdict.unwrap();
+        assert_eq!((v.by.as_str(), v.judged), ("stranger", false));
+    }
+
+    #[tokio::test]
+    async fn a_pick_the_site_does_not_answer_for_stays_as_it_was_or_is_held() {
+        // nothing listens there: every read fails
+        let client =
+            shoal_link::site::Client::new(reqwest::Client::new(), "http://127.0.0.1:9", None);
+        let picks = vec![
+            Chosen {
+                key: ("shoal/orbit".into(), 7),
+                size: None,
+                plain: None,
+            },
+            Chosen {
+                key: ("shoal/tsp".into(), 3),
+                size: Some("s".into()),
+                plain: Some("把旅行商的两个启发式跑在同一组数据上".into()),
+            },
+        ];
+        let previous = Board {
+            tasks: vec![Task {
+                repo: "shoal/orbit".into(),
+                n: 7,
+                title: "Faster orbit".into(),
+                open: true,
+                ..Task::default()
+            }],
+            ..Board::default()
+        };
+        let board = read_site(&client, &picks, &[], &[], Some(&previous)).await;
+        assert_eq!(board.tasks.len(), 2, "the board is there, both picks on it");
+        assert_eq!(board.tasks[0].title, "Faster orbit", "as last read");
+        let held = &board.tasks[1];
+        assert!(held.open && held.held, "never read: nothing starts on it");
+        assert_eq!(held.title, "shoal/tsp#3");
+        assert_eq!(held.size.as_deref(), Some("s"));
+    }
+
+    #[test]
     fn a_task_from_shoal_is_judged_on_the_site() {
         let key = ("shoal/orbit".to_string(), 7);
         let issue = json!({ "title": "Faster orbit", "state": "open", "html_url": "https://shoal.club/shoal/orbit/issues/7", "body": "…" });
@@ -846,6 +962,7 @@ mod tests {
             why_code: None,
             why_args: Default::default(),
             stops_at: None,
+            minutes_left: None,
             started_at: 0,
             ended_at: None,
             spent: Spent::default(),
@@ -938,7 +1055,7 @@ mod tests {
                 merged: Some(20),
             },
         );
-        let items = items(&shift, &board, &[], false);
+        let items = items(&shift, &board, &[], false, 0);
         let states: Vec<ItemState> = items.iter().map(|i| i.state).collect();
         assert_eq!(
             states,
@@ -972,7 +1089,7 @@ mod tests {
             .track
             .plain
             .insert("ada/tidy#1".into(), "not for an own project".into());
-        assert!(super::items(&shift, &board, &[], false)
+        assert!(super::items(&shift, &board, &[], false, 0)
             .iter()
             .all(|i| i.plain.is_none()));
         // a task from Shoal shows the lead's line, from the record, read or not this beat
@@ -980,7 +1097,7 @@ mod tests {
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };
-        let shown = super::items(&shift, &board, &[], false);
+        let shown = super::items(&shift, &board, &[], false, 0);
         assert_eq!(shown[0].plain.as_deref(), Some("not for an own project"));
         assert_eq!(shown[1].plain, None);
         assert_eq!(items[3].by, None, "its helper has no login in this record");

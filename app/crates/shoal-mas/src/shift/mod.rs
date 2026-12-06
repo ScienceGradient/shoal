@@ -35,9 +35,13 @@ pub struct Shift {
     pub why_code: Option<String>,
     #[serde(default)]
     pub why_args: serde_json::Map<String, serde_json::Value>,
-    /// When it stops by the clock: the earliest of its minutes and, for a shift the night started, the night's end; ms
+    /// When it stops by the clock, ms: while it runs, now plus the minutes it has left (or the night's end, for a shift
+    /// the night started, if sooner); none while it does not run
     #[serde(default)]
     pub stops_at: Option<i64>,
+    /// The minutes it has left, whether or not it runs now; none without a time limit
+    #[serde(default)]
+    pub minutes_left: Option<u64>,
     pub started_at: i64,
     pub ended_at: Option<i64>,
     pub spent: Spent,
@@ -283,9 +287,12 @@ pub struct WindowNow {
     pub up_to: f64,
     pub keep: f64,
     pub resets_at: Option<i64>,
-    /// When it was last read, ms; never read: none is known to be left of it, and no session starts on its client
+    /// When the reading in hand was taken, ms; never read, or read too long ago: no session starts on its client
     #[serde(default)]
     pub read_at: Option<i64>,
+    /// It reset during the shift: how far it moved no longer measures what the shift spent
+    #[serde(default)]
+    pub reset: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -453,6 +460,16 @@ pub struct Track {
     /// The lead's line on each task from Shoal, by `repo#n`: kept for the same reason
     #[serde(default)]
     pub plain: std::collections::BTreeMap<String, String>,
+    /// When the shift began: the board holds the issues opened since then. Set once; the start of its first run (which
+    /// may come hours after the plan, for an order for later) does not move it
+    #[serde(default)]
+    pub since: Option<i64>,
+    /// The ms it has run (planned or worked after a real start), not counting a wait for the OK, a pause or a wait to
+    /// start again; and since when it runs now
+    #[serde(default)]
+    pub ran_ms: u64,
+    #[serde(default)]
+    pub run_from: Option<i64>,
 }
 
 /// When a piece was delivered (its pull request opened) and when it went in, ms.
@@ -475,6 +492,9 @@ pub struct Reading {
     /// Points of it Shoal may use before it resets, by shoal-quota's own rule (the Spare notice's); none is 0
     #[serde(default)]
     pub spare: f64,
+    /// When this reading was taken, ms (a cached one is older than the moment it is asked for)
+    #[serde(default)]
+    pub taken_at: Option<i64>,
 }
 
 /// One session the shift started: whose, for what, in which terminal, and what it used.

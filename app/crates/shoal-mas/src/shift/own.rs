@@ -117,7 +117,19 @@ pub fn take_back(
     branches: &[String],
     message: &str,
 ) -> Result<String, String> {
-    git(folder, env, &["fetch", "-q", url, "refs/heads/main"])?;
+    // not into the person's submodules (`submodule.recurse` would send it there, with no credentials for them)
+    git(
+        folder,
+        env,
+        &[
+            "-c",
+            "fetch.recurseSubmodules=no",
+            "fetch",
+            "-q",
+            url,
+            "refs/heads/main",
+        ],
+    )?;
     let main = git(folder, &[], &["rev-parse", "FETCH_HEAD"])?;
     // a tree made in an index of its own, so the person's is never read or written
     let file = std::env::temp_dir().join(format!(
@@ -330,6 +342,87 @@ mod tests {
         run(&folder, &["switch", "-q", "-c", "shoal/s9"]);
         assert_eq!(back("shoal/s9"), "shoal/s9-2");
         assert_eq!(run(&folder, &["rev-parse", "shoal/s9"]), start);
+    }
+
+    #[test]
+    fn the_work_comes_back_into_a_repository_whose_fetches_recurse_into_submodules() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, sub) = (dir.path().join("tidy"), dir.path().join("sub"));
+        for d in [&folder, &sub] {
+            std::fs::create_dir_all(d).unwrap();
+            run(d, &["init", "-q", "-b", "main"]);
+            std::fs::write(d.join("a.txt"), "a\n").unwrap();
+            run(d, &["add", "-A"]);
+            run(d, &["commit", "-qm", "a"]);
+        }
+        run(
+            &folder,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        run(&folder, &["commit", "-qm", "with a submodule"]);
+        run(&folder, &["config", "submodule.recurse", "true"]);
+        let start = run(&folder, &["rev-parse", "HEAD"]);
+        run(
+            dir.path(),
+            &["init", "-q", "--bare", "-b", "main", "kernel.git"],
+        );
+        let kernel = dir.path().join("kernel.git");
+        run(
+            &folder,
+            &[
+                "push",
+                "-q",
+                "--no-recurse-submodules",
+                kernel.to_str().unwrap(),
+                "HEAD:refs/heads/main",
+            ],
+        );
+        // the shift's work moves the submodule on: fetching it sends git into the submodule, on demand
+        std::fs::write(sub.join("b.txt"), "b\n").unwrap();
+        run(&sub, &["add", "-A"]);
+        run(&sub, &["commit", "-qm", "b"]);
+        let moved = run(&sub, &["rev-parse", "HEAD"]);
+        let clone = dir.path().join("clone");
+        run(
+            dir.path(),
+            &["clone", "-q", kernel.to_str().unwrap(), "clone"],
+        );
+        run(
+            &clone,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{moved},sub"),
+            ],
+        );
+        run(&clone, &["commit", "-qm", "the submodule moves on"]);
+        run(&clone, &["push", "-q", "origin", "main"]);
+        // the person's submodule comes from a remote that wants their own credentials, which the take-back does not
+        // have (here: one that does not answer)
+        run(
+            &folder.join("sub"),
+            &["remote", "set-url", "origin", "http://127.0.0.1:9/sub.git"],
+        );
+        let branch = take_back(
+            &folder,
+            kernel.to_str().unwrap(),
+            &[],
+            &start,
+            "shoal/s1",
+            &[],
+            "back",
+        )
+        .expect("the fetch stays out of the submodule");
+        assert_eq!(branch, "shoal/s1");
     }
 
     #[test]

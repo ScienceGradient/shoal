@@ -31,6 +31,10 @@ static CHECKING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static SITE: Mutex<Option<(String, i64, Board)>> = Mutex::new(None);
 const SITE_EVERY_MS: i64 = 30_000;
 
+/// A running shift asks for a fresh reading of a client whose watched window was read this long ago: before it goes
+/// stale (`decide::STALE_MS`).
+const REFRESH_MS: i64 = 10 * 60_000;
+
 /// How long the project's check may run on a head.
 const CHECK_LIMIT: Duration = Duration::from_secs(20 * 60);
 
@@ -237,6 +241,7 @@ pub async fn start(
         why_code: None,
         why_args: Default::default(),
         stops_at: None,
+        minutes_left: None,
         started_at: now,
         ended_at: None,
         spent: Spent {
@@ -291,13 +296,18 @@ async fn begin(
     for w in shift.spent.windows.iter_mut() {
         let read = starter.quota(&w.client, true).await.unwrap_or_default();
         if let Some(r) = read.iter().find(|r| r.window == w.window) {
-            (w.from, w.now, w.keep, w.resets_at, w.read_at) =
-                (r.used, r.used, r.keep, r.resets_at, Some(now));
+            (w.from, w.now, w.keep, w.resets_at, w.read_at) = (
+                r.used,
+                r.used,
+                r.keep,
+                r.resets_at,
+                Some(r.taken_at.unwrap_or(now)),
+            );
         }
     }
     let b = &shift.budget;
     if b.minutes == 0 && b.tokens == 0 && !shift.spent.windows.iter().any(|w| w.read_at.is_some()) {
-        let unread = decide::unread(&shift);
+        let unread = decide::unread(&shift, now);
         set_why(&mut shift, unread);
         let e = shoal_core::say("shiftNoReading", &[]);
         return Err((shift, e));
@@ -305,6 +315,8 @@ async fn begin(
     shift.started_at = now;
     // what a token has moved each window in this computer's earlier shifts: the estimates' evidence
     shift.track.rates = rates(&all());
+    // the board holds the issues opened from here on: a first run later (an order for later) does not move it
+    shift.track.since.get_or_insert(now);
     // not even the planning turn starts on a budget that is spent, or would be by one session and the closing turn
     if let Some(why) = decide::over(&shift, now) {
         let e = shoal_core::say("shiftOverBudget", &[("why", &why.text)]);
@@ -429,11 +441,12 @@ fn rates(shifts: &[Shift]) -> std::collections::BTreeMap<String, f64> {
         .iter()
         .filter(|s| s.state == State::Ended && s.spent.tokens > 0)
     {
+        // a window that reset during a shift says nothing of what the shift spent
         for w in s
             .spent
             .windows
             .iter()
-            .filter(|w| w.read_at.is_some() && w.now > w.from)
+            .filter(|w| w.read_at.is_some() && !w.reset && w.now > w.from)
         {
             by.entry(format!("{}/{}", w.client, w.window))
                 .or_default()
@@ -467,9 +480,24 @@ async fn change(
     let _one = ONE.lock().await;
     let mut shift = load(id)?;
     f(&mut shift)?;
+    settle(&mut shift, now_ms());
     save(&shift)?;
     starter.shift_changed(&shift);
     Ok(shift)
+}
+
+/// Keeps the shift's clock by its state (`decide::clock_runs`): a run is counted from when it starts to plan or work
+/// after a real start, and what it ran is added to the record when it stops (a wait for the OK, a pause, giving way,
+/// the end).
+fn settle(shift: &mut Shift, now: i64) {
+    match (decide::clock_runs(shift), shift.track.run_from) {
+        (true, None) => shift.track.run_from = Some(now),
+        (false, Some(from)) => {
+            shift.track.ran_ms += now.saturating_sub(from).max(0) as u64;
+            shift.track.run_from = None;
+        }
+        _ => {}
+    }
 }
 
 fn refuse(shift: &Shift) -> String {
@@ -788,14 +816,14 @@ fn path_with(starter: &dyn Starter, bin: &Path) -> String {
     format!("{}:{path}", bin.display())
 }
 
-/// The hosts a sandboxed session reaches besides its client's: the kernel on this computer, and the site for work
-/// from Shoal.
+/// The hosts a sandboxed session reaches besides its client's: the kernel on this computer for an own project; the
+/// site alone for work from Shoal, whose sessions read other people's text there and have no business with this
+/// computer's ports (a local host would also let them bind to them, `Launch::unasked`).
 fn hosts(shift: &Shift) -> Vec<String> {
-    let mut hosts = vec!["127.0.0.1".to_string(), "localhost".to_string()];
-    if let Source::Shoal { site, .. } = &shift.source {
-        hosts.extend(shoal_link::link::site_host(site));
+    match &shift.source {
+        Source::Own { .. } => vec!["127.0.0.1".to_string(), "localhost".to_string()],
+        Source::Shoal { site, .. } => shoal_link::link::site_host(site).into_iter().collect(),
     }
-    hosts
 }
 
 async fn start_in(
@@ -926,9 +954,9 @@ fn next_client(shift: &Shift) -> Result<String, String> {
         .iter()
         .filter(|s| s.role == Role::Worker)
         .count();
-    let usable = decide::usable(shift);
+    let usable = decide::usable(shift, now_ms());
     if usable.is_empty() {
-        return Err(decide::unread(shift).unwrap_or_default().text);
+        return Err(decide::unread(shift, now_ms()).unwrap_or_default().text);
     }
     Ok(usable[started % usable.len()].clone())
 }
@@ -1131,13 +1159,13 @@ async fn start_review(
         .find(|s| s.role == Role::Worker && s.key() == task.key())
         .map(|s| s.client.clone())
         .unwrap_or_default();
-    let usable = decide::usable(shift);
+    let usable = decide::usable(shift, now_ms());
     let client = usable
         .iter()
         .find(|c| ***c != author)
         .or(usable.first())
         .map(|c| c.to_string())
-        .ok_or_else(|| decide::unread(shift).unwrap_or_default().text)?;
+        .ok_or_else(|| decide::unread(shift, now_ms()).unwrap_or_default().text)?;
     let short: String = pull.head.chars().take(7).collect();
     let dir = p.work.join(format!("review-p{}-{short}", pull.number));
     let (forge, login, token) = {
@@ -1486,6 +1514,12 @@ fn run_check(tree: &Path, command: &str, base: &[(String, String)]) -> (bool, St
 
 // ---- the beat ------------------------------------------------------------------------------------------------
 
+/// Since when the board holds the issues it was given: when the shift began (`Track::since`); a record from before
+/// that was kept has its start.
+fn board_since(shift: &Shift) -> i64 {
+    shift.track.since.unwrap_or(shift.started_at)
+}
+
 /// The board now: the kernel's every beat (it is on this computer), the site's every half minute.
 async fn read_board(shift: &Shift) -> Result<Board, String> {
     let mut board = match &shift.source {
@@ -1499,7 +1533,7 @@ async fn read_board(shift: &Shift) -> Result<Board, String> {
                 .collect();
             verifiers.sort();
             verifiers.dedup();
-            let (repo, since) = (repo.clone(), shift.started_at);
+            let (repo, since) = (repo.clone(), board_since(shift));
             blocking(move || {
                 let forge = forge::ensure()?;
                 let keeper = format!("{}-keeper", forge.person);
@@ -1519,11 +1553,13 @@ async fn read_board(shift: &Shift) -> Result<Board, String> {
         }
         Source::Shoal { site, .. } => {
             let now = now_ms();
+            let mut previous = None;
             if let Ok(last) = SITE.lock() {
-                if let Some((id, at, board)) = last.as_ref() {
+                if let Some((id, at, board)) = last.as_ref().filter(|(id, _, _)| *id == shift.id) {
                     if *id == shift.id && now - at < SITE_EVERY_MS {
                         return Ok(board.clone());
                     }
+                    previous = Some(board.clone());
                 }
             }
             let desk = places(&shift.id).desk;
@@ -1554,7 +1590,8 @@ async fn read_board(shift: &Shift) -> Result<Board, String> {
                 site,
                 shoal_link::link::first_token(&home, &link),
             );
-            let board = board::read_site(&client, &picks, &branches, &ours).await?;
+            let board =
+                board::read_site(&client, &picks, &branches, &ours, previous.as_ref()).await;
             if let Ok(mut last) = SITE.lock() {
                 *last = Some((shift.id.clone(), now, board.clone()));
             }
@@ -1628,14 +1665,20 @@ async fn read_windows(starter: &dyn Starter, shift: &mut Shift, fresh: &HashSet<
             .filter(|w| w.client == client)
         {
             if let Some(r) = read.iter().find(|r| r.window == w.window) {
-                // the first reading of a window is where the shift's share of it starts; so is one that reset since
-                if w.read_at.is_none() || r.used < w.from {
+                // a window that reset since the last reading: it shows less used than it did, or a later reset
+                let reset = w.read_at.is_some()
+                    && (r.used + 0.5 < w.now
+                        || matches!((w.resets_at, r.resets_at), (Some(was), Some(is)) if is > was));
+                // the first reading of a window is where the shift's share of it starts; so is a reset
+                if w.read_at.is_none() || reset {
                     w.from = r.used;
                 }
+                w.reset |= reset;
                 w.now = r.used;
                 w.keep = r.keep;
                 w.resets_at = r.resets_at;
-                w.read_at = Some(now);
+                // when it was taken: a reading from the cache is as old as it is
+                w.read_at = Some(r.taken_at.unwrap_or(now));
             }
         }
     }
@@ -1781,6 +1824,13 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
         read_cost(starter, s, average).await;
         fresh.insert(s.client.clone());
     }
+    // and a client whose reading is getting old: the reader reads an idle client every half hour, and a reading past
+    // `decide::STALE_MS` starts nothing on it (asked for at most this often, while the shift runs)
+    for w in &shift.spent.windows {
+        if w.read_at.is_none_or(|at| now - at >= REFRESH_MS) {
+            fresh.insert(w.client.clone());
+        }
+    }
     read_windows(starter, &mut shift, &fresh, now).await;
     // why nothing new starts: it gives way, or a client's window has never been read
     if shift.track.stop.is_none() && shift.state != State::Paused {
@@ -1788,7 +1838,7 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
             .track
             .yielding
             .clone()
-            .or_else(|| decide::unread(&shift));
+            .or_else(|| decide::unread(&shift, now));
         set_why(&mut shift, why);
     }
     // the lead's last sentence to the person
@@ -1801,11 +1851,32 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
     // nor on the site's last reading when a session of it just ended (its pull request may be newer)
     if !fresh.is_empty() {
         if let Ok(mut last) = SITE.lock() {
-            *last = None;
+            if let Some(last) = last.as_mut() {
+                last.1 = 0;
+            }
         }
     }
+    let mut read = true;
     let mut board = match read_board(&shift).await {
         Ok(board) => board,
+        // asked to stop, it still finishes when the board cannot be read (the kernel down, the site gone): the
+        // sessions at work are closed, and the lead gets its end line
+        Err(e) if shift.track.stop.is_some() => {
+            log::warn!("the shift's board, as it ends: {e}");
+            for s in shift
+                .track
+                .sessions
+                .iter_mut()
+                .filter(|s| s.live() && s.role != Role::Keeper)
+            {
+                if let Some(t) = &s.terminal {
+                    close(terminals, t);
+                }
+                s.ended_at = Some(now);
+            }
+            read = false;
+            Board::default()
+        }
         Err(e) => {
             log::warn!("the shift's board: {e}");
             return Ok(());
@@ -1889,10 +1960,15 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
     }
 
     let zh = chinese();
-    shift.board = board::items(&shift, &board, &finished(&shifts), zh);
+    // a board that could not be read leaves the last one shown
+    if read {
+        shift.board = board::items(&shift, &board, &finished(&shifts), zh, now);
+    }
     shift.batch = decide::batch(&shift, &shift.board);
     shift.rules = decide::rules(&shift, zh);
-    shift.stops_at = decide::stops_at(&shift, night_end(&shift));
+    settle(&mut shift, now);
+    shift.stops_at = decide::stops_at(&shift, night_end(&shift), now);
+    shift.minutes_left = decide::minutes_left(&shift, now);
     if shift != before {
         save(&shift)?;
         starter.shift_changed(&shift);
@@ -1918,6 +1994,20 @@ async fn armed(
     away: Option<u64>,
 ) -> Result<(), String> {
     let before = shift.clone();
+    // a shift that gave way with its minutes or its tokens used does not wait for ever: it ends, its lead writing the
+    // receipt (an order that never began has none to write, and is just ended)
+    if let Some(why) = decide::over(&shift, now_ms()).filter(decide::final_reason) {
+        if shift.track.begun {
+            shift.state = State::Running;
+            stop(&mut shift, why);
+        } else {
+            stop(&mut shift, why);
+            finish(&mut shift, now_ms());
+        }
+        save(&shift)?;
+        starter.shift_changed(&shift);
+        return Ok(());
+    }
     // spare quota before a reset, by shoal-quota's rule, on any window of the shift's clients
     let mut spare = false;
     if shift.budget.when.before_reset {
@@ -1946,17 +2036,13 @@ async fn armed(
             };
         }
         Some(trigger) => {
-            // planned ahead (its OK given) or given way before: helpers start from the plan there. The budget is read
-            // as it is now; for the first run, the windows' share is counted from here, and so are its minutes
+            // planned ahead (its OK given) or given way before: helpers start from the plan there. The windows are read
+            // as the reader has them (its cadence: a trigger that holds for hours asks for no reading every beat); for
+            // the first run, their share is counted from here. Its minutes count from here, as they always do: only
+            // while it runs
             let first = shift.track.trigger.is_none();
             let now = now_ms();
-            let clients: HashSet<String> = shift
-                .spent
-                .windows
-                .iter()
-                .map(|w| w.client.clone())
-                .collect();
-            read_windows(starter, &mut shift, &clients, now).await;
+            read_windows(starter, &mut shift, &HashSet::new(), now).await;
             if first {
                 for w in shift.spent.windows.iter_mut() {
                     w.from = w.now;
@@ -1976,7 +2062,10 @@ async fn armed(
             }
         }
     }
-    shift.stops_at = decide::stops_at(&shift, night_end(&shift));
+    let now = now_ms();
+    settle(&mut shift, now);
+    shift.stops_at = decide::stops_at(&shift, night_end(&shift), now);
+    shift.minutes_left = decide::minutes_left(&shift, now);
     if shift != before {
         save(&shift)?;
         starter.shift_changed(&shift);
@@ -2107,7 +2196,7 @@ pub fn save_card_for(id: &str, name: &str, png: &str) -> Result<PathBuf, String>
 /// many helpers work, and when it stops by the clock.
 pub fn tray() -> Option<super::Tray> {
     let shift = running()?;
-    Some(decide::tray(&shift, night_end(&shift)))
+    Some(decide::tray(&shift, night_end(&shift), now_ms()))
 }
 
 /// The next time the local clock reads `HH:MM`, in ms.
@@ -2335,6 +2424,8 @@ mod tests {
         /// Sessions "start" (nothing runs)
         starts: bool,
         away: Option<u64>,
+        /// Whether each reading was asked for fresh
+        fresh: Mutex<Vec<bool>>,
     }
 
     impl Starter for Quiet {
@@ -2364,8 +2455,9 @@ mod tests {
         fn quota<'a>(
             &'a self,
             _client: &'a str,
-            _fresh: bool,
+            fresh: bool,
         ) -> Doing<'a, Vec<crate::shift::Reading>> {
+            self.fresh.lock().unwrap().push(fresh);
             Box::pin(async { Ok(self.quota.clone()) })
         }
         fn spent<'a>(
@@ -2442,6 +2534,7 @@ mod tests {
                 resets_at: None,
                 keep: 0.0,
                 spare: 0.0,
+                taken_at: None,
             }],
             ..Quiet::default()
         };
@@ -2615,6 +2708,273 @@ mod tests {
             .unwrap_err()
             .starts_with("shoal.errors.shiftCardTooBig"));
         assert!(save_card(dir.path(), "../x", "x", &b64).is_err());
+    }
+
+    fn when_away(minutes: u64) -> super::super::When {
+        super::super::When {
+            now: false,
+            idle_minutes: Some(minutes),
+            nightly: None,
+            before_reset: false,
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_own_project_planned_ahead_keeps_its_plan_when_the_trigger_starts_it() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("SHOAL_WORKBENCH_TEST_HOME", home.path());
+        let mut planned = decide_shift();
+        planned.id = "20261206-130000".into();
+        planned.state = State::Armed;
+        planned.budget.minutes = 30;
+        planned.budget.when = when_away(10);
+        planned.started_at = 1_000;
+        planned.track.begun = true;
+        planned.track.since = Some(1_000);
+        std::fs::create_dir_all(places(&planned.id).dir).unwrap();
+        save(&planned).unwrap();
+        let shell = Quiet {
+            away: Some(11 * 60_000),
+            ..Quiet::default()
+        };
+        tick(&shell, &Terminals::default()).await.unwrap();
+        let running = load(&planned.id).unwrap();
+        assert_eq!(running.state, State::Running);
+        assert!(running.started_at > 1_000, "its first run starts now");
+        assert_eq!(
+            board_since(&running),
+            1_000,
+            "the plan's issues stay the board's"
+        );
+        // the lead's issue, opened after the shift began and before its trigger, is on the board read from then
+        let issue = serde_json::json!([{
+            "number": 1, "title": "表格不再报错", "state": "open", "body": "", "assignees": [],
+            "labels": [{ "name": "shift" }], "user": { "login": "ada-keeper" },
+            "created_at": chrono::DateTime::from_timestamp_millis(2_000).unwrap().to_rfc3339(),
+        }]);
+        let board = board::own_board(
+            "ada/tidy",
+            &issue,
+            &serde_json::json!([]),
+            &[],
+            &[],
+            board_since(&running),
+            &["ada-keeper".into()],
+        );
+        assert_eq!(board.tasks.len(), 1);
+        // and the beat that started it asked for no fresh reading: the reader's cadence holds
+        assert!(!shell.fresh.lock().unwrap().iter().any(|f| *f));
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_running_shift_asks_for_a_reading_before_its_own_goes_stale() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("SHOAL_WORKBENCH_TEST_HOME", home.path());
+        let before = std::env::var_os("SHOAL_SWARMFORGE");
+        std::env::set_var("SHOAL_SWARMFORGE", home.path().join("nowhere"));
+        let mut s = decide_shift();
+        s.id = "20261206-170000".into();
+        s.spent.windows = vec![WindowNow {
+            client: "claude".into(),
+            window: "five_hour".into(),
+            up_to: 60.0,
+            read_at: Some(now_ms() - 11 * 60_000),
+            ..WindowNow::default()
+        }];
+        save_new(&s);
+        let shell = Quiet::default();
+        tick(&shell, &Terminals::default()).await.unwrap();
+        match before {
+            Some(v) => std::env::set_var("SHOAL_SWARMFORGE", v),
+            None => std::env::remove_var("SHOAL_SWARMFORGE"),
+        }
+        assert_eq!(*shell.fresh.lock().unwrap(), vec![true]);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_shift_that_gave_way_with_its_minutes_used_ends() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("SHOAL_WORKBENCH_TEST_HOME", home.path());
+        let mut waiting = decide_shift();
+        waiting.id = "20261206-140000".into();
+        waiting.state = State::Armed;
+        waiting.budget.minutes = 30;
+        waiting.budget.when = when_away(10);
+        waiting.track.begun = true;
+        waiting.track.trigger = Some(Trigger::Away);
+        waiting.track.ran_ms = 30 * 60_000;
+        std::fs::create_dir_all(places(&waiting.id).dir).unwrap();
+        save(&waiting).unwrap();
+        // the person is still at the computer: no trigger, and still it does not wait for ever
+        tick(&Quiet::default(), &Terminals::default())
+            .await
+            .unwrap();
+        let ending = load(&waiting.id).unwrap();
+        assert_eq!(
+            ending.state,
+            State::Running,
+            "on to its end line and receipt"
+        );
+        assert_eq!(
+            ending.track.stop_why.map(|w| w.code).as_deref(),
+            Some("budget-minutes")
+        );
+        // an order that never began has no lead to write a receipt: it just ends
+        let mut never = decide_shift();
+        never.id = "20261206-150000".into();
+        never.state = State::Armed;
+        never.budget.tokens = 1_000;
+        never.spent.tokens = 1_000;
+        never.budget.when = when_away(10);
+        // (one shift at a time: the one before is taken away first)
+        let _ = std::fs::remove_dir_all(places(&waiting.id).dir);
+        save_new(&never);
+        tick(&Quiet::default(), &Terminals::default())
+            .await
+            .unwrap();
+        assert_eq!(load(&never.id).unwrap().state, State::Ended);
+    }
+
+    fn save_new(shift: &Shift) {
+        std::fs::create_dir_all(places(&shift.id).dir).unwrap();
+        save(shift).unwrap();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_stopped_shift_finishes_though_its_board_cannot_be_read() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("SHOAL_WORKBENCH_TEST_HOME", home.path());
+        let before = std::env::var_os("SHOAL_SWARMFORGE");
+        // no kernel to read the board from
+        std::env::set_var("SHOAL_SWARMFORGE", home.path().join("nowhere"));
+        let mut s = decide_shift();
+        s.id = "20261206-160000".into();
+        s.track.trigger = Some(Trigger::Now);
+        s.track.stop = Some("ended by you".into());
+        s.track.stop_why = Some(decide::by_person("ended-by-person", "ended by you"));
+        s.track.sessions.push(Session {
+            role: Role::Worker,
+            repo: "ada/tidy".into(),
+            n: 1,
+            client: "claude".into(),
+            terminal: Some("gone".into()),
+            started_at: 0,
+            ..Session::default()
+        });
+        save_new(&s);
+        let (quiet, terminals) = (Quiet::default(), Terminals::default());
+        tick(&quiet, &terminals).await.unwrap();
+        let mut ending = load(&s.id).unwrap();
+        assert!(
+            ending.track.sessions.iter().all(|x| !x.live()),
+            "its session is closed"
+        );
+        assert!(ending
+            .log
+            .last()
+            .unwrap()
+            .line
+            .starts_with("[shift] end: ended by you"));
+        // its lead cannot be started either: the end line waits, then the shift ends without it
+        ending.log.last_mut().unwrap().at -= decide::END_WAIT_MS;
+        save(&ending).unwrap();
+        tick(&quiet, &terminals).await.unwrap();
+        let ended = load(&s.id).unwrap();
+        match before {
+            Some(v) => std::env::set_var("SHOAL_SWARMFORGE", v),
+            None => std::env::remove_var("SHOAL_SWARMFORGE"),
+        }
+        assert_eq!(ended.state, State::Ended);
+        assert_eq!(ended.why_code.as_deref(), Some("ended-by-person"));
+        assert!(running().is_none(), "a new order may come");
+    }
+
+    #[test]
+    fn only_an_own_project_s_sessions_reach_this_computer() {
+        let own = decide_shift();
+        assert_eq!(hosts(&own), vec!["127.0.0.1", "localhost"]);
+        let mut site = decide_shift();
+        site.source = Source::Shoal {
+            site: "https://shoal.club".into(),
+            scope: Vec::new(),
+        };
+        assert_eq!(hosts(&site), vec!["shoal.club"]);
+        let l = launch(
+            &site,
+            "claude",
+            "/opt/claude".into(),
+            "Lead".into(),
+            "go".into(),
+            Path::new("/tmp"),
+            Vec::new(),
+        );
+        assert!(!l
+            .sandbox_hosts
+            .iter()
+            .any(|h| h == "127.0.0.1" || h == "localhost"));
+    }
+
+    #[tokio::test]
+    async fn a_reading_is_dated_when_it_was_taken_and_a_reset_is_seen() {
+        let mut s = decide_shift();
+        s.spent.windows = vec![WindowNow {
+            client: "claude".into(),
+            window: "five_hour".into(),
+            from: 20.0,
+            now: 50.0,
+            up_to: 90.0,
+            read_at: Some(1),
+            resets_at: Some(100),
+            ..WindowNow::default()
+        }];
+        let reading = |used: f64, resets_at: i64, taken_at: i64| Quiet {
+            quota: vec![crate::shift::Reading {
+                window: "five_hour".into(),
+                used,
+                resets_at: Some(resets_at),
+                keep: 0.0,
+                spare: 0.0,
+                taken_at: Some(taken_at),
+            }],
+            ..Quiet::default()
+        };
+        read_windows(&reading(52.0, 100, 777), &mut s, &HashSet::new(), 999_999).await;
+        let w = &s.spent.windows[0];
+        assert_eq!(
+            (w.read_at, w.now, w.from, w.reset),
+            (Some(777), 52.0, 20.0, false)
+        );
+        read_windows(&reading(3.0, 200, 888), &mut s, &HashSet::new(), 999_999).await;
+        let w = &s.spent.windows[0];
+        assert_eq!((w.from, w.now, w.reset), (3.0, 3.0, true));
+        // a shift that saw a reset leaves no rate for the next
+        let mut ended = s.clone();
+        ended.state = State::Ended;
+        ended.spent.tokens = 1_000;
+        ended.spent.windows[0].now = 10.0;
+        assert!(rates(&[ended.clone()]).is_empty());
+        ended.spent.windows[0].reset = false;
+        assert_eq!(rates(&[ended]).len(), 1);
+    }
+
+    #[test]
+    fn a_pause_stops_the_clock_and_keeps_what_it_ran() {
+        let mut s = decide_shift();
+        s.track.trigger = Some(Trigger::Now);
+        settle(&mut s, 1_000);
+        assert_eq!(s.track.run_from, Some(1_000));
+        s.state = State::Paused;
+        settle(&mut s, 61_000);
+        assert_eq!((s.track.ran_ms, s.track.run_from), (60_000, None));
+        settle(&mut s, 10 * 60_000);
+        assert_eq!(s.track.ran_ms, 60_000, "paused: nothing more");
+        s.state = State::Running;
+        settle(&mut s, 11 * 60_000);
+        assert_eq!(decide::ran_ms(&s, 12 * 60_000), 120_000);
     }
 
     #[test]

@@ -98,6 +98,8 @@ pub(super) async fn quota(
                     keep,
                     now,
                 ),
+                // when shoal-quota took it: a reading from its cache is as old as it is
+                taken_at: read.queried_at,
             }
         })
         .collect())
