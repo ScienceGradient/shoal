@@ -305,13 +305,17 @@ function ShiftClock({ shift }: { shift: Shift }) {
         : minutes > 0
           ? t("shoal.shift.gauge.limit", { time: countdown(minutes * 60_000) })
           : null;
+  // where it is on its line: by the minutes of its limit that are used where the back end counts them (a wait for
+  // the OK or a pause is not counted), else by the clock between its start and its stop
   const part =
     stop == null
       ? null
-      : Math.min(
-          1,
-          Math.max(0, (at - shift.startedAt) / (stop - shift.startedAt)),
-        );
+      : shift.minutesLeft != null && minutes > 0
+        ? Math.min(1, Math.max(0, 1 - shift.minutesLeft / minutes))
+        : Math.min(
+            1,
+            Math.max(0, (at - shift.startedAt) / (stop - shift.startedAt)),
+          );
   return (
     <div className="min-w-0">
       <div className={cn(LABEL, "flex min-w-0 items-center gap-1.5")}>

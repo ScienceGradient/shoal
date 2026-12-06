@@ -24,7 +24,7 @@
       "stop": "Stop",
       "endConfirm": {
         "title": "Stop this shift?",
-        "message": "The helpers at work are stopped. What is merged in stays, the folders stay, and the lead writes the summary."
+        "message": "No new helper starts; those at work finish their piece, and the lead still reviews what they deliver. What is merged in stays, the folders stay, and the lead writes the summary."
       },
       "nav": {
         "waits": "waits for you",
