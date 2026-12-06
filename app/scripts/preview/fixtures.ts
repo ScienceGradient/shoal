@@ -992,9 +992,30 @@ const SCENES: Record<string, () => Shift | null> = {
   "shoal-ended": () => onShoal(2),
 };
 
-let shift: Shift | null = query.has("t")
-  ? shiftAt(K2, Number(query.get("t")))
-  : (SCENES[SCENE] ?? SCENES.running)();
+/**
+ * A time limit as the back end says it: its minutes count only while the shift plans or works, so a stop time is
+ * given only then, and what is left of the limit always.
+ */
+function timed(shift: Shift | null): Shift | null {
+  if (!shift || !shift.budget.minutes) return shift;
+  const at = shift.endedAt ?? NOW;
+  const minutesLeft = Math.max(
+    0,
+    shift.budget.minutes - Math.round((at - shift.startedAt) / MIN),
+  );
+  const runs = shift.state === "planning" || shift.state === "running";
+  return {
+    ...shift,
+    minutesLeft,
+    stopsAt: runs ? NOW + minutesLeft * MIN : null,
+  };
+}
+
+let shift: Shift | null = timed(
+  query.has("t")
+    ? shiftAt(K2, Number(query.get("t")))
+    : (SCENES[SCENE] ?? SCENES.running)(),
+);
 
 /** The scene's shift, for what draws from it beside the page (the card alone) */
 export const shown = () => shift;

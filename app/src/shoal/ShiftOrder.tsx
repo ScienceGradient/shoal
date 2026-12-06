@@ -841,7 +841,9 @@ export function ShiftOrder({
                   <span className="sr-only">{t("shoal.shift.order.more")}</span>
                   {/* closed, the row still says what holds */}
                   {[
-                    t(`shoal.shift.review.by.${review}`),
+                    t(
+                      `shoal.shift.review.by.${kind === "shoal" ? "site" : review}`,
+                    ),
                     t(
                       confirm
                         ? "shoal.shift.order.confirmOn"
@@ -868,20 +870,29 @@ export function ShiftOrder({
                       <span className="text-fg-2">
                         {t("shoal.shift.order.verifies")}
                       </span>
-                      <SegmentedControl
-                        size="sm"
-                        aria-label={t("shoal.shift.order.verifies")}
-                        value={review}
-                        onValueChange={setReview}
-                        items={REVIEWERS.map((who) => ({
-                          value: who,
-                          label: t(`shoal.shift.review.who.${who}`),
-                          disabled: !can[who],
-                        }))}
-                      />
-                      <span className="min-w-0 text-fg-3">
-                        {t(`shoal.shift.review.means.${review}`)}
-                      </span>
+                      {kind === "shoal" ? (
+                        // each project's own maintainers verify what is delivered to it: nothing to choose here
+                        <span className="min-w-0 text-fg-3">
+                          {t("shoal.shift.review.means.site")}
+                        </span>
+                      ) : (
+                        <>
+                          <SegmentedControl
+                            size="sm"
+                            aria-label={t("shoal.shift.order.verifies")}
+                            value={review}
+                            onValueChange={setReview}
+                            items={REVIEWERS.map((who) => ({
+                              value: who,
+                              label: t(`shoal.shift.review.who.${who}`),
+                              disabled: !can[who],
+                            }))}
+                          />
+                          <span className="min-w-0 text-fg-3">
+                            {t(`shoal.shift.review.means.${review}`)}
+                          </span>
+                        </>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
                       <label className="flex cursor-pointer items-center gap-2.5 text-body text-fg-1">

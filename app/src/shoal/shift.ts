@@ -104,6 +104,8 @@ export interface ShiftWindow extends ShiftCeiling {
   resetsAt: number | null;
   /** When it was last read, ms; never read: no session starts on its client until it is */
   readAt?: number | null;
+  /** It reset while the shift ran: what the shift used of it is counted from the reset */
+  reset?: boolean;
 }
 
 export interface Spent {
@@ -211,8 +213,13 @@ export interface Shift {
   batch: { pieces: number; share: number | null; more: boolean };
   /** The stop rules in force, one short phrase each */
   rules: string[];
-  /** When it stops by the clock, ms; null when nothing sets a time. Absent from a back end that does not say */
+  /**
+   * When it stops by the clock, ms; null when nothing sets a time, and whenever it is not running (its minutes
+   * count only while it plans or works). Absent from a back end that does not say
+   */
   stopsAt?: number | null;
+  /** The minutes of its time limit not yet used; null with no limit */
+  minutesLeft?: number | null;
   /**
    * The lines for the maintainer, newest last; absent from a past shift. `sent`: typed to it; false while it works
    * or with waking switched off (the line waits)
@@ -543,7 +550,10 @@ export function whyText(
       });
     // a budget that is not used up, but would not cover what is at work, one more helper and the closing turn
     const key =
-      camel(name) + (raw.ahead && name.startsWith("budget-") ? "Ahead" : "");
+      camel(name) +
+      (raw.ahead && name.startsWith("budget-") ? "Ahead" : "") +
+      // a reading that stopped coming, not one that never came
+      (raw.stale && name === "no-reading" ? "Stale" : "");
     return t(`shoal.shift.why.${key}`, {
       ...args,
       defaultValue: shift.why ?? "",

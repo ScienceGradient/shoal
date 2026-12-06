@@ -174,6 +174,7 @@
         "limit": "最多 {{time}}",
         "stops": "{{time}} 停",
         "left": "还有 {{time}}",
+        "leftHeld": "还剩，现在不计时",
         "elapsed": "已经",
         "over": "过了该停的时间",
         "readAgo": "{{time}}前的读数"
@@ -251,7 +252,8 @@
         "means": {
           "keeper": "每份交付它读过才合入；它的回合花同一份额度。",
           "check": "检验通过的交付不经阅读直接合入。",
-          "fresh": "每份交付由另一个客户端的新帮手来读。"
+          "fresh": "每份交付由另一个客户端的新帮手来读。",
+          "site": "交到哪个题目，就由那个题目的维护者验收。"
         }
       },
       "keeper": {
@@ -313,6 +315,7 @@
         "gaveWayPerson": "你回来用电脑了，它让出",
         "gaveWayNight": "{{to}} 夜里结束，它让出",
         "noReading": "还没读到 {{client}} {{window}}窗口的读数",
+        "noReadingStale": "{{client}} {{window}}窗口的读数太久没更新，先不再开新帮手",
         "overBudget": "给的额度已经用完：{{cause}}",
         "error": "{{message}}"
       },

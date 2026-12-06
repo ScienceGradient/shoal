@@ -300,7 +300,7 @@ function ShiftClock({ shift }: { shift: Shift }) {
   const said =
     shift.state === "armed"
       ? null
-      : when?.nightly
+      : when?.nightly && !when.now
         ? t("shoal.shift.gauge.nightly", when.nightly)
         : minutes > 0
           ? t("shoal.shift.gauge.limit", { time: countdown(minutes * 60_000) })
@@ -334,6 +334,16 @@ function ShiftClock({ shift }: { shift: Shift }) {
             {whenWords(t, when).join(" · ")}
           </p>
         </>
+      ) : (stop == null || part == null) &&
+        shift.minutesLeft != null &&
+        shift.state !== "ended" ? (
+        // the clock stands still (the plan waits, or it is paused): what is left of its limit, and that it holds
+        <p className="m-0 mt-1 flex items-baseline gap-1.5 whitespace-nowrap text-caption text-fg-2">
+          <span className="font-display text-[26px] font-light leading-8 tabular-nums text-fg-1">
+            {countdown(Math.max(0, shift.minutesLeft) * 60_000)}
+          </span>
+          {t("shoal.shift.gauge.leftHeld")}
+        </p>
       ) : stop == null || part == null ? (
         <p className="m-0 mt-1 flex items-baseline gap-1.5 whitespace-nowrap text-caption text-fg-2">
           <span className="font-display text-[26px] font-light leading-8 tabular-nums text-fg-1">

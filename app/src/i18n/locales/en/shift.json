@@ -175,6 +175,7 @@
         "limit": "{{time}} at most",
         "stops": "stops {{time}}",
         "left": "{{time}} left",
+        "leftHeld": "left; the clock is stopped",
         "elapsed": "so far",
         "over": "past its stop time",
         "readAgo": "read {{time}} ago"
@@ -253,7 +254,8 @@
         "means": {
           "keeper": "It reads every delivery before it is merged in; its turns spend the same quota.",
           "check": "A delivery whose check passes is merged in unread.",
-          "fresh": "A new helper of another client reads every delivery."
+          "fresh": "A new helper of another client reads every delivery.",
+          "site": "Each project's own maintainers verify what is delivered to it."
         }
       },
       "keeper": {
@@ -316,6 +318,7 @@
         "gaveWayPerson": "gave way: you are back at the computer",
         "gaveWayNight": "gave way at {{to}}, the end of its night",
         "noReading": "no reading yet of {{client}}'s {{window}} window",
+        "noReadingStale": "no recent reading of {{client}}'s {{window}} window: no new helper starts",
         "overBudget": "what was given is already used: {{cause}}",
         "error": "{{message}}"
       },

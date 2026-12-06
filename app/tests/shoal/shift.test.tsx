@@ -452,7 +452,7 @@ describe("what the views of a shift share", () => {
       for (const [at, said] of read) {
         expect(said, at).not.toMatch(/值班|worker|issue/i);
         // the site's own maintainers keep their name, on the rows of work from Shoal
-        if (!/(review\.(by|row)|plan\.check)\.site$/.test(at))
+        if (!/(review\.(by|row|means)|plan\.check)\.site$/.test(at))
           expect(said, at).not.toMatch(/维护者|maintainer/i);
       }
     }
@@ -463,6 +463,18 @@ describe("what the views of a shift share", () => {
     expect(zh.shoal.shift.summary.list).toBe("小结");
     expect(en.shoal.shift.title).toBe("Shifts");
     expect(en.shoal.shift.keeper.title).toBe("The lead");
+  });
+
+  it("says of a reading that stopped coming that it is old, not that none came", async () => {
+    const zhT = await words("zh");
+    const why = (stale: boolean) =>
+      whyText(zhT, {
+        why: "FALLBACK",
+        whyCode: "no-reading",
+        whyArgs: { client: "claude", window: "seven_day", stale },
+      });
+    expect(why(true)).toContain("太久没更新");
+    expect(why(false)).toContain("还没读到");
   });
 
   it("counts a shift's share on the window that stops it soonest, as the tray does", () => {
@@ -1085,6 +1097,14 @@ describe("the shift order", () => {
     expect(
       screen.getByText("shoal.shift.order.atOnceShoal"),
     ).toBeInTheDocument();
+    // each project's maintainers verify what is delivered there: the order offers no choice of who does
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(
+      screen.getByText("shoal.shift.review.means.site"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "shoal.shift.order.verifies" }),
+    ).toBeNull();
     // until an activity is chosen, the lead picks
     const any = screen.getByRole("checkbox", {
       name: "shoal.shift.order.scope.any",
@@ -1383,6 +1403,42 @@ describe("a shift on its page", () => {
     expect(screen.queryByText("shoal.shift.board.share")).toBeNull();
     // the column says it is an estimate, of no quota
     expect(screen.getByText("shoal.shift.board.expected")).toBeInTheDocument();
+  });
+
+  it("says why a running shift starts no more helpers", async () => {
+    fakeShift(
+      aShift({
+        why: "the weekly window is used to its ceiling",
+        whyCode: null,
+        board: [anItem(1, "running")],
+      }),
+    );
+    around();
+    page();
+    expect(
+      await screen.findByText("shoal.shift.is.running"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("the weekly window is used to its ceiling"),
+    ).toBeInTheDocument();
+  });
+
+  it("says what is left of a time limit while its clock stands still", async () => {
+    // paused: its minutes do not run, so there is no stop time
+    fakeShift(
+      aShift({
+        state: "paused",
+        stopsAt: null,
+        minutesLeft: 12,
+        board: [anItem(1, "running")],
+      }),
+    );
+    around();
+    page();
+    expect(
+      await screen.findByText("shoal.shift.gauge.leftHeld"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("shoal.shift.gauge.elapsed")).toBeNull();
   });
 
   it("shows, running, the quota used of what was given, its time, and the lead's last sentence", async () => {
@@ -1844,6 +1900,15 @@ describe("a shift's card", () => {
     agent: "ada-claude",
     now: at(8, 20),
     ...over,
+  });
+
+  it("keeps the computer's name off the card with the pieces' names: it is often its person's", () => {
+    expect(cardFacts(own, options({ device: "ada-mbp" })).device).toBe(
+      "ada-mbp",
+    );
+    expect(
+      cardFacts(own, options({ device: "ada-mbp", names: false })).device,
+    ).toBeNull();
   });
 
   it("reads from the record what it says: results, the share, when a piece was delivered, and whose it is", () => {

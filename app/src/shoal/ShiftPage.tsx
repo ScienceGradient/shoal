@@ -708,9 +708,11 @@ export function ShiftPage({
             <span className="flex min-w-0 items-center gap-2 ps-1.5 text-body">
               <StateDot state={mark} />
               {state !== "armed" && hours}
-              {/* why it paused; what one that gave way waits for (the order's own page says it otherwise) */}
+              {/* why it paused or stopped starting helpers; what one that gave way waits for (the order's own
+                  page says it otherwise) */}
               {shift.why &&
                 (state === "paused" ||
+                  state === "running" ||
                   (state === "armed" && shift.board.length > 0)) && (
                   <span
                     title={whyText(t, shift) ?? undefined}

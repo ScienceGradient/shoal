@@ -269,7 +269,8 @@ export function cardFacts(shift: Shift, options: CardOptions): CardFacts {
         ? `${options.site.replace(/^https?:\/\//, "")}/${options.person}`
         : null,
     agent: options.agent ?? null,
-    device: options.device ?? null,
+    // a computer is often named after its person: off with the names
+    device: options.names ? (options.device ?? null) : null,
   };
 }
 
