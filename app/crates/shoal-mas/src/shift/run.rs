@@ -1918,8 +1918,8 @@ async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
         }
         let started = async {
             let points = o["points"]
-                .as_u64()
-                .filter(|n| (1..=100).contains(n))
+                .as_f64()
+                .filter(|n| (0.1..=100.0).contains(n) && (n * 10.0).fract() == 0.0)
                 .ok_or("points")?;
             let now = now_ms();
             let readings = starter.quota("claude", true).await?;
@@ -1957,7 +1957,7 @@ async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
                     windows: vec![super::Watch {
                         client: "claude".into(),
                         window: window.window.clone(),
-                        up_to: (window.used + points as f64).min(100.0 - window.keep),
+                        up_to: (window.used + points).min(100.0 - window.keep),
                         expires_at: window.resets_at,
                     }],
                 },

@@ -676,14 +676,15 @@ export function ShiftOrder({
                       className={cn(fieldClass, "w-16")}
                       aria-label="Coding Plan"
                       type="number"
-                      min="1"
+                      step="0.1"
+                      min="0.1"
                       max="100"
                       value={allowance ?? ""}
                       placeholder="%"
                       onChange={(e) =>
                         setPoints(
                           e.target.value
-                            ? Math.min(100, Math.max(1, Number(e.target.value)))
+                            ? Math.min(100, Math.max(0.1, Number(e.target.value)))
                             : null,
                         )
                       }

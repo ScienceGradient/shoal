@@ -19,7 +19,7 @@ export function normalizeTask(input: string, site?: string) {
 export function readDelegation(text: string, site?: string) {
   const d = JSON.parse(text);
   const points = d?.points;
-  const validPoints = Number.isInteger(points) && points > 0 && points <= 100;
+  const validPoints = typeof points === "number" && Number.isInteger(points * 10) && points >= 0.1 && points <= 100;
   const validTokens = Number.isSafeInteger(d?.tokens) && d.tokens > 0;
   if (
     !d ||
