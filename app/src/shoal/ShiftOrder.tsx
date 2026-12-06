@@ -105,6 +105,8 @@ export interface OrderStart {
   source?: ShiftSource;
   asked?: string;
   when?: ShiftWhen;
+  /** The time limit of the shift this order repeats */
+  minutes?: number;
 }
 
 /** A time limit as its pill says it: 30m, 1h */
@@ -247,7 +249,7 @@ export function ShiftOrder({
   // the share: what would go unused, until the person sets one themselves
   const [mine, setMine] = useState(false);
   const [mark, setMark] = useState<number | null>(null);
-  const [minutes, setMinutes] = useState(0);
+  const [minutes, setMinutes] = useState(initial?.minutes ?? 0);
   const [left, setLeft] = useState<string[]>([]);
   // one helper does a whole ask on one project for the least; tasks from Shoal are separate projects, a few at once
   const [parallelPick, setParallel] = useState<number | null>(null);
@@ -328,6 +330,20 @@ export function ShiftOrder({
       ? [aim.trim(), say.trim()].filter(Boolean).join("\n")
       : // work from Shoal may be ordered by its scope alone: no words are put in the person's mouth
         say.trim();
+  // what the order still lacks, the first thing first: a dimmed button always has its reason beside it
+  const lacks = !starts
+    ? "needOne"
+    : !keeper
+      ? "needClient"
+      : kind === "own" && !folder
+        ? "needFolder"
+        : kind === "own" && !aim.trim()
+          ? "needAim"
+          : kind === "shoal" && !(paired && link)
+            ? "needPair"
+            : !main && minutes === 0
+              ? "needLimit"
+              : null;
   const start: ShiftStart | null =
     keeper &&
     starts &&
@@ -932,8 +948,8 @@ export function ShiftOrder({
         <div className="shoal-spare py-3 pe-8 ps-6">
           <div className="flex min-w-0 items-center gap-3">
             <span className="min-w-0 flex-1 text-caption text-fg-3">
-              {!starts
-                ? t("shoal.shift.order.needOne")
+              {lacks
+                ? t(`shoal.shift.order.${lacks}`)
                 : t(
                     // with "now" off the plan still comes now, where it is shown first: the work waits for its time
                     when.now

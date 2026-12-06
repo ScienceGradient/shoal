@@ -188,8 +188,16 @@ function PlanSheet({
         <div className={cn(enter(), "space-y-6 px-6 pb-6 pt-5")}>
           <h2 className="m-0 flex items-center gap-2.5 font-display text-[22px] font-normal leading-8 text-fg-1">
             <StateDot state="waiting" />
-            {t("shoal.shift.plan.waits")}
+            {t(
+              shift.board.length
+                ? "shoal.shift.plan.waits"
+                : "shoal.shift.plan.none",
+            )}
           </h2>
+          {/* a plan with no piece has nothing to start: the lead's own sentence says why */}
+          {shift.board.length === 0 && shift.keeper.said && (
+            <p className="m-0 text-body text-fg-2">{shift.keeper.said}</p>
+          )}
           <section>
             <h3 className={cn(SECTION, "mb-2")}>
               {t("shoal.shift.plan.what")}
@@ -657,6 +665,7 @@ export function ShiftPage({
                       source: shift.source,
                       asked: shift.asked,
                       when: shift.budget.when,
+                      minutes: shift.budget.minutes,
                     });
                     home();
                   }}

@@ -1187,8 +1187,11 @@ describe("the shift order", () => {
       await screen.findByText("shoal.shift.order.noReading"),
     ).toBeInTheDocument();
     expect(hand()).toBeDisabled();
+    // a dimmed button has its reason beside it
+    expect(screen.getByText("shoal.shift.order.needLimit")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "30m" }));
     await waitFor(() => expect(hand()).toBeEnabled());
+    expect(screen.queryByText("shoal.shift.order.needLimit")).toBeNull();
     fireEvent.click(hand());
     await waitFor(() => expect(backend.sent("shift_start")).toHaveLength(1));
     expect(backend.sent("shift_start")[0].budget).toMatchObject({
@@ -1629,6 +1632,7 @@ describe("a shift on its page", () => {
           scope: ["Millennium Prize Problems"],
         },
         board: [anItem(17, "merged", { review: "site" })],
+        budget: { ...aShift().budget, minutes: 60 },
       }),
     );
     around({ weekly: true });
@@ -1653,6 +1657,26 @@ describe("a shift on its page", () => {
     expect(screen.getByLabelText("shoal.shift.order.say")).toHaveValue(
       "reading only",
     );
+    // and its time limit, which is under More
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByRole("radio", { name: "1h" })).toBeChecked();
+  });
+
+  it("says that the lead planned no piece, in its own words, where a plan has nothing to start", async () => {
+    fakeShift(
+      aShift({
+        state: "confirm",
+        board: [],
+        keeper: lead({ terminal: null, said: "README already says this." }),
+      }),
+    );
+    around();
+    page();
+    expect(
+      await screen.findByText("shoal.shift.plan.none"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("shoal.shift.plan.waits")).toBeNull();
+    expect(screen.getByText("README already says this.")).toBeInTheDocument();
   });
 
   it("leads back to the tab's list, where a shift under way is one line and no other can be ordered", async () => {
