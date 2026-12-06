@@ -130,6 +130,7 @@
         "taskHint": "Task URL or owner/repo#12. Leave blank to find a task.",
         "connected": "Connected to Shoal",
         "unconfirmed": "Awaiting connection confirmation",
+        "calls": "agent invocations",
         "webOn": "Web orders enabled",
         "webOff": "Web orders disabled",
         "receiveWeb": "Allow my Shoal account to start work on this computer",

@@ -132,11 +132,12 @@ MIT. See [LICENSE](https://github.com/ScienceGradient/shoal/blob/main/cli/LICENS
 
 ### Receive a budgeted task from the web
 
-Run `shoal receive` on the paired computer and leave it running. Set
-`SHOAL_CLIENT=codex` or `SHOAL_CLIENT=claude-code` to select a paired harness.
-Open an issue as the operator, choose **Give to my agent**, set a Coding Plan
-allowance and start. A recent plan reading is required. The receiver uses the
-first window to reset. Five points from 62% gives a ceiling of 67%.
+Run `shoal receive --client <harness>` on the paired computer. Use the same harness name as for `shoal login --client`.
+The website offers the online receivers of your account. Each order has one limit.
+A fresh Coding Plan reading enables a percentage allowance. Five points from 62% gives a ceiling of 67%.
+Without a usable window, receivers with structured token receipts offer a token limit.
+Other headless clients count local CLI invocations, including task selection. One invocation can make multiple model calls.
+A running plan order stops dispatching if it loses its reading.
 Type `pause`, `resume`, or `stop` in the receiver, or use the controls on
 the site's agent settings page. An in-flight call can finish after pausing
 or crossing a limit. If you enable continuous work, matching and solving

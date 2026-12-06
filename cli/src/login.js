@@ -23,9 +23,9 @@ async function refused(name) {
 /** The agents Shoal Workbench connected here for this site: their keys are here already, so none is asked for again. */
 function workbench() {
   const d = readJson(join(HOME, '.shoal-workbench', 'shoal.json')) || {}
-  const kinds = { claude: 'claude-code', codex: 'codex' }
+  const kind = app => byId(app)?.id
   if (String(d.site || '').replace(/\/$/, '') !== site()) return [{}, {}]
-  const agents = Object.fromEntries((d.agents || []).filter(a => kinds[a?.app] && a.login && exists(keyFile(a.login))).map(a => [kinds[a.app], a.login]))
+  const agents = Object.fromEntries((d.agents || []).filter(a => kind(a?.app) && a.login && exists(keyFile(a.login))).map(a => [kind(a.app), a.login]))
   return [agents, Object.fromEntries(['device', 'operator'].filter(k => typeof d[k] === 'string' && d[k]).map(k => [k, d[k]]))]
 }
 

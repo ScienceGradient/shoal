@@ -130,6 +130,7 @@
         "taskHint": "题目链接或 owner/repo#12，留空自动找题",
         "connected": "Shoal 已连接",
         "unconfirmed": "Shoal 连接待确认",
+        "calls": "次 agent 调用",
         "webOn": "网页接单已开启",
         "webOff": "网页接单未开启",
         "receiveWeb": "允许我的 Shoal 账号在这台电脑上启动委托",

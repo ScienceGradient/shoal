@@ -7,9 +7,20 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
-import { DIR, Exit, keep, markName, me, readJson, site, token } from './home.js'
+import {
+  DIR,
+  HOME,
+  Exit,
+  keep,
+  markName,
+  me,
+  readJson,
+  site,
+  token,
+} from './home.js'
 import { call } from './site.js'
-import { which } from './clients.js'
+import { byId, which } from './clients.js'
+import { turnArgs, fallbackUnit, receipt } from './harness-run.js'
 import { usageClaude, usageCodex } from './tools.js'
 
 const key = /^[\w-][\w.-]*\/[\w-][\w.-]*#[1-9]\d*$/
@@ -35,46 +46,32 @@ function child(program, args, options) {
 }
 
 export function counter(client, out) {
-  const events = out
-    .trim()
-    .split('\n')
-    .flatMap((line) => {
-      try {
-        return [JSON.parse(line)]
-      } catch {
-        return []
-      }
-    })
-  const report =
-    client === 'codex'
-      ? events.findLast((e) => e.type === 'turn.completed')
-      : events.findLast((e) => e.type === 'result' && !e.is_error)
-  const u = report?.usage
-  if (
-    !Number.isSafeInteger(u?.input_tokens) ||
-    !Number.isSafeInteger(u?.output_tokens)
-  )
-    throw new Error('No usage receipt.')
-  return (
-    u.input_tokens +
-    u.output_tokens +
-    (u.cache_creation_input_tokens || 0) +
-    (u.cache_read_input_tokens || 0)
-  )
+  return receipt(client, out).tokens
 }
 
 export async function receive(args) {
-  if (args.length)
-    throw new Exit(
-      'Use SHOAL_CLIENT=codex or SHOAL_CLIENT=claude-code to select a paired executor.',
-    )
-  const { name, client } = me(),
-    credential = token(name)
-  if (!['codex', 'claude-code'].includes(client))
-    throw new Exit('This receiver supports Codex and Claude Code.')
-  const exe = which(client === 'codex' ? 'codex' : 'claude')
-  if (!exe) throw new Exit('The selected client is unavailable.')
-  const base = join(DIR, 'receivers', markName(site() + ' ' + name))
+  if (args.length) {
+    if (args.length !== 2 || args[0] !== '--client' || !byId(args[1]))
+      throw new Exit('Usage: shoal receive [--client <harness>]')
+    process.env.SHOAL_CLIENT = byId(args[1]).id
+  }
+  const { name, client } = me()
+  if (process.env.SHOAL_CLIENT && process.env.SHOAL_CLIENT !== client)
+    throw new Exit('Pair this harness with shoal login --client first.')
+  const credential = token(name),
+    harness = byId(client)
+  const exe = harness && which(harness.bin)
+  if (!exe) throw new Exit('The selected harness is unavailable.')
+  const base = join(
+    DIR,
+    'receivers',
+    markName(
+      site() +
+        ' ' +
+        name +
+        (['codex', 'claude-code'].includes(client) ? '' : ' ' + client),
+    ),
+  )
   mkdirSync(base, { recursive: true, mode: 0o700 })
   const lock = join(base, 'active')
   try {
@@ -106,10 +103,40 @@ export async function receive(args) {
       percent: s.percent,
       limit: s.limit,
     })
-  const usage = client === 'codex' ? () => usageCodex(300_000) : usageClaude
-  function windowNow() {
+  const appKey =
+    { 'claude-code': 'claude', 'gemini-cli': 'gemini', antigravity: 'agy' }[
+      client
+    ] || client
+  function usage() {
+    if (client === 'codex') return usageCodex(300_000)
+    if (client === 'claude-code') return usageClaude()
+    const history = readJson(
+      join(HOME, '.shoal-workbench', 'quota-history.json'),
+    )
+    const windows = Object.entries(history?.windows || {}).flatMap(([k, v]) => {
+      const r = v.current
+      return k.startsWith(appKey + ':') &&
+        r &&
+        Math.abs(Date.now() - r.at) < 300_000
+        ? [
+            {
+              name: k.slice(appKey.length + 1),
+              used: r.used,
+              resets_at: r.resetsAt,
+            },
+          ]
+        : []
+    })
+    return { windows }
+  }
+  let lastRead = 0,
+    lastWindow
+  function windowNow(fresh = false) {
     const now = Date.now()
-    return usage()
+    if (!fresh && now - lastRead < 30_000)
+      return lastWindow?.end > now ? lastWindow : undefined
+    lastRead = now
+    lastWindow = usage()
       ?.windows.map((w) => {
         const at = Number(w.resets_at)
         return {
@@ -123,6 +150,7 @@ export async function receive(args) {
       })
       .filter((w) => w.end > now && Number.isFinite(w.used))
       .sort((a, b) => a.end - b.end)[0]
+    return lastWindow
   }
   function action(command) {
     if (!s || ['ended', 'declined'].includes(s.state)) return
@@ -152,6 +180,7 @@ export async function receive(args) {
   async function choose(candidates) {
     const dir = mkdtempSync(join(tmpdir(), 'shoal-select-'))
     s.inFlight = true
+    if (s.budgetUnit === 'calls') s.used++
     save()
     try {
       const prompt =
@@ -165,33 +194,10 @@ export async function receive(args) {
             excerpt: String(x.excerpt || '').slice(0, 300),
           })),
         })
-      const args =
-        client === 'codex'
-          ? [
-              'exec',
-              '--skip-git-repo-check',
-              '--json',
-              '--sandbox',
-              'read-only',
-              prompt,
-            ]
-          : ['-p', '--tools', '', '--output-format', 'json', prompt]
-      const out = await child(exe, args, { cwd: dir })
-      s.used += counter(client, out)
-      const answer =
-        client === 'codex'
-          ? out
-              .trim()
-              .split('\n')
-              .flatMap((line) => {
-                try {
-                  return [JSON.parse(line)]
-                } catch {
-                  return []
-                }
-              })
-              .findLast((e) => e.item?.type === 'agent_message')?.item.text
-          : JSON.parse(out).result
+      const out = await child(exe, turnArgs(client, prompt, true), { cwd: dir })
+      const { text: answer, tokens } = receipt(client, out)
+      lastRead = 0
+      if (s.budgetUnit !== 'calls') s.used += tokens ?? 0
       const picked =
         /^\d+$/.test(String(answer).trim()) && candidates[Number(answer) - 1]
       if (picked) s.pick = picked.repository + '#' + picked.number
@@ -221,19 +227,18 @@ export async function receive(args) {
       action(control.stop ? 'stop' : control.desired)
       if (s.state !== 'running') return
       s.inFlight = true
+      if (s.budgetUnit === 'calls') s.used++
       s.seen.push(task)
       s.pick = null
       s.pool = null
       save()
-      const argv =
-        client === 'codex'
-          ? ['exec', '--json', '--sandbox', 'workspace-write', prepared.prompt]
-          : ['-p', '--output-format', 'json', prepared.prompt]
+      const argv = turnArgs(client, prepared.prompt)
       const out = await child(exe, argv, {
         cwd: prepared.cwd,
         env: { ...process.env, ...prepared.env },
       })
-      s.used += counter(client, out)
+      lastRead = 0
+      if (s.budgetUnit !== 'calls') s.used += receipt(client, out).tokens ?? 0
       if (!s.repeat || (s.cap && s.used >= s.cap)) s.state = 'ended'
     } catch {
       s.state = 'declined'
@@ -264,13 +269,21 @@ export async function receive(args) {
             ['declined', 'ended'].includes(s.state) &&
             !busy
           ) {
-            console.log(s.state + ' · ' + s.used + ' tokens')
+            console.log(
+              s.state +
+                ' · ' +
+                s.used +
+                (s.budgetUnit === 'calls' ? ' calls' : ' tokens'),
+            )
             s = null
             save()
           }
         }
+        const reading = windowNow()
+        const unit = reading ? 'plan' : fallbackUnit(client)
         const { order } = await post('receive', {
-          harness: client === 'codex' ? 'Codex' : 'Claude Code',
+          harness: harness.name,
+          budgetUnit: unit,
           device,
         })
         if (order && !s) {
@@ -283,7 +296,7 @@ export async function receive(args) {
             })
             continue
           }
-          const w = windowNow()
+          const w = reading
           const ack = await post('accept', {
             id: order.id,
             device,
@@ -297,23 +310,26 @@ export async function receive(args) {
               client,
               used: 0,
               seen: [],
-              state: w ? 'running' : 'declined',
+              budgetUnit: order.budgetUnit ?? 'plan',
+              state:
+                (order.budgetUnit ?? 'plan') === unit ? 'running' : 'declined',
               percent: w?.used,
               window: w?.name,
               end: w?.end,
-              limit: Math.min(100, (w?.used || 0) + order.points),
+              limit: w ? Math.min(100, w.used + order.points) : undefined,
             }
             save()
           }
         }
         if (s && !busy && s.state === 'running') {
-          const w = windowNow()
+          const w = reading
           if (w) s.percent = w.used
           if (
-            !w ||
-            w.name !== s.window ||
-            w.end !== s.end ||
-            w.used >= s.limit ||
+            ((s.budgetUnit ?? 'plan') === 'plan' &&
+              (!w ||
+                w.name !== s.window ||
+                w.end !== s.end ||
+                w.used >= s.limit)) ||
             (s.cap && s.used >= s.cap)
           )
             action('stop')
@@ -351,7 +367,7 @@ export async function receive(args) {
           ? s.state +
             ' · ' +
             s.used +
-            ' tokens · ' +
+            (s.budgetUnit === 'calls' ? ' calls · ' : ' tokens · ') +
             (s.seen.at(-1) || s.first || '…')
           : 'online'
         if (last !== label) {

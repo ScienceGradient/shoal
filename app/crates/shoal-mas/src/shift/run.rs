@@ -1854,6 +1854,17 @@ pub fn receiver_setting(enable: Option<bool>) -> Result<bool, String> {
     }
 }
 
+fn web_plan_window(readings: &[super::Reading], now: i64) -> Option<&super::Reading> {
+    readings
+        .iter()
+        .filter(|w| {
+            w.resets_at.is_some_and(|at| at > now)
+                && w.taken_at
+                    .is_some_and(|at| (0..300_000).contains(&(now - at)))
+        })
+        .min_by_key(|w| w.resets_at)
+}
+
 async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
     let home = home();
     let Some(grant) = receiver_grant() else {
@@ -1880,10 +1891,18 @@ async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
             &link.site,
             Some(token),
         );
+        let readings = starter.quota("claude", false).await.unwrap_or_default();
+        let unit = if web_plan_window(&readings, now_ms()).is_some() {
+            "plan"
+        } else {
+            "tokens"
+        };
         let Ok(reply) = client
             .post_json(
                 "/api/delegation/receive",
-                Some(&serde_json::json!({"harness":"Claude Code","device":device})),
+                Some(
+                    &serde_json::json!({"harness":"Claude Code","device":device,"budgetUnit":unit}),
+                ),
             )
             .await
         else {
@@ -1917,21 +1936,28 @@ async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
             continue;
         }
         let started = async {
-            let points = o["points"]
-                .as_f64()
-                .filter(|n| (0.1..=100.0).contains(n) && (n * 10.0).fract() == 0.0)
-                .ok_or("points")?;
-            let now = now_ms();
-            let readings = starter.quota("claude", true).await?;
-            let window = readings
-                .iter()
-                .filter(|w| {
-                    w.resets_at.is_some_and(|at| at > now)
-                        && w.taken_at
-                            .is_some_and(|at| (0..300_000).contains(&(now - at)))
-                })
-                .min_by_key(|w| w.resets_at)
-                .ok_or("no fresh plan reading")?;
+            let (tokens, windows) = match o["budgetUnit"].as_str().unwrap_or("plan") {
+                "plan" => {
+                    let points = o["points"]
+                        .as_f64()
+                        .filter(|n| (0.1..=100.0).contains(n) && (n * 10.0).fract() == 0.0)
+                        .ok_or("points")?;
+                    let readings = starter.quota("claude", true).await?;
+                    let window =
+                        web_plan_window(&readings, now_ms()).ok_or("no fresh plan reading")?;
+                    (
+                        0,
+                        vec![super::Watch {
+                            client: "claude".into(),
+                            window: window.window.clone(),
+                            up_to: (window.used + points).min(100.0 - window.keep),
+                            expires_at: window.resets_at,
+                        }],
+                    )
+                }
+                "tokens" if cap > 0 => (cap, Vec::new()),
+                _ => return Err("Unsupported budget".into()),
+            };
             let ask = Ask {
                 asked: o["say"].as_str().unwrap_or("").to_owned(),
                 source: Source::Shoal {
@@ -1948,18 +1974,13 @@ async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
                     keeper: "claude".into(),
                     clients: vec!["claude".into()],
                     parallel: 1,
-                    tokens: cap,
+                    tokens,
                     minutes: 0,
                     confirm: false,
                     wake: true,
                     review: super::Review::Site,
                     when: Default::default(),
-                    windows: vec![super::Watch {
-                        client: "claude".into(),
-                        window: window.window.clone(),
-                        up_to: (window.used + points).min(100.0 - window.keep),
-                        expires_at: window.resets_at,
-                    }],
+                    windows,
                 },
             };
             let report = serde_json::json!({"id":id,"state":"planning","used":0,"cap":cap});

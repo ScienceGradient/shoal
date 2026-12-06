@@ -339,13 +339,13 @@ export function ShiftOrder({
       (w.line.left - keep <= 10 || forecast(w.line, now)?.kind === "runsOut"),
   );
 
-  const tokens = Number(draft.tokens);
+  const tokens = main ? 0 : Number(draft.tokens);
   const windowEnd = Date.parse(main?.line.resetsAt ?? "");
   const missingWindow = allowance != null && !(windowEnd > now);
   const badTokens =
     !Number.isSafeInteger(tokens) ||
     tokens < 0 ||
-    (draft.tokens !== "" && tokens === 0);
+    (!main && draft.tokens !== "" && tokens === 0);
   const first = normalizeTask(draft.first, link?.site);
   const badFirst = kind === "shoal" && draft.first.trim() !== "" && !first;
   const starts =
@@ -684,7 +684,10 @@ export function ShiftOrder({
                       onChange={(e) =>
                         setPoints(
                           e.target.value
-                            ? Math.min(100, Math.max(0.1, Number(e.target.value)))
+                            ? Math.min(
+                                100,
+                                Math.max(0.1, Number(e.target.value)),
+                              )
                             : null,
                         )
                       }
@@ -793,48 +796,50 @@ export function ShiftOrder({
                     ))}
                   </>
                 )}
-                <details
-                  className="mt-3 text-caption"
-                  onToggle={(e) => setShowTokenLimit(e.currentTarget.open)}
-                >
-                  <summary>
-                    {t("shoal.shift.order.tokenLimit")}
-                    {draft.tokens &&
-                      ` · ${Number(draft.tokens).toLocaleString()}`}
-                  </summary>
-                  {showTokenLimit && (
-                    <input
-                      type="range"
-                      min="0"
-                      max="81"
-                      step="1"
-                      aria-label={t("shoal.shift.order.tokenLimit")}
-                      value={
-                        draft.tokens
-                          ? Math.max(
-                              1,
-                              Math.round(
-                                Math.log10(Number(draft.tokens)) * 10,
-                              ) + 1,
-                            )
-                          : 0
-                      }
-                      onChange={(e) =>
-                        change({
-                          tokens:
-                            e.target.value === "0"
-                              ? ""
-                              : String(
-                                  Math.round(
-                                    10 ** ((Number(e.target.value) - 1) / 10),
+                {!main && (
+                  <details
+                    className="mt-3 text-caption"
+                    onToggle={(e) => setShowTokenLimit(e.currentTarget.open)}
+                  >
+                    <summary>
+                      {t("shoal.shift.order.tokenLimit")}
+                      {draft.tokens &&
+                        ` · ${Number(draft.tokens).toLocaleString()}`}
+                    </summary>
+                    {showTokenLimit && (
+                      <input
+                        type="range"
+                        min="0"
+                        max="81"
+                        step="1"
+                        aria-label={t("shoal.shift.order.tokenLimit")}
+                        value={
+                          draft.tokens
+                            ? Math.max(
+                                1,
+                                Math.round(
+                                  Math.log10(Number(draft.tokens)) * 10,
+                                ) + 1,
+                              )
+                            : 0
+                        }
+                        onChange={(e) =>
+                          change({
+                            tokens:
+                              e.target.value === "0"
+                                ? ""
+                                : String(
+                                    Math.round(
+                                      10 ** ((Number(e.target.value) - 1) / 10),
+                                    ),
                                   ),
-                                ),
-                        })
-                      }
-                    />
-                  )}
-                  <p>{t("shoal.shift.order.tokenHint")}</p>
-                </details>
+                          })
+                        }
+                      />
+                    )}
+                    <p>{t("shoal.shift.order.tokenHint")}</p>
+                  </details>
+                )}
               </Part>
 
               <Part name={t("shoal.shift.order.when")}>
