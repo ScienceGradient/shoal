@@ -424,6 +424,8 @@ pub struct Line {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+    #[serde(default)]
+    pub paused_from: Option<State>,
     /// Every session the shift started, the maintainer's included, live or ended
     #[serde(default)]
     pub sessions: Vec<Session>,

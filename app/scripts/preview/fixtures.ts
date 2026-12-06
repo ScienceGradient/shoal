@@ -1275,6 +1275,9 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
       data: encode(screenOf(id, SCENE, cols, titleOf(id))),
     });
   },
+  shift_report_time: () => Date.now(),
+  shift_receiver: () => true,
+  shift_cli_orders: () => [],
   shift_now: () => shift,
   // newest first: this morning's on tidytext, then last night's on Shoal (unless that is the one shown)
   shift_past: () =>

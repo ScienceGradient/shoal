@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -545,12 +546,105 @@ export function ShiftPage({
       onNewProject={onNewProject}
     />
   );
+  const cliOrders = useQuery({
+    queryKey: ["shift-cli-orders"],
+    queryFn: () =>
+      invoke<
+        {
+          receiver: string;
+          id: string;
+          name: string;
+          state: string;
+          task: string;
+          used: number;
+          cap: number;
+          lastContact?: number;
+        }[]
+      >("shift_cli_orders"),
+    refetchInterval: 3000,
+  });
+  const receiver = useQuery({
+    queryKey: ["shift-receiver"],
+    queryFn: () => invoke<boolean>("shift_receiver"),
+  });
+  const reported = useQuery({
+    queryKey: ["shift-report-time", shift?.id],
+    queryFn: () =>
+      invoke<number | null>("shift_report_time", { id: shift?.id }),
+    enabled:
+      !!shift &&
+      shift.state !== "ended" &&
+      shift.source.kind === "shoal" &&
+      !!shift.source.reportAs,
+    refetchInterval: 5000,
+  });
+  const connection = (at: number | null | undefined) =>
+    t(
+      at && Date.now() - at < 45000
+        ? "shoal.shift.order.connected"
+        : "shoal.shift.order.unconfirmed",
+    );
   const tab = (
-    <AppPageHeader
-      icon={<ShiftIcon className="h-4 w-4" strokeWidth={1.5} />}
-      title={t("shoal.shift.title")}
-      subtitle={t("shoal.shift.subtitle")}
-    />
+    <>
+      <AppPageHeader
+        icon={<ShiftIcon className="h-4 w-4" strokeWidth={1.5} />}
+        title={t("shoal.shift.title")}
+        subtitle={t("shoal.shift.subtitle")}
+      />
+      <details className="px-7 py-1 text-caption">
+        <summary>
+          {t(
+            receiver.data
+              ? "shoal.shift.order.webOn"
+              : "shoal.shift.order.webOff",
+          )}
+        </summary>
+        <label className="flex items-center gap-2 py-1">
+          <input
+            type="checkbox"
+            checked={receiver.data === true}
+            onChange={async (e) => {
+              try {
+                await invoke("shift_receiver", { enable: e.target.checked });
+                await receiver.refetch();
+              } catch (error) {
+                toast.error(String(error));
+              }
+            }}
+          />
+          {t("shoal.shift.order.receiveWeb")} · Claude Code
+        </label>
+      </details>
+      {cliOrders.data?.map((order) => (
+        <div
+          key={order.id}
+          className="flex items-center gap-3 px-7 py-1 text-caption"
+        >
+          <b>{order.name}</b> {order.task} ·{" "}
+          {t(`shoal.shift.is.${order.state}`, { defaultValue: order.state })} ·{" "}
+          {connection(order.lastContact)} · {order.used.toLocaleString()}
+          {order.cap ? " / " + order.cap.toLocaleString() : ""} tokens
+          {["running", "paused"].includes(order.state) && (
+            <Button
+              size="sm"
+              onClick={() =>
+                invoke("shift_cli_control", {
+                  receiver: order.receiver,
+                  id: order.id,
+                  command: order.state === "paused" ? "resume" : "pause",
+                }).catch((error) => toast.error(String(error)))
+              }
+            >
+              {t(
+                order.state === "paused"
+                  ? "shoal.shift.resume"
+                  : "shoal.shift.pause",
+              )}
+            </Button>
+          )}
+        </div>
+      ))}
+    </>
   );
 
   if (isPending) return tab;
@@ -688,6 +782,13 @@ export function ShiftPage({
           }
         />
         <Asked shift={shift} />
+        {shift.source.kind === "shoal" &&
+          shift.source.reportAs &&
+          shift.state !== "ended" && (
+            <p className="px-7 text-caption text-fg-3">
+              {connection(reported.data)} · {shift.source.reportAs}
+            </p>
+          )}
         <ShiftSummary
           shift={shift}
           branch={branch}
@@ -727,7 +828,7 @@ export function ShiftPage({
         actions={
           <>
             {onSite}
-            {state === "running" && (
+            {["planning", "confirm", "running"].includes(state) && (
               <Button
                 variant="neutral"
                 size="regular"
@@ -768,6 +869,13 @@ export function ShiftPage({
       />
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         <Asked shift={shift} />
+        {shift.source.kind === "shoal" &&
+          shift.source.reportAs &&
+          shift.state !== "ended" && (
+            <p className="px-7 text-caption text-fg-3">
+              {connection(reported.data)} · {shift.source.reportAs}
+            </p>
+          )}
         {state === "armed" && shift.board.length === 0 ? (
           <Armed shift={shift} />
         ) : (

@@ -4730,6 +4730,7 @@ dependencies = [
  "shoal-quota",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

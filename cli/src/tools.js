@@ -366,7 +366,7 @@ export async function release(args) {
  * at most five minutes old (a file read, and no process), else its own /usage command, which makes no model call. The
  * command runs in safe mode and keeps no session, so none of the person's hooks or plugins run and nothing is left in
  * their history. Of Claude Code's file only the plan's name and that figure are read: it holds no credential. */
-function usageClaude() {
+export function usageClaude() {
   const own = readJson(join(process.env.CLAUDE_CONFIG_DIR || HOME, '.claude.json')) || {}
   const cached = own.cachedUsageUtilization
   let limits = Math.abs(Date.now() - cached?.fetchedAtMs) <= 300_000 ? cached.utilization?.limits : null
@@ -387,7 +387,7 @@ function usageClaude() {
   return windows.length ? { plan: acct.planDisplayName ? `Claude ${acct.planDisplayName}` : 'Claude', windows } : null
 }
 
-function usageCodex() {
+export function usageCodex(maxAge = Infinity) {
   const root = join(process.env.CODEX_HOME || join(HOME, '.codex'), 'sessions'), files = []
   const walk = (d, depth) => { try { for (const f of readdirSync(d)) { const p = join(d, f); depth < 3 ? walk(p, depth + 1) : /^rollout-.*\.jsonl$/.test(f) && files.push(p) } } catch {} }
   walk(root, 0)
@@ -395,7 +395,11 @@ function usageCodex() {
   for (const f of files.slice(-5).reverse()) {
     const lines = read(f).split('\n').filter(l => l.includes('"rate_limits"'))
     let rl
-    try { rl = JSON.parse(lines.at(-1)).payload?.rate_limits } catch {}
+    try {
+      const event = JSON.parse(lines.at(-1))
+      if (Number.isFinite(maxAge) && !(Math.abs(Date.now() - Date.parse(event.timestamp)) <= maxAge)) continue
+      rl = event.payload?.rate_limits
+    } catch {}
     if (!rl) continue
     const name = m => (m === 300 ? '5h' : m === 10080 ? 'week' : m % 60 === 0 ? `${m / 60}h` : `${m}m`)
     const windows = [rl.primary, rl.secondary].filter(w => w && w.resets_at > Date.now() / 1000).map(w => ({ name: name(w.window_minutes), used: w.used_percent, resets_at: w.resets_at }))

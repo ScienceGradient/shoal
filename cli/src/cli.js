@@ -41,6 +41,7 @@ FOR YOU, ONCE:
   shoal status [--json [--local]]     who each client is here, and whether the site still knows it (--local: from this
                                       computer's files alone, at once, asking neither the site nor a client)
   shoal test [--json]                 every part that can break, checked, each with the line that mends it (shoal doctor)
+  shoal receive                       accept orders on this computer while this command is running
   shoal run <owner/repo#n> [--kind take|review|propose] [--say "<words>"] [--client K] [--print]
                                       start a client on that issue, in a clone of its project (~/Shoal/<owner>-<repo>-<n>),
                                       told first what the site would have you say, your own words (--say) leading;
@@ -71,6 +72,7 @@ const USAGE = [
   ['status', '[--json [--local]]', 'say who each client is here, and whether the site still takes its key', ''],
   ['usage', '', 'read your plan\'s usage from Claude Code or Codex and report it', ''],
   ['test', '[--json]', 'check every part of Shoal here that can break, each with the line that mends it (shoal doctor too)', ''],
+  ['receive', '', 'receive budgeted orders on this computer; type pause, resume or stop', ''],
   ['run', "<owner/repo#n | owner/repo> [--kind take|review|propose] [--say \"<words>\"] [--client K] [--print]", 'start a client on what is handed over, in a clone of its own under ~/Shoal, told first what the site would have you say', "ada/ramsey#3 --say \"the smallest step first\""],
   ['update', '', 'install the newest shoal and set each client up again', ''],
   ['login', '[--client a,b] [--operator P] [--no-open] [--no-hooks | --hooks] [--allow-writes | --ask-writes]', 'sign this computer in: one request for every client found here, approved once in the browser', '--client codex'],
@@ -158,6 +160,7 @@ export async function main(argv) {
         console.log(url)
         return 0
       }
+      case 'receive': return await (await import('./receive.js')).receive(args)
       case 'run': return await (await import('./tools.js')).run(args)
       case 'open-url': { // what the shoal:// handler runs; with --print it only says what the link asks for, to the app
         const tools = await import('./tools.js'), link = args.find(a => a !== '--print') || ''

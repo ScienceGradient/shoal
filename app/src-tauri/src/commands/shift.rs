@@ -297,3 +297,55 @@ mod tests {
         }
     }
 }
+
+#[tauri::command]
+pub fn shift_receiver(enable: Option<bool>) -> Result<bool, String> {
+    run::receiver_setting(enable)
+}
+
+fn cli_receivers() -> std::path::PathBuf {
+    std::env::var_os("SHOAL_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| shoal_base::config::get_home_dir().join(".shoal"))
+        .join("receivers")
+}
+
+#[tauri::command]
+pub fn shift_cli_orders() -> Vec<serde_json::Value> {
+    let mut orders = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(cli_receivers()) {
+        for entry in entries.flatten() {
+            let Ok(bytes) = std::fs::read(entry.path().join("order.json")) else {
+                continue;
+            };
+            let Ok(order) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                continue;
+            };
+            if order["id"].is_string() {
+                orders.push(serde_json::json!({"receiver":entry.file_name().to_string_lossy(),"id":order["id"],"name":order["name"],"state":order["state"],"used":order["used"],"cap":order["cap"],"lastContact":order["lastContact"],"task":order["seen"].as_array().and_then(|a|a.last()).unwrap_or(&order["first"])}));
+            }
+        }
+    }
+    orders
+}
+
+#[tauri::command]
+pub fn shift_cli_control(receiver: String, id: String, command: String) -> Result<(), String> {
+    if receiver.len() != 16
+        || !receiver.bytes().all(|b| b.is_ascii_hexdigit())
+        || !matches!(command.as_str(), "pause" | "resume" | "stop")
+    {
+        return Err("Invalid receiver command".into());
+    }
+    let message = serde_json::json!({"id":id,"command":command,"seq":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string()});
+    shoal_core::atomic_write(
+        &cli_receivers().join(receiver).join("command.json"),
+        message.to_string().as_bytes(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn shift_report_time(id: String) -> Option<i64> {
+    run::report_time(&id)
+}

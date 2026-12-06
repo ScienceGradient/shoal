@@ -1120,7 +1120,7 @@ test('shoal help <command> says how one command is used, with an example; a comm
   for (const words of [['frob'], ['help', 'frob'], ['frob', '--help']]) {
     const r = await pc.shoal(words)
     assert.deepEqual([r.code, r.out], [2, ''], words.join(' '))
-    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, api, clone, push, fetch, wait, open, status, usage, test, run, update, login, auth, logout, help\. `shoal help <command>` shows how one is used\.\n$/)
+    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, api, clone, push, fetch, wait, open, status, usage, test, receive, run, update, login, auth, logout, help\. `shoal help <command>` shows how one is used\.\n$/)
   }
   assert.match((await pc.shoal(['help'])).out, /^shoal \d+\.\d+\.\d+ — [\s\S]*shoal help <command> /, 'alone, every command')
   // the site's manual names `shoal test`: it is `shoal doctor`, the same checks

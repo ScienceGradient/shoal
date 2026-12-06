@@ -1088,7 +1088,7 @@ describe("the shift order", () => {
     await waitFor(() => expect(backend.sent("shift_end")).toHaveLength(1));
   });
 
-  it("takes work from Shoal by an activity's name, three helpers at once", async () => {
+  it("starts one task directly from the selected Shoal activity", async () => {
     const backend = fakeShift();
     around({ weekly: true });
     page();
@@ -1125,7 +1125,7 @@ describe("the shift order", () => {
         site: SITE,
         scope: ["Millennium Prize Problems"],
       },
-      budget: { parallel: 3 },
+      budget: { parallel: 1, confirm: false },
     });
     // on the shift's page that ask is not put in the person's mouth
     expect(

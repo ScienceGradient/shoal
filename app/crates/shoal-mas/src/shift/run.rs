@@ -22,6 +22,16 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// One change to a shift at a time: the ticker's beat, or a command of the page.
+static LAST_REPORT: Mutex<Option<(String, i64)>> = Mutex::new(None);
+pub fn report_time(id: &str) -> Option<i64> {
+    LAST_REPORT
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|(key, _)| key == id)
+        .map(|(_, at)| *at)
+}
+static WEB_ACK: Mutex<Option<(String, i64)>> = Mutex::new(None);
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A project's check that runs now, by `repo#n:head`: run once, in the background.
@@ -177,6 +187,15 @@ pub async fn start(
     terminals: &Terminals,
     ask: Ask,
 ) -> Result<Shift, String> {
+    start_order(starter, terminals, ask, None).await
+}
+
+async fn start_order(
+    starter: &dyn Starter,
+    terminals: &Terminals,
+    ask: Ask,
+    id: Option<&str>,
+) -> Result<Shift, String> {
     let Ask {
         asked,
         source,
@@ -224,6 +243,11 @@ pub async fn start(
         }
     }
     let _one = ONE.lock().await;
+    if let Some(id) = id {
+        if let Ok(existing) = load(id) {
+            return Ok(existing);
+        }
+    }
     if running().is_some() {
         return Err(shoal_core::say("shiftRunning", &[]));
     }
@@ -240,7 +264,9 @@ pub async fn start(
         .collect();
     let when = budget.when.clone();
     let mut shift = Shift {
-        id: chrono::Local::now().format("%Y%m%d-%H%M%S").to_string(),
+        id: id
+            .map(str::to_owned)
+            .unwrap_or_else(|| chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()),
         asked,
         source,
         budget,
@@ -554,7 +580,8 @@ fn stop(shift: &mut Shift, why: Why) {
 /// No new session starts, and only the person's own lines reach the maintainer, until it is resumed.
 pub async fn pause(starter: &dyn Starter, id: &str) -> Result<Shift, String> {
     change(starter, id, |s| match s.state {
-        State::Running => {
+        State::Running | State::Planning | State::Confirm => {
+            s.track.paused_from = Some(s.state);
             s.state = State::Paused;
             set_why(s, Some(decide::by_person("paused-by-person", "paused")));
             Ok(())
@@ -567,7 +594,7 @@ pub async fn pause(starter: &dyn Starter, id: &str) -> Result<Shift, String> {
 pub async fn resume(starter: &dyn Starter, id: &str) -> Result<Shift, String> {
     change(starter, id, |s| match s.state {
         State::Paused => {
-            s.state = State::Running;
+            s.state = s.track.paused_from.take().unwrap_or(State::Running);
             let stopped = s.track.stop_why.clone();
             set_why(s, stopped);
             Ok(())
@@ -1771,8 +1798,200 @@ fn finish(shift: &mut Shift, now: i64) {
     shift.keeper.doing = None;
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+struct ReceiverGrant {
+    device: String,
+    site: String,
+    logins: Vec<String>,
+}
+
+fn grant_file() -> PathBuf {
+    home().join(".shoal/workbench-receiver")
+}
+
+fn receiver_grant() -> Option<ReceiverGrant> {
+    serde_json::from_slice(&std::fs::read(grant_file()).ok()?).ok()
+}
+
+/// Only the accounts paired when the machine owner authorized remote starts may receive.
+pub fn receiver_setting(enable: Option<bool>) -> Result<bool, String> {
+    let link = shoal_link::link::load(&home(), std::env::var("SHOAL_SITE").ok().as_deref());
+    match enable {
+        Some(true) => {
+            let logins: Vec<_> = link
+                .agents
+                .iter()
+                .filter(|a| a.app == "claude")
+                .map(|a| a.login.clone())
+                .collect();
+            if logins.is_empty() {
+                return Err(
+                    "Pair Claude Code in Workbench, or run shoal receive with a paired CLI.".into(),
+                );
+            }
+            let grant = ReceiverGrant {
+                device: uuid::Uuid::new_v4().simple().to_string(),
+                site: link.site,
+                logins,
+            };
+            let data = serde_json::to_vec(&grant).map_err(|e| e.to_string())?;
+            shoal_core::atomic_write(&grant_file(), &data).map_err(|e| e.to_string())?;
+            Ok(true)
+        }
+        Some(false) => {
+            if grant_file().exists() {
+                std::fs::remove_file(grant_file()).map_err(|e| e.to_string())?;
+            }
+            Ok(false)
+        }
+        None => Ok(receiver_grant().is_some_and(|grant| {
+            grant.site == link.site
+                && link
+                    .agents
+                    .iter()
+                    .any(|a| a.app == "claude" && grant.logins.contains(&a.login))
+        })),
+    }
+}
+
+async fn receive_web(starter: &dyn Starter, terminals: &Terminals) {
+    let home = home();
+    let Some(grant) = receiver_grant() else {
+        return;
+    };
+    if starter.program("claude").is_none() {
+        return;
+    }
+    let link = shoal_link::link::load(&home, std::env::var("SHOAL_SITE").ok().as_deref());
+    if grant.site != link.site {
+        return;
+    }
+    let device = grant.device;
+    for a in link
+        .agents
+        .iter()
+        .filter(|a| a.app == "claude" && grant.logins.contains(&a.login))
+    {
+        let Some(token) = shoal_link::link::read_token(&home, &link.site, &a.login) else {
+            continue;
+        };
+        let client = shoal_link::site::Client::new(
+            shoal_base::http_client::get_for_url(&link.site),
+            &link.site,
+            Some(token),
+        );
+        let Ok(reply) = client
+            .post_json(
+                "/api/delegation/receive",
+                Some(&serde_json::json!({"harness":"Claude Code","device":device})),
+            )
+            .await
+        else {
+            continue;
+        };
+        let o = &reply["order"];
+        let Some(id) = o["id"].as_str().filter(|s| {
+            s.len() == 28 && s.starts_with("web-") && s[4..].bytes().all(|b| b.is_ascii_hexdigit())
+        }) else {
+            continue;
+        };
+        if load(id).is_ok() {
+            continue;
+        }
+        let cap = o["cap"].as_u64().unwrap_or(0);
+        if o["stop"] == true {
+            let report = serde_json::json!({"id":id,"state":"ended","used":0,"cap":cap});
+            let _ = client
+                .post_json("/api/delegation/report", Some(&report))
+                .await;
+            continue;
+        }
+        let accept = serde_json::json!({"id":id,"device":device,"retry":o["retry"]});
+        let Ok(ack) = client
+            .post_json("/api/delegation/accept", Some(&accept))
+            .await
+        else {
+            continue;
+        };
+        if ack["accepted"] != true {
+            continue;
+        }
+        let started = async {
+            let points = o["points"]
+                .as_u64()
+                .filter(|n| (1..=100).contains(n))
+                .ok_or("points")?;
+            let now = now_ms();
+            let readings = starter.quota("claude", true).await?;
+            let window = readings
+                .iter()
+                .filter(|w| {
+                    w.resets_at.is_some_and(|at| at > now)
+                        && w.taken_at
+                            .is_some_and(|at| (0..300_000).contains(&(now - at)))
+                })
+                .min_by_key(|w| w.resets_at)
+                .ok_or("no fresh plan reading")?;
+            let ask = Ask {
+                asked: o["say"].as_str().unwrap_or("").to_owned(),
+                source: Source::Shoal {
+                    site: link.site.clone(),
+                    scope: Vec::new(),
+                    first: o["first"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_owned),
+                    single_task: Some(o["repeat"] != true),
+                    report_as: Some(a.login.clone()),
+                },
+                budget: Budget {
+                    keeper: "claude".into(),
+                    clients: vec!["claude".into()],
+                    parallel: 1,
+                    tokens: cap,
+                    minutes: 0,
+                    confirm: false,
+                    wake: true,
+                    review: super::Review::Site,
+                    when: Default::default(),
+                    windows: vec![super::Watch {
+                        client: "claude".into(),
+                        window: window.window.clone(),
+                        up_to: (window.used + points as f64).min(100.0 - window.keep),
+                        expires_at: window.resets_at,
+                    }],
+                },
+            };
+            let report = serde_json::json!({"id":id,"state":"planning","used":0,"cap":cap});
+            let control = client
+                .post_json("/api/delegation/report", Some(&report))
+                .await
+                .map_err(|e| e.to_string())?;
+            if control["stop"] == true {
+                return Err("Order cancelled".into());
+            }
+            if !receiver_grant().is_some_and(|grant| grant.device == device) {
+                return Err("Web orders disabled".into());
+            }
+            start_order(starter, terminals, ask, Some(id))
+                .await
+                .map(|_| ())
+        }
+        .await;
+        if started.is_err() {
+            let _ = client
+                .post_json(
+                    "/api/delegation/report",
+                    Some(&serde_json::json!({"id":id,"state":"declined","used":0,"cap":cap})),
+                )
+                .await;
+        }
+    }
+}
+
 /// The local opt-in selects a single account on the paired site. Only counters and state leave the machine.
 pub async fn report_remote(starter: &dyn Starter, terminals: &Terminals) {
+    receive_web(starter, terminals).await;
     let Ok(shifts) = tokio::task::spawn_blocking(all).await else {
         return;
     };
@@ -1827,16 +2046,31 @@ async fn report_one(starter: &dyn Starter, terminals: &Terminals, s: &Shift, rec
     } else {
         serde_json::json!(s.state)
     };
-    let report =
-        serde_json::json!({"id":s.id,"state":state,"used":s.spent.tokens,"cap":s.budget.tokens});
+    let report = serde_json::json!({"id":s.id,"state":state,"used":s.spent.tokens,"cap":s.budget.tokens,"controls":true,"percent":s.spent.windows.first().map(|w|w.now),"limit":s.spent.windows.first().map(|w|w.up_to)});
     if let Ok(reply) = client
         .post_json("/api/delegation/report", Some(&report))
         .await
     {
+        if s.state != State::Ended {
+            *LAST_REPORT.lock().unwrap() = Some((s.id.clone(), now_ms()));
+        }
+        if s.id.starts_with("web-") {
+            *WEB_ACK.lock().unwrap() = if reply["stop"] == true || reply["desired"] == "pause" {
+                None
+            } else {
+                Some((s.id.clone(), now_ms()))
+            };
+        }
         if s.state == State::Ended {
             let _ = std::fs::write(receipt, []);
         } else if reply["stop"] == true && s.track.stop.is_none() {
             let _ = end(starter, terminals, &s.id).await;
+        } else if reply["desired"] == "pause"
+            && matches!(s.state, State::Running | State::Planning | State::Confirm)
+        {
+            let _ = pause(starter, &s.id).await;
+        } else if reply["desired"] == "resume" && s.state == State::Paused {
+            let _ = resume(starter, &s.id).await;
         }
     }
 }
@@ -2043,7 +2277,21 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
     }
     sum_spent(&mut shift, now);
 
+    let reachable = !shift.id.starts_with("web-")
+        || WEB_ACK
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(id, at)| id == &shift.id && now - *at < 30_000);
     for step in decide::steps(&shift, &board, now) {
+        if !reachable
+            && matches!(
+                step,
+                Step::Start(_) | Step::Back(_, _) | Step::Review(_) | Step::Wake(_)
+            )
+        {
+            continue;
+        }
         if let Err(e) = carry_out(starter, terminals, &mut shift, &board, step, now).await {
             log::warn!("the shift: {e}");
         }
@@ -2056,7 +2304,7 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
         .terminal
         .as_deref()
         .and_then(|t| starter.typed_at(t));
-    if let Some(i) = decide::next_line(&shift, typed, now) {
+    if let Some(i) = decide::next_line(&shift, typed, now).filter(|_| reachable) {
         let line = shift.log[i].line.clone();
         let _ = desk::write_view(&places(&shift.id).desk, &shift, now);
         // a line typed may be typed once more if it goes unheard; one a maintainer was started with may not
