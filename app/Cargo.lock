@@ -4624,7 +4624,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shoal-base"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -4651,7 +4651,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-clients"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4673,7 +4673,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4695,7 +4695,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-link"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "futures",
@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-mas"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4734,7 +4734,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-quota"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "hmac",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-sessions"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4773,7 +4773,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-sources"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "chrono",
@@ -4800,7 +4800,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-usage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -4823,7 +4823,7 @@ dependencies = [
 
 [[package]]
 name = "shoal-workbench"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "auto-launch",

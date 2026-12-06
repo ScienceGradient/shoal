@@ -45,7 +45,7 @@ const appWindow = new Proxy(
 );
 export const getCurrentWindow = () => appWindow;
 
-export const getVersion = async () => "0.2.0";
+export const getVersion = async () => "0.3.0";
 export const homeDir = async () => "/Users/ada";
 export const join = async (...parts: string[]) => parts.join("/");
 
