@@ -630,6 +630,12 @@ test('run hands over a pull request to review and a project to propose an issue 
   const say = 'do not merge: tell me what you make of it'
   const plan = { client: 'claude-code', login: 'ada-claude', program: 'claude' }
 
+  const ordered = await pc.shoal(['run', 'ada/x#2', '--print', '--say', say], { env: { SHOAL_ORDER_LANG: 'zh' } })
+  assert.equal(ordered.code, 0, ordered.err)
+  assert.equal(JSON.parse(ordered.out).prompt, `${OWN_LEAD}\n“${say}”\n\nThe site’s words to take 2.`)
+  const lookup = new URL(seen.filter(x => x.path.startsWith('/api/repos/ada/x/handoff?')).at(-1).path, site)
+  assert.equal(lookup.searchParams.get('lang'), 'zh')
+  assert.equal(lookup.searchParams.has('say'), false)
   // a pull request to review: a clone of its own with the pull request's branch checked out, and the session on it
   const dir = join(pc.home, 'Shoal', 'ada-x-7')
   let o = await print('ada/x#7', '--kind', 'review', '--say', say)

@@ -227,7 +227,7 @@ export async function receive(args) {
         await child(
           process.execPath,
           [cli, 'run', task, '--client', client, '--say', s.say, '--print'],
-          { cwd: dir },
+          { cwd: dir, env: { ...process.env, SHOAL_ORDER_LANG: s.lang === 'zh' ? 'zh' : 'en' } },
         ),
       )
       if (s.state !== 'running') return

@@ -509,15 +509,18 @@ ${SAY_LAST}`,
  * no pull request, a closed issue), and that line ends the command with nothing started. `more`: what SITE_WORDS needs
  * of the clone and the pull request. */
 async function firstWords(kind, repo, n, say, more) {
-  const zh = /^zh/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '')
-  const q = new URLSearchParams({ kind, ...(n ? { issue: n } : {}), ...(say ? { say } : {}), ...(zh ? { lang: 'zh' } : {}) })
+  const zh = /^zh/i.test(process.env.SHOAL_ORDER_LANG || process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '')
+  const q = new URLSearchParams({ kind, ...(n ? { issue: n } : {}), ...(say && kind !== 'take' ? { say } : {}), ...(zh ? { lang: 'zh' } : {}) })
   try {
-    const { words } = (await call('GET', `/api/repos/${repo}/handoff?${q}`, { token: token() })).data
-    if (typeof words === 'string' && words.trim()) return words
+    const { words, ownLead } = (await call('GET', `/api/repos/${repo}/handoff?${q}`, { token: token() })).data
+    if (typeof words === 'string' && words.trim()) {
+      if (kind === 'take' && say) return `${ownLead || OWN_LEAD}\n“${say}”\n\n${words}`
+      return words
+    }
     throw new Exit(`${site()} gave no words for this hand-over.`)
   } catch (e) {
     if (!(e instanceof SiteError)) throw e
-    if (e.status !== 404) throw new Exit(refusal(e))
+    if (e.status !== 404 || process.env.SHOAL_ORDER_LANG) throw new Exit(refusal(e))
     return withOwn(SITE_WORDS[kind](repo, n, more), say)
   }
 }
