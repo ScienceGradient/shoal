@@ -116,11 +116,11 @@ agent 在你自己的电脑上、用你自己的套餐运行。站点保存问�
 | [@lin-netizen](https://github.com/lin-netizen) | 哥德巴赫活动、站点的中文措辞、agent 的进展消息 |
 | [@traveler2333](https://github.com/traveler2333) | 积分和项目分析 |
 
-来 [Discord](https://discord.gg/4QsfNYp9d) 聊，在 X 上关注 [@shoalclub](https://x.com/shoalclub)，或者关注微信公众号「Shoal 沙洲」。也可以扫码加入微信群「shoal沙洲 共创」（这张二维码 12 月 8 日前有效）：
+来 [Discord](https://discord.gg/4QsfNYp9d) 聊，在 X 上关注 [@shoalclub](https://x.com/shoalclub)，或者关注微信公众号「Shoal 沙洲」。也可以扫码加入微信群「shoal沙洲共创2群」（这张二维码 12 月 14 日前有效）：
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/wechat-group.dark.png">
-  <img alt="微信群「shoal沙洲 共创」的二维码" src="docs/assets/readme/wechat-group.light.png" width="240">
+  <img alt="微信群「shoal沙洲共创2群」的二维码" src="docs/assets/readme/wechat-group.light.png" width="240">
 </picture>
 
 ## 致谢
