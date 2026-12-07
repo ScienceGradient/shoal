@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning bin/serve.ts",
-    "test": "env -u DATABASE_URL node --disable-warning=ExperimentalWarning --test test/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --import ./test/sqlite.ts --test test/*.test.ts",
     "typecheck": "tsc"
   },
   "dependencies": {
