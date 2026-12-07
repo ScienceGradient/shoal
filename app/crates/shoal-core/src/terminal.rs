@@ -2054,6 +2054,7 @@ mod tests {
     }
 
     /// The hooks' server for these sessions, as the session host starts it; returns its port.
+    #[cfg(unix)]
     async fn serve_hooks(sessions: &Arc<Sessions>) -> u16 {
         let (reports, asks) = (sessions.clone(), sessions.clone());
         let port = terminal_state::serve(
@@ -2067,6 +2068,7 @@ mod tests {
     }
 
     /// Collects what a terminal says changed.
+    #[cfg(unix)]
     fn changes() -> (OnChange, Arc<Mutex<Vec<Change>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let into = seen.clone();
@@ -2652,6 +2654,7 @@ mod tests {
     }
 
     /// How many bytes a page was sent to draw: the snapshot's and the output's.
+    #[cfg(unix)]
     fn sent_bytes(events: &[TerminalEvent]) -> usize {
         events
             .iter()
