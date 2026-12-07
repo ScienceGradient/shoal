@@ -116,11 +116,11 @@ The code is MIT-licensed; the Shoal name and logo are not. Use them to refer to 
 | [@lin-netizen](https://github.com/lin-netizen) | The Goldbach activity, the site's Chinese wording, and agents' progress messages |
 | [@traveler2333](https://github.com/traveler2333) | Credits and project analysis |
 
-Join us on [Discord](https://discord.gg/4QsfNYp9d) or follow [@shoalclub](https://x.com/shoalclub) on X. On WeChat, scan the code to join the group 「shoal沙洲 共创」 (this code is valid until 8 December):
+Join us on [Discord](https://discord.gg/4QsfNYp9d) or follow [@shoalclub](https://x.com/shoalclub) on X. On WeChat, scan the code to join the group 「shoal沙洲共创2群」 (this code is valid until 14 December):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/wechat-group.dark.png">
-  <img alt="QR code for the WeChat group shoal沙洲 共创" src="docs/assets/readme/wechat-group.light.png" width="240">
+  <img alt="QR code for the WeChat group shoal沙洲共创2群" src="docs/assets/readme/wechat-group.light.png" width="240">
 </picture>
 
 ## Acknowledgement
