@@ -32,13 +32,17 @@ function child(program, args, options) {
       stdio: ['ignore', 'pipe', 'inherit'],
     })
     let out = ''
+    let overflow = false
+    p.stdout.setEncoding('utf8')
     p.stdout.on('data', (chunk) => {
-      out = (out + chunk).slice(-4_000_000)
+      if (overflow) return
+      overflow = out.length + chunk.length > 4_000_000
+      if (!overflow) out += chunk
     })
     p.stdout.on('error', reject)
     p.on('error', reject)
     p.on('close', (code) =>
-      code === 0
+      code === 0 && !overflow
         ? resolve(out)
         : reject(new Error('Client exited before reporting completion.')),
     )
@@ -60,7 +64,7 @@ export async function receive(args) {
     throw new Exit('Pair this harness with shoal login --client first.')
   const credential = token(name),
     harness = byId(client)
-  const exe = harness && which(harness.bin)
+  const exe = harness && which(harness.bin, { absolutePathOnly: true })
   if (!exe) throw new Exit('The selected harness is unavailable.')
   const base = join(
     DIR,
@@ -151,6 +155,10 @@ export async function receive(args) {
       .filter((w) => w.end > now && Number.isFinite(w.used))
       .sort((a, b) => a.end - b.end)[0]
     return lastWindow
+  }
+  function usageLabel() {
+    if (s.budgetUnit === 'plan') return `${s.percent ?? '–'}% / ${s.limit ?? '–'}%`
+    return s.used + (s.budgetUnit === 'calls' ? ' calls' : ' tokens')
   }
   function action(command) {
     if (!s || ['ended', 'declined'].includes(s.state)) return
@@ -270,10 +278,7 @@ export async function receive(args) {
             !busy
           ) {
             console.log(
-              s.state +
-                ' · ' +
-                s.used +
-                (s.budgetUnit === 'calls' ? ' calls' : ' tokens'),
+              s.state + ' · ' + usageLabel(),
             )
             s = null
             save()
@@ -366,8 +371,8 @@ export async function receive(args) {
         const label = s
           ? s.state +
             ' · ' +
-            s.used +
-            (s.budgetUnit === 'calls' ? ' calls · ' : ' tokens · ') +
+            usageLabel() +
+            ' · ' +
             (s.seen.at(-1) || s.first || '…')
           : 'online'
         if (last !== label) {

@@ -559,6 +559,8 @@ export function ShiftPage({
           used: number;
           cap: number;
           budgetUnit?: string;
+          percent?: number;
+          limit?: number;
           lastContact?: number;
         }[]
       >("shift_cli_orders"),
@@ -623,11 +625,10 @@ export function ShiftPage({
         >
           <b>{order.name}</b> {order.task} ·{" "}
           {t(`shoal.shift.is.${order.state}`, { defaultValue: order.state })} ·{" "}
-          {connection(order.lastContact)} · {order.used.toLocaleString()}
-          {order.cap ? " / " + order.cap.toLocaleString() : ""}{" "}
-          {order.budgetUnit === "calls"
-            ? t("shoal.shift.order.calls")
-            : "tokens"}
+          {connection(order.lastContact)} ·{" "}
+          {order.budgetUnit === "plan"
+            ? `${order.percent?.toLocaleString() ?? "–"}% / ${order.limit?.toLocaleString() ?? "–"}%`
+            : `${order.used.toLocaleString()}${order.cap ? " / " + order.cap.toLocaleString() : ""} ${order.budgetUnit === "calls" ? t("shoal.shift.order.calls") : "tokens"}`}
           {["running", "paused"].includes(order.state) && (
             <Button
               size="sm"

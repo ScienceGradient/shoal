@@ -24,8 +24,7 @@ export async function auth(words, usage) {
   if (!id || words.length > 1) throw new Exit(usage)
   const client = byId(id)
   if (!client) throw new Exit(`shoal auth: unknown client.\n${usage}`)
-  const login = LOGIN[client.id]
-  if (!login) throw new Exit(`shoal auth: sign in inside ${client.name}.`)
+  const login = LOGIN[client.id] ?? { inside: `${client.name} signs in within its own client. Open \`${client.bin}\` and use its provider configuration.` }
   const executable = which(client.bin, { absolutePathOnly: true })
   if (!executable) throw new Exit(`shoal auth: ${client.name} was not found on PATH. Install it and make \`${client.bin}\` available on PATH.`)
   if (login.inside) { console.log(login.inside); return 0 }

@@ -322,7 +322,7 @@ pub fn shift_cli_orders() -> Vec<serde_json::Value> {
                 continue;
             };
             if order["id"].is_string() {
-                orders.push(serde_json::json!({"receiver":entry.file_name().to_string_lossy(),"id":order["id"],"name":order["name"],"state":order["state"],"used":order["used"],"cap":order["cap"],"budgetUnit":order["budgetUnit"],"lastContact":order["lastContact"],"task":order["seen"].as_array().and_then(|a|a.last()).unwrap_or(&order["first"])}));
+                orders.push(serde_json::json!({"receiver":entry.file_name().to_string_lossy(),"id":order["id"],"name":order["name"],"state":order["state"],"used":order["used"],"cap":order["cap"],"budgetUnit":order["budgetUnit"],"percent":order["percent"],"limit":order["limit"],"lastContact":order["lastContact"],"task":order["seen"].as_array().and_then(|a|a.last()).unwrap_or(&order["first"])}));
             }
         }
     }
