@@ -1518,6 +1518,29 @@ describe("a shift on its page", () => {
     ).toBeInTheDocument();
   });
 
+  it("stops an active managed terminal directly without offering planner controls", async () => {
+    const backend = fakeShift(
+      aShift({
+        source: {
+          kind: "shoal",
+          site: SITE,
+          scope: [],
+          managed: { operator: "ada", login: "ada-claude", repeat: true },
+        },
+        keeper: lead({ state: "working", doing: "reviewing #1" }),
+      }),
+    );
+    around();
+    page();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "shoal.shift.stop" }),
+    );
+    await waitFor(() =>
+      expect(backend.sent("shift_end")).toEqual([{ id: "1206-tidytext" }]),
+    );
+    expect(screen.queryByText("shoal.shift.endConfirm.title")).toBeNull();
+  });
+
   it("asks before stopping helpers that are at work", async () => {
     const backend = fakeShift(
       aShift({ board: [anItem(2, "running", { terminal: "w2" })] }),

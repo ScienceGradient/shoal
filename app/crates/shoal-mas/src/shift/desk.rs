@@ -128,7 +128,7 @@ pub fn view(shift: &Shift, now: i64) -> serde_json::Value {
             done_when,
             ..
         } => serde_json::json!({ "repo": repo, "check": check, "doneWhen": done_when }),
-        Source::Shoal { site, scope } => serde_json::json!({ "site": site, "scope": scope }),
+        Source::Shoal { site, scope, .. } => serde_json::json!({ "site": site, "scope": scope }),
     };
     let windows: Vec<serde_json::Value> = s
         .windows
@@ -359,6 +359,7 @@ mod tests {
 
         // from Shoal: its own role and skills
         let shoal = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };

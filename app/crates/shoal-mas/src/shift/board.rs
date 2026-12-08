@@ -1094,6 +1094,7 @@ mod tests {
             .all(|i| i.plain.is_none()));
         // a task from Shoal shows the lead's line, from the record, read or not this beat
         shift.source = crate::shift::Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };

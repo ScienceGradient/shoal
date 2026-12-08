@@ -232,6 +232,7 @@ function App() {
 
   // What the Shifts tab opens with, read once by the page as it opens: an order for a project handed over from
   // its page, or one project's page (or a new project's) from the tab's list
+  const [webOrderKey, setWebOrderKey] = useState(0);
   const [shiftOrder, setShiftOrder] = useState<OrderStart | null>(null);
   const [localStart, setLocalStart] = useState<{
     project?: string;
@@ -344,6 +345,7 @@ function App() {
       case "shift":
         return (
           <ShiftPage
+            key={webOrderKey}
             apps={storyApps}
             initial={shiftOrder}
             aside={(shift) => <ShiftCard shift={shift} />}
@@ -467,7 +469,13 @@ function App() {
         onCancel={() => setPendingLeave(null)}
       />
 
-      <DeepLinks />
+      <DeepLinks
+        onStarted={() => {
+          setShiftOrder(null);
+          setWebOrderKey((n) => n + 1);
+          openPage("shift");
+        }}
+      />
       <Welcome apps={storyApps} onInstall={() => openPage("new")} />
       <PairDialog />
       <StartMarks />

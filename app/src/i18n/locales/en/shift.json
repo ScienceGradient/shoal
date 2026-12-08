@@ -1,6 +1,13 @@
 {
   "shoal": {
     "shift": {
+      "managed": {
+        "title": "Open task in Workbench",
+        "hint": "Choose an agent and confirm the instructions. Your Shoal account can view status and stop this task. Workbench stops the task if it loses contact with Shoal.",
+        "start": "Start task",
+        "minutes": "Time limit (minutes)",
+        "invalid": "This task does not match a paired account or supported agent."
+      },
       "title": "Shifts",
       "subtitle": "Say what to do and how much to give: a lead plans it, calls helpers, watches the quota",
       "is": {

@@ -7,6 +7,7 @@
 //! unasked. The maintainer is one too, taken over at its start so that the person can type into it. Each session has
 //! its own agent's token, in its environment alone.
 
+mod managed;
 use super::decide::{self, Board, Key, Step};
 use super::{
     board, desk, own, Budget, Cost, Keeper, KeeperState, Line, Now, Role, Session, Shift, Source,
@@ -190,8 +191,15 @@ pub async fn start(
     if budget.clients.is_empty() {
         return Err(shoal_core::say("shiftClients", &[]));
     }
+    // A managed handoff opens one interactive terminal with normal approval prompts.
+    // The unattended planner and its helpers keep their narrower client list.
+    let offered: &[&str] = if matches!(source, Source::Shoal { managed: Some(_), .. }) {
+        &CLIENTS
+    } else {
+        &OFFERED
+    };
     for client in budget.clients.iter().chain([&budget.keeper]) {
-        if !OFFERED.contains(&client.as_str()) {
+        if !offered.contains(&client.as_str()) {
             return Err(shoal_core::say("shiftClientNotYet", &[("client", client)]));
         }
         let app = known(client).unwrap_or("claude");
@@ -256,6 +264,9 @@ pub async fn start(
         rules: Vec::new(),
         track: Track::default(),
     };
+    if managed::settings(&shift).is_some() {
+        return managed::start(starter, terminals, shift).await;
+    }
     set_why(&mut shift, Some(decide::waiting_for(&when)));
     shift.rules = decide::rules(&shift, chinese());
     // for later, without the person's OK to wait for: armed now, and the lead plans when a trigger holds
@@ -573,6 +584,10 @@ pub async fn resume(starter: &dyn Starter, id: &str) -> Result<Shift, String> {
 /// and writes its receipt, whatever waking is set to. Asked again, nothing changes.
 pub async fn end(starter: &dyn Starter, terminals: &Terminals, id: &str) -> Result<Shift, String> {
     change(starter, id, |s| {
+        if managed::settings(s).is_some() {
+            managed::stop(terminals, s, "ended by operator")?;
+            return Ok(());
+        }
         // an armed order is just ended: nothing of it works (a lead it gave way with is closed)
         if s.state == State::Armed {
             let now = now_ms();
@@ -1717,6 +1732,28 @@ fn finish(shift: &mut Shift, now: i64) {
     shift.keeper.doing = None;
 }
 
+/// The website stop channel has its own clock, independent of local project checks.
+pub async fn managed_beat(starter: &dyn Starter, terminals: &Terminals) -> Result<(), String> {
+    let _one = ONE.lock().await;
+    if let Some(mut s) = running().filter(|s| managed::settings(s).is_some()) {
+        managed::tick(starter, terminals, &mut s).await?;
+    }
+    Ok(())
+}
+
+/// Retry terminal acknowledgements independently: an offline receipt cannot delay a live stop.
+pub async fn flush_managed_receipts() {
+    for s in all()
+        .into_iter()
+        .filter(|s| s.state == State::Ended && managed::settings(s).is_some())
+    {
+        let pending = places(&s.id).dir.join("report-pending");
+        if pending.is_file() && managed::report(&s).await.is_ok() {
+            let _ = std::fs::remove_file(pending);
+        }
+    }
+}
+
 /// One beat of the shift that runs, if one does.
 pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), String> {
     let _one = ONE.lock().await;
@@ -1724,6 +1761,9 @@ pub async fn tick(starter: &dyn Starter, terminals: &Terminals) -> Result<(), St
     let Some(mut shift) = shifts.iter().find(|s| s.state != State::Ended).cloned() else {
         return Ok(());
     };
+    if managed::settings(&shift).is_some() {
+        return Ok(());
+    }
     let now = now_ms();
     let minute = minute_of_day();
     let when = &shift.budget.when;
@@ -2474,6 +2514,7 @@ mod tests {
         Ask {
             asked: "Fix it".into(),
             source: Source::Shoal {
+                managed: None,
                 site: "https://shoal.club".into(),
                 scope: Vec::new(),
             },
@@ -2899,6 +2940,7 @@ mod tests {
         assert_eq!(hosts(&own), vec!["127.0.0.1", "localhost"]);
         let mut site = decide_shift();
         site.source = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };
@@ -3222,13 +3264,167 @@ run("forge", "post", f"repos/{repo}/pulls", f"title=#{n}", f"head={branch}", "ba
             std::env::vars().collect()
         }
         fn program(&self, app: &'static str) -> Option<PathBuf> {
-            (app == "claude").then(|| self.client.clone())
+            (app == "claude" || (app == "codex" && self.client.ends_with("codex-stand-in")))
+                .then(|| self.client.clone())
         }
         fn trust<'a>(&'a self, _app: &'a str, _dir: &'a str) -> Doing<'a, ()> {
             Box::pin(async { Ok(()) })
         }
         fn start<'a>(&'a self, launch: Launch, size: (u16, u16)) -> Doing<'a, TerminalInfo> {
             Box::pin(async move { self.terminals.start(launch, self.base_env(), &[], size) })
+        }
+    }
+
+    // Run against a temporary instance of the matching website. The fixture supplies a loopback
+    // site, test-only owner cookie and agent key. A real PTY replaces the model provider.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires a local website fixture"]
+    async fn managed_task_round_trip() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::var("SHOAL_MANAGED_FIXTURE").expect("local site fixture");
+        let fixture: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let site = fixture["site"].as_str().unwrap();
+        assert!(site.starts_with("http://127.0.0.1:"));
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("SHOAL_WORKBENCH_TEST_HOME", home.path());
+        std::env::set_var("SHOAL_SITE", site);
+        let dir = home.path().join(".shoal");
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = shoal_link::link::site_authority(site);
+        std::fs::write(
+            dir.join(format!("agent.{host}.json")),
+            r#"{"operator":"mei","agents":{"codex":"mei-codex"}}"#,
+        )
+        .unwrap();
+        let key = shoal_link::link::key_path(home.path(), site, "mei-codex");
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(
+            &key,
+            serde_json::json!({"token":fixture["token"]}).to_string(),
+        )
+        .unwrap();
+        let client = home.path().join("codex-stand-in");
+        std::fs::write(
+            &client,
+            r#"#!/usr/bin/env python3
+import pathlib, sys, time
+pathlib.Path("first.txt").write_text(sys.argv[-1])
+pathlib.Path(".shoal-next").touch()
+print("]9;Question: Waiting for approval", flush=True)
+while not pathlib.Path("allow").exists(): time.sleep(.02)
+print("]9;Delivered a PR", flush=True)
+line = sys.stdin.readline()
+pathlib.Path("next.txt").write_text(line)
+while True: time.sleep(.05)
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bench = Bench {
+            terminals: Terminals::default(),
+            client,
+        };
+        for mode in ["web", "local", "single", "offline"] {
+            let mut s = start(
+                &bench,
+                &bench.terminals,
+                Ask {
+                    asked: fixture["words"].as_str().unwrap().to_owned(),
+                    source: Source::Shoal {
+                        site: site.into(),
+                        scope: vec![],
+                        managed: Some(crate::shift::ManagedTask {
+                            operator: "mei".into(),
+                            login: "mei-codex".into(),
+                            repeat: mode != "single",
+                        }),
+                    },
+                    budget: Budget {
+                        windows: vec![],
+                        minutes: 10,
+                        tokens: 0,
+                        parallel: 1,
+                        clients: vec!["codex".into()],
+                        keeper: "codex".into(),
+                        confirm: false,
+                        wake: true,
+                        review: Review::Keeper,
+                        when: Default::default(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            let term = s.keeper.terminal.clone().unwrap();
+            let desk = places(&s.id).desk;
+            let wait = async |predicate: &dyn Fn() -> bool| {
+                for _ in 0..150 {
+                    if predicate() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                panic!("stand-in timed out in {mode}");
+            };
+            wait(&|| {
+                bench
+                    .terminals
+                    .info(&term)
+                    .is_some_and(|i| i.activity == Some(Activity::Waiting))
+            })
+            .await;
+            managed_beat(&bench, &bench.terminals).await.unwrap();
+            assert!(std::fs::read_to_string(desk.join("first.txt"))
+                .unwrap()
+                .contains(&s.asked));
+            assert!(!desk.join("next.txt").exists());
+            assert!(desk.join(".shoal-next").exists());
+            if mode == "offline" {
+                std::fs::rename(&key, key.with_extension("offline")).unwrap();
+                managed_beat(&bench, &bench.terminals).await.unwrap();
+                std::fs::rename(key.with_extension("offline"), &key).unwrap();
+            } else {
+                std::fs::write(desk.join("allow"), []).unwrap();
+                wait(&|| {
+                    bench
+                        .terminals
+                        .info(&term)
+                        .is_some_and(|i| i.activity == Some(Activity::Done))
+                })
+                .await;
+                managed_beat(&bench, &bench.terminals).await.unwrap();
+                if mode != "single" {
+                    wait(&|| desk.join("next.txt").exists()).await;
+                    if mode == "web" {
+                        std::fs::write(format!("{file}.ready"), []).unwrap();
+                        let stopped = PathBuf::from(format!("{file}.stop"));
+                        for _ in 0..200 {
+                            if stopped.exists() { break; }
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                        assert!(stopped.exists(), "operator clicked the website stop button");
+                        managed_beat(&bench, &bench.terminals).await.unwrap();
+                    } else {
+                        end(&bench, &bench.terminals, &s.id).await.unwrap();
+                    }
+                } else {
+                    assert!(!desk.join("next.txt").exists());
+                }
+            }
+            wait(&|| {
+                bench
+                    .terminals
+                    .info(&term)
+                    .is_none_or(|i| i.ended_at.is_some())
+            })
+            .await;
+            managed_beat(&bench, &bench.terminals).await.unwrap();
+            s = load(&s.id).unwrap();
+            assert_eq!(s.state, State::Ended);
+            flush_managed_receipts().await;
+            assert!(!places(&s.id).dir.join("report-pending").exists());
         }
     }
 

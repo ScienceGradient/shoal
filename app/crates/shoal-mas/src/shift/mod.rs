@@ -62,6 +62,13 @@ pub struct Shift {
     pub track: Track,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ManagedTask {
+    pub operator: String,
+    pub login: String,
+    pub repeat: bool,
+}
+
 /// Where the work comes from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -83,6 +90,8 @@ pub enum Source {
         site: String,
         #[serde(default)]
         scope: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed: Option<ManagedTask>,
     },
 }
 

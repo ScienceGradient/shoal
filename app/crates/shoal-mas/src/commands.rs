@@ -693,52 +693,73 @@ where
     crate::forge::set_base_env(move || env.base_env());
     let terminals = Arc::new(terminals);
     async move {
-        log::info!("local-mas: the scheduler is watching");
-        let mut beat = tokio::time::interval(std::time::Duration::from_millis(TICK_MS));
-        loop {
-            beat.tick().await;
-            let found = root();
-            let ids = tokio::task::spawn_blocking(move || {
-                local_mas::list(&found)
-                    .into_iter()
-                    .filter(|p| p.plan.is_some())
-                    .map(|p| p.id)
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .unwrap_or_default();
-            for id in ids {
-                // 一拍单独成一个任务：某一拍出错或 panic 只死那一拍，调度器接着走
-                let (starter, terminals, usage, which) = (
-                    starter.clone(),
-                    terminals.clone(),
-                    usage.clone(),
-                    id.clone(),
-                );
-                let done = tokio::spawn(async move {
-                    tick_project(starter.as_ref(), (*terminals).as_ref(), &usage, &which)
-                        .await
-                        .map(|_| ())
-                })
-                .await;
-                match done {
-                    Ok(Err(e)) => log::warn!("the scheduler of {id}: {e}"),
-                    Err(e) => log::warn!("the scheduler of {id} stopped this tick: {e}"),
-                    Ok(Ok(_)) => {}
+        let watch = async {
+            let mut beat = tokio::time::interval(std::time::Duration::from_millis(TICK_MS));
+            beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                beat.tick().await;
+                if let Err(e) =
+                    crate::shift::run::managed_beat(starter.as_ref(), (*terminals).as_ref()).await
+                {
+                    log::warn!("managed task: {e}");
                 }
             }
-            // the shift that runs, if one does, on the same clock; a tick that fails or panics is that tick's alone
-            let (starter, terminals) = (starter.clone(), terminals.clone());
-            let shift = tokio::spawn(async move {
-                crate::shift::run::tick(starter.as_ref(), (*terminals).as_ref()).await
-            })
-            .await;
-            match shift {
-                Ok(Err(e)) => log::warn!("the shift: {e}"),
-                Err(e) => log::warn!("the shift stopped this tick: {e}"),
-                Ok(Ok(())) => {}
+        };
+        let receipts = async {
+            loop {
+                crate::shift::run::flush_managed_receipts().await;
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             }
-        }
+        };
+        let projects = async {
+            log::info!("local-mas: the scheduler is watching");
+            let mut beat = tokio::time::interval(std::time::Duration::from_millis(TICK_MS));
+            loop {
+                beat.tick().await;
+                let found = root();
+                let ids = tokio::task::spawn_blocking(move || {
+                    local_mas::list(&found)
+                        .into_iter()
+                        .filter(|p| p.plan.is_some())
+                        .map(|p| p.id)
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default();
+                for id in ids {
+                    // 一拍单独成一个任务：某一拍出错或 panic 只死那一拍，调度器接着走
+                    let (starter, terminals, usage, which) = (
+                        starter.clone(),
+                        terminals.clone(),
+                        usage.clone(),
+                        id.clone(),
+                    );
+                    let done = tokio::spawn(async move {
+                        tick_project(starter.as_ref(), (*terminals).as_ref(), &usage, &which)
+                            .await
+                            .map(|_| ())
+                    })
+                    .await;
+                    match done {
+                        Ok(Err(e)) => log::warn!("the scheduler of {id}: {e}"),
+                        Err(e) => log::warn!("the scheduler of {id} stopped this tick: {e}"),
+                        Ok(Ok(_)) => {}
+                    }
+                }
+                // the shift that runs, if one does, on the same clock; a tick that fails or panics is that tick's alone
+                let (starter, terminals) = (starter.clone(), terminals.clone());
+                let shift = tokio::spawn(async move {
+                    crate::shift::run::tick(starter.as_ref(), (*terminals).as_ref()).await
+                })
+                .await;
+                match shift {
+                    Ok(Err(e)) => log::warn!("the shift: {e}"),
+                    Err(e) => log::warn!("the shift stopped this tick: {e}"),
+                    Ok(Ok(())) => {}
+                }
+            }
+        };
+        tokio::join!(watch, receipts, projects);
     }
 }
 

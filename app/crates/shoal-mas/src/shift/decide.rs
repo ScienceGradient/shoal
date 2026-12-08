@@ -2002,6 +2002,7 @@ mod tests {
         assert_eq!(how(&s, &t, true, true), "项目检验，再由领班看");
         let mut site = shift(Review::Keeper);
         site.source = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };
@@ -2177,6 +2178,7 @@ mod tests {
         let mut s = shift(Review::Keeper);
         s.asked = "  ".into();
         s.source = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: vec!["千禧年".into()],
         };
@@ -2419,6 +2421,7 @@ mod tests {
         // from Shoal: the site's maintainers verify; picks low when fewer are left than sessions at once
         let mut site = shift(Review::Keeper);
         site.source = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };
@@ -2623,6 +2626,7 @@ mod tests {
     fn a_review_on_the_site_reaches_no_session_and_only_a_maintainer_s_sends_back() {
         let mut site = shift(Review::Keeper);
         site.source = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };
@@ -2691,6 +2695,7 @@ mod tests {
         assert!(wakes(&steps(&own, &pending(), T0)).is_empty());
         let mut site = own.clone();
         site.source = Source::Shoal {
+            managed: None,
             site: "https://shoal.club".into(),
             scope: Vec::new(),
         };
