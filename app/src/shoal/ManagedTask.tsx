@@ -117,17 +117,28 @@ export function ManagedTask({
             ))}
           </select>
         </label>
-        <label>
-          {t("shoal.shift.managed.minutes")}{" "}
-          <select
+        <div className="grid gap-2">
+          <div className="flex items-center justify-between">
+            <label htmlFor="managed-time-limit">
+              {t("shoal.shift.managed.minutes")}
+            </label>
+            <output htmlFor="managed-time-limit" className="tabular-nums">
+              {t("shoal.shift.managed.duration", { minutes })}
+            </output>
+          </div>
+          <input
+            id="managed-time-limit"
+            type="range"
+            min={30}
+            max={120}
+            step={5}
             value={minutes}
-            onChange={(e) => setMinutes(Number(e.target.value))}
-          >
-            {[30, 60, 120].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
+            disabled={busy}
+            aria-valuetext={t("shoal.shift.managed.duration", { minutes })}
+            onChange={(e) => setMinutes(e.target.valueAsNumber)}
+            className="w-full accent-brand-ink"
+          />
+        </div>
         <pre className="max-h-56 overflow-auto whitespace-pre-wrap">
           {order.words}
         </pre>

@@ -100,6 +100,7 @@ describe("the shoal:// links the page takes", () => {
       http.post(`${TAURI}/shift_start`, async ({ request }) => {
         expect(await request.json()).toMatchObject({
           asked: "review #36, then another PR",
+          budget: { minutes: 75 },
           source: { managed: { login: "bo-codex", repeat: true } },
         });
         return start();
@@ -116,6 +117,9 @@ describe("the shoal:// links the page takes", () => {
     };
     act(() => deliver({ kind: "order", draft: JSON.stringify(draft) }));
     await screen.findByText(draft.words);
+    const slider = screen.getByRole("slider");
+    expect(slider).toHaveValue("60");
+    fireEvent.change(slider, { target: { value: "75" } });
     expect(start).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: i18n.t("shoal.shift.managed.start") }),

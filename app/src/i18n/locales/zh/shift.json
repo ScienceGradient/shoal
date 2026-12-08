@@ -5,7 +5,8 @@
         "title": "在 Workbench 中托管",
         "hint": "选择 agent 并确认下方指令。你的 Shoal 账号可以查看状态并停止本次任务。连接中断时，Workbench 会停止本次任务。",
         "start": "开始托管",
-        "minutes": "最长运行时间（分钟）",
+        "minutes": "最长运行时间",
+        "duration": "{{minutes}} 分钟",
         "invalid": "这项任务与本机已配对的账号或支持的 agent 不匹配。"
       },
       "title": "托管",
