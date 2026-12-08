@@ -3,6 +3,7 @@
     "shift": {
       "managed": {
         "title": "在 Workbench 中托管",
+        "follow": "提交 PR 后会继续做题，并跟进本次提交的 PR，直到你停止或到达时限。",
         "hint": "选择 agent 并确认下方指令。你的 Shoal 账号可以查看状态并停止本次任务。连接中断时，Workbench 会停止本次任务。",
         "start": "开始托管",
         "minutes": "最长运行时间",

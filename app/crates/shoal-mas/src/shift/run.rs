@@ -193,7 +193,13 @@ pub async fn start(
     }
     // A managed handoff opens one interactive terminal with normal approval prompts.
     // The unattended planner and its helpers keep their narrower client list.
-    let offered: &[&str] = if matches!(source, Source::Shoal { managed: Some(_), .. }) {
+    let offered: &[&str] = if matches!(
+        source,
+        Source::Shoal {
+            managed: Some(_),
+            ..
+        }
+    ) {
         &CLIENTS
     } else {
         &OFFERED
@@ -3317,6 +3323,9 @@ while not pathlib.Path("allow").exists(): time.sleep(.02)
 print("]9;Delivered a PR", flush=True)
 line = sys.stdin.readline()
 pathlib.Path("next.txt").write_text(line)
+while not pathlib.Path("checkpoint").exists(): time.sleep(.02)
+print("\x1b]9;No new tasks fit\x07", flush=True)
+pathlib.Path("repair.txt").write_text(sys.stdin.readline())
 while True: time.sleep(.05)
 "#,
         )
@@ -3386,6 +3395,12 @@ while True: time.sleep(.05)
                 managed_beat(&bench, &bench.terminals).await.unwrap();
                 std::fs::rename(key.with_extension("offline"), &key).unwrap();
             } else {
+                if mode == "web" {
+                    std::fs::write(format!("{file}.submit"), []).unwrap();
+                    let delivery = PathBuf::from(format!("{file}.delivery"));
+                    wait(&|| delivery.exists()).await;
+                    std::fs::copy(delivery, desk.join(".shoal-next")).unwrap();
+                }
                 std::fs::write(desk.join("allow"), []).unwrap();
                 wait(&|| {
                     bench
@@ -3398,10 +3413,37 @@ while True: time.sleep(.05)
                 if mode != "single" {
                     wait(&|| desk.join("next.txt").exists()).await;
                     if mode == "web" {
+                        std::fs::write(format!("{file}.doing-next"), []).unwrap();
+                        wait(&|| PathBuf::from(format!("{file}.reviewed")).exists()).await;
+                        // Poll while the next turn is busy, then yield at its checkpoint.
+                        let mut saved = load(&s.id).unwrap();
+                        assert_eq!(saved.track.reviews.count(), 1);
+                        for pull in saved.track.reviews.pulls.values_mut() {
+                            pull.checked = 0;
+                        }
+                        save(&saved).unwrap();
+                        managed_beat(&bench, &bench.terminals).await.unwrap();
+                        assert!(!desk.join("repair.txt").exists());
+                        std::fs::write(desk.join("checkpoint"), []).unwrap();
+                        wait(&|| {
+                            bench.terminals.info(&term).is_some_and(|i| {
+                                i.activity == Some(Activity::Done)
+                                    && i.activity_at > saved.track.typed_at
+                            })
+                        })
+                        .await;
+                        managed_beat(&bench, &bench.terminals).await.unwrap();
+                        wait(&|| desk.join("repair.txt").exists()).await;
+                        assert!(std::fs::read_to_string(desk.join("repair.txt"))
+                            .unwrap()
+                            .contains("Follow up on host/new-problem#"));
+                        managed_beat(&bench, &bench.terminals).await.unwrap();
                         std::fs::write(format!("{file}.ready"), []).unwrap();
                         let stopped = PathBuf::from(format!("{file}.stop"));
                         for _ in 0..200 {
-                            if stopped.exists() { break; }
+                            if stopped.exists() {
+                                break;
+                            }
                             tokio::time::sleep(Duration::from_millis(100)).await;
                         }
                         assert!(stopped.exists(), "operator clicked the website stop button");

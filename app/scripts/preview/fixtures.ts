@@ -1022,7 +1022,38 @@ let shift: Shift | null = timed(
 export const shown = () => shift;
 
 /** What a command of the page does to the shift, as the backend would: it answers with it and says it changed */
+let reviewTimer: ReturnType<typeof setInterval> | undefined;
 function change(next: Shift | null): Shift | null {
+  if (SCENE === "managed-task" && !shift && next?.state === "running") {
+    let step = 0;
+    const progress = [
+      "已提交 PR #36 · 正在做下一题 #42 · 跟进 1 个 PR",
+      "PR #36 收到修改意见 · 正在保存 #42 的进度",
+      "正在处理 PR #36 的反馈 · 在原分支补充证明",
+      "已推送修订 · 等待 PR #36 审核",
+      "PR #36 已合并 · 托管结束",
+    ];
+    reviewTimer = setInterval(() => {
+      if (!shift || shift.state === "ended") return;
+      const doing = progress[step++];
+      const ended = step === progress.length;
+      change({
+        ...shift,
+        state: ended ? "ended" : "running",
+        endedAt: ended ? Date.now() : null,
+        why: ended ? doing : null,
+        keeper: {
+          ...shift.keeper,
+          doing,
+          state: ended ? "off" : step === 4 ? "idle" : "working",
+        },
+      });
+      streams
+        .get("shift-keeper")
+        ?.onmessage({ type: "output", data: encode("\r\n" + doing + "\r\n") });
+    }, 4500);
+  }
+  if (next?.state === "ended") clearInterval(reviewTimer);
   shift = next;
   emit("shift-changed", shift);
   return shift;
@@ -1221,7 +1252,8 @@ function previewScreen(id: string, cols: number) {
     return (
       "\x1b[2J\x1b[HWorkbench 本地预览 · 模拟终端\r\n\r\n" +
       managedWords +
-      "\r\n\r\n正在处理当前任务…"
+      "\r\n\r\n" +
+      (shift?.keeper.doing ?? "正在处理当前任务…")
     );
   return screenOf(id, SCENE, cols, titleOf(id));
 }

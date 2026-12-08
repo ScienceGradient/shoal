@@ -108,7 +108,10 @@ export function ManagedTask({
     >
       <DialogContent>
         <DialogTitle>{t("shoal.shift.managed.title")}</DialogTitle>
-        <DialogDescription>{t("shoal.shift.managed.hint")}</DialogDescription>
+        <DialogDescription>
+          {t("shoal.shift.managed.hint")}{" "}
+          {order.repeat && t("shoal.shift.managed.follow")}
+        </DialogDescription>
         <label>
           Agent{" "}
           <select value={login} onChange={(e) => setLogin(e.target.value)}>

@@ -3,6 +3,7 @@
     "shift": {
       "managed": {
         "title": "Open task in Workbench",
+        "follow": "Workbench continues with new tasks and follows reviews of the PRs submitted during this run until you stop it or the time limit is reached.",
         "hint": "Choose an agent and confirm the instructions. Your Shoal account can view status and stop this task. Workbench stops the task if it loses contact with Shoal.",
         "start": "Start task",
         "minutes": "Time limit",
