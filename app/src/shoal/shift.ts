@@ -28,7 +28,7 @@ export type ShiftSource =
       doneWhen: string | null;
     }
   /** `scope` holds activity or project names; none: the lead picks */
-  | { kind: "shoal"; site: string; scope: string[] };
+  | { kind: "shoal"; site: string; scope: string[]; managed?: { operator: string; login: string; repeat: boolean } };
 
 /** What the scope chips of a Shoal order send: the activities' names on the site, by the chip's id */
 export const SCOPES = [

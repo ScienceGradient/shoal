@@ -1,4 +1,10 @@
-import { act, render as draw, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render as draw,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +91,61 @@ describe("the shoal:// links the page takes", () => {
   afterEach(() => {
     takePendingSend();
     vi.restoreAllMocks();
+  });
+
+  it("requires local confirmation before starting a managed task with the selected words", async () => {
+    signIn();
+    const start = vi.fn(() => HttpResponse.json({ id: "test" }));
+    server.use(
+      http.post(`${TAURI}/shift_start`, async ({ request }) => {
+        expect(await request.json()).toMatchObject({
+          asked: "review #36, then another PR",
+          budget: { minutes: 75 },
+          source: { managed: { login: "bo-codex", repeat: true } },
+        });
+        return start();
+      }),
+    );
+    const started = vi.fn();
+    render(<DeepLinks onStarted={started} />);
+    const draft = {
+      site: "https://shoal.club",
+      operator: "bo",
+      agent: "bo-codex",
+      words: "review #36, then another PR",
+      repeat: true,
+    };
+    act(() => deliver({ kind: "order", draft: JSON.stringify(draft) }));
+    await screen.findByText(draft.words);
+    const slider = screen.getByRole("slider");
+    expect(slider).toHaveValue("60");
+    fireEvent.change(slider, { target: { value: "75" } });
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("shoal.shift.managed.start") }),
+    );
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a handoff for another operator", async () => {
+    signIn();
+    const said = vi.spyOn(toast, "error");
+    render(<DeepLinks />);
+    act(() =>
+      deliver({
+        kind: "order",
+        draft: JSON.stringify({
+          site: "https://shoal.club",
+          operator: "mei",
+          agent: "",
+          repeat: true,
+          words: "private task",
+        }),
+      }),
+    );
+    await waitFor(() => expect(said).toHaveBeenCalled());
+    expect(screen.queryByText("private task")).toBeNull();
   });
 
   it("parks a task sent from the site for the spare page, and clears it once that page took it", async () => {

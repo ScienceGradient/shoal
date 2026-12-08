@@ -12,6 +12,7 @@ pub mod board;
 pub mod decide;
 pub mod desk;
 pub mod own;
+pub mod reviews;
 pub mod run;
 
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,13 @@ pub struct Shift {
     pub track: Track,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ManagedTask {
+    pub operator: String,
+    pub login: String,
+    pub repeat: bool,
+}
+
 /// Where the work comes from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -83,6 +91,8 @@ pub enum Source {
         site: String,
         #[serde(default)]
         scope: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed: Option<ManagedTask>,
     },
 }
 
@@ -416,6 +426,8 @@ pub struct Line {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+    #[serde(default)]
+    pub reviews: reviews::Reviews,
     /// Every session the shift started, the maintainer's included, live or ended
     #[serde(default)]
     pub sessions: Vec<Session>,

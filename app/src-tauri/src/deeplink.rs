@@ -137,6 +137,18 @@ fn refusal(url: &str) -> String {
 /// to read.
 fn receive(url: &str) -> bool {
     let mut store = store();
+    if let Ok(link) = url::Url::parse(url) {
+        if link.scheme() == "shoal"
+            && link.host_str() == Some("v1")
+            && link.path() == "/managed-task"
+            && url.len() <= 262144
+        {
+            if let Some((_, draft)) = link.query_pairs().find(|(k, _)| k == "draft") {
+                store.newest = Some(pending(json!({"kind":"order", "draft": draft})));
+                return true;
+            }
+        }
+    }
     if !is_task_link(url) {
         let link = answer(url, Err(refusal(url)));
         store.newest = Some(pending(link));
@@ -278,6 +290,26 @@ mod tests {
             )
         } else {
             Err("The link names no issue".to_string())
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn managed_link_opens_a_draft_only_on_the_supported_route() {
+        reset();
+        let url = "shoal://v1/managed-task?draft=%7B%22repeat%22%3Atrue%7D";
+        assert!(receive(url));
+        let entry = peek_pending_deeplink().unwrap();
+        assert_eq!(
+            serde_json::to_value(entry).unwrap()["link"],
+            json!({"kind":"order","draft":"{\"repeat\":true}"})
+        );
+        for invalid in [url.replace("v1", "v2"), url.replace("draft=", "missing=")] {
+            assert!(receive(&invalid));
+            assert_eq!(
+                serde_json::to_value(peek_pending_deeplink().unwrap()).unwrap()["link"]["kind"],
+                "error"
+            );
         }
     }
 

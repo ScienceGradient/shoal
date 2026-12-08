@@ -587,11 +587,14 @@ export function ShiftPage({
   }
 
   const { state } = shift;
+  const managed = shift.source.kind === "shoal" && !!shift.source.managed;
   const mark = MARK[state];
   const atWork =
     countStates(shift.board).running > 0 || shift.keeper.state === "working";
   const end = () =>
-    atWork ? setEnding(true) : void act(() => shiftApi.end(shift.id));
+    atWork && !managed
+      ? setEnding(true)
+      : void act(() => shiftApi.end(shift.id));
   const site = shift.source.kind === "shoal" ? shift.source.site : null;
   const onSite = site && (
     <Button
@@ -656,7 +659,7 @@ export function ShiftPage({
             <>
               {onSite}
               {/* another shift cannot be ordered while one is under way */}
-              {!live && (
+              {!live && !managed && (
                 <Button
                   variant={take ? "neutral" : "solid"}
                   size="regular"
@@ -727,7 +730,7 @@ export function ShiftPage({
         actions={
           <>
             {onSite}
-            {state === "running" && (
+            {state === "running" && !managed && (
               <Button
                 variant="neutral"
                 size="regular"
@@ -804,12 +807,16 @@ export function ShiftPage({
                       </span>
                     </p>
                   )}
-                  <ShiftBoard
-                    shift={shift}
-                    onOpenSession={onOpenSession}
-                    className="px-6 pt-4"
-                  />
-                  <ShiftRules shift={shift} className="px-6 pb-8 pt-5" />
+                  {!managed && (
+                    <>
+                      <ShiftBoard
+                        shift={shift}
+                        onOpenSession={onOpenSession}
+                        className="px-6 pt-4"
+                      />
+                      <ShiftRules shift={shift} className="px-6 pb-8 pt-5" />
+                    </>
+                  )}
                 </div>
               )}
             </div>

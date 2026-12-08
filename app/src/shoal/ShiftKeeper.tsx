@@ -224,21 +224,23 @@ export function ShiftKeeper({
           <span className="min-w-0 flex-1 truncate font-mono text-badge font-normal">
             {keeper.doing}
           </span>
-          <label
-            htmlFor={wakeId}
-            className="flex shrink-0 cursor-pointer items-center gap-2 text-fg-2"
-          >
-            {t("shoal.shift.keeper.wake")}
-            <Switch
-              id={wakeId}
-              size="sm"
-              checked={shift.budget.wake}
-              disabled={busy || shift.state === "ended"}
-              onCheckedChange={(on) =>
-                void act(() => shiftApi.wake(shift.id, on))
-              }
-            />
-          </label>
+          {!(shift.source.kind === "shoal" && shift.source.managed) && (
+            <label
+              htmlFor={wakeId}
+              className="flex shrink-0 cursor-pointer items-center gap-2 text-fg-2"
+            >
+              {t("shoal.shift.keeper.wake")}
+              <Switch
+                id={wakeId}
+                size="sm"
+                checked={shift.budget.wake}
+                disabled={busy || shift.state === "ended"}
+                onCheckedChange={(on) =>
+                  void act(() => shiftApi.wake(shift.id, on))
+                }
+              />
+            </label>
+          )}
         </div>
         <StateTrace
           marks={(keeper.terminal ? traces.get(keeper.terminal) : null) ?? []}

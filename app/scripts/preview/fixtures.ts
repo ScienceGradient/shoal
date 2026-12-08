@@ -980,6 +980,7 @@ const SCENES: Record<string, () => Shift | null> = {
   none: () => null,
   "order-own": () => null,
   "order-shoal": () => null,
+  "managed-task": () => null,
   armed: () => onShoal(0),
   planning: () => shiftAt(K2, 241),
   confirm: confirming,
@@ -1021,7 +1022,38 @@ let shift: Shift | null = timed(
 export const shown = () => shift;
 
 /** What a command of the page does to the shift, as the backend would: it answers with it and says it changed */
+let reviewTimer: ReturnType<typeof setInterval> | undefined;
 function change(next: Shift | null): Shift | null {
+  if (SCENE === "managed-task" && !shift && next?.state === "running") {
+    let step = 0;
+    const progress = [
+      "已提交 PR #36 · 正在做下一题 #42 · 跟进 1 个 PR",
+      "PR #36 收到修改意见 · 正在保存 #42 的进度",
+      "正在处理 PR #36 的反馈 · 在原分支补充证明",
+      "已推送修订 · 等待 PR #36 审核",
+      "PR #36 已合并 · 托管结束",
+    ];
+    reviewTimer = setInterval(() => {
+      if (!shift || shift.state === "ended") return;
+      const doing = progress[step++];
+      const ended = step === progress.length;
+      change({
+        ...shift,
+        state: ended ? "ended" : "running",
+        endedAt: ended ? Date.now() : null,
+        why: ended ? doing : null,
+        keeper: {
+          ...shift.keeper,
+          doing,
+          state: ended ? "off" : step === 4 ? "idle" : "working",
+        },
+      });
+      streams
+        .get("shift-keeper")
+        ?.onmessage({ type: "output", data: encode("\r\n" + doing + "\r\n") });
+    }, 4500);
+  }
+  if (next?.state === "ended") clearInterval(reviewTimer);
   shift = next;
   emit("shift-changed", shift);
   return shift;
@@ -1212,6 +1244,19 @@ const encode = (text: string) => {
 const titleOf = (id: string) =>
   shift?.board.find((row) => row.terminal === id)?.title;
 
+let showManagedDraft = SCENE === "managed-task";
+const managedWords =
+  "从 shoal/poincare-conjecture 的当前任务开始。每完成一项可独立评审的改动就提交一个 PR，然后继续做本项目里开放且无人认领的 Issue。";
+function previewScreen(id: string, cols: number) {
+  if (SCENE === "managed-task")
+    return (
+      "\x1b[2J\x1b[HWorkbench 本地预览 · 模拟终端\r\n\r\n" +
+      managedWords +
+      "\r\n\r\n" +
+      (shift?.keeper.doing ?? "正在处理当前任务…")
+    );
+  return screenOf(id, SCENE, cols, titleOf(id));
+}
 const ANSWERS: Record<string, (args: any) => unknown> = {
   get_init_error: () => null,
   get_settings: () => ({
@@ -1230,7 +1275,25 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
   // what the page asks at its start and the preview has nothing to say to
   get_models_dev_sync_config: () => null,
   set_window_theme: () => null,
-  peek_pending_deeplink: () => null,
+  peek_pending_deeplink: () =>
+    showManagedDraft
+      ? {
+          id: 1,
+          link: {
+            kind: "order",
+            draft: JSON.stringify({
+              site: SITE,
+              operator: LINK.operator,
+              agent: "",
+              words: managedWords,
+              repeat: true,
+            }),
+          },
+        }
+      : null,
+  ack_pending_deeplink: () => {
+    showManagedDraft = false;
+  },
   take_tray_navigation: () => null,
   perf_mark: () => null,
   shoal_terminal_front: () => null,
@@ -1263,7 +1326,7 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
         type: "snapshot",
         cols,
         rows,
-        data: encode(screenOf(id, SCENE, cols, titleOf(id))),
+        data: encode(previewScreen(id, cols)),
       }),
     );
     return 1;
@@ -1272,7 +1335,7 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
   shoal_terminal_resize: ({ id, cols }) => {
     streams.get(id)?.onmessage({
       type: "output",
-      data: encode(screenOf(id, SCENE, cols, titleOf(id))),
+      data: encode(previewScreen(id, cols)),
     });
   },
   shift_now: () => shift,
@@ -1337,9 +1400,25 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
   // the lead plans at once where the plan is shown first; with that off, an order for later waits unplanned
   shift_start: ({ asked, source, budget }: ShiftStart) =>
     change(
-      budget.when.now || budget.confirm
-        ? { ...shiftAt(K2, 4), asked, source, budget, board: [] }
-        : { ...onShoal(0), asked, source, budget, board: [] },
+      source.kind === "shoal" && source.managed
+        ? {
+            ...shiftAt(K2, 4),
+            state: "running",
+            asked,
+            source,
+            budget,
+            keeper: { ...shiftAt(K2, 4).keeper, doing: "执行当前任务" },
+            board: [],
+            log: [],
+            rules: [],
+            why: null,
+            spent: { ...shiftAt(K2, 0).spent, windows: [] },
+            startedAt: Date.now(),
+            stopsAt: Date.now() + budget.minutes * 60000,
+          }
+        : budget.when.now || budget.confirm
+          ? { ...shiftAt(K2, 4), asked, source, budget, board: [] }
+          : { ...onShoal(0), asked, source, budget, board: [] },
     ),
   // Start takes the plan: the helpers begin, or wait for the order's time
   shift_confirm: () =>
@@ -1353,7 +1432,18 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
     change(shift && { ...shift, state: "paused", why: "you paused it" }),
   shift_resume: () =>
     change(shift && { ...shift, state: "running", why: null }),
-  shift_end: () => change(shiftAt(K2, K2.seconds)),
+  shift_end: () =>
+    change(
+      shift?.source.kind === "shoal" && shift.source.managed
+        ? {
+            ...shift,
+            state: "ended",
+            endedAt: Date.now(),
+            why: "已由你停止",
+            keeper: { ...shift.keeper, state: "off", terminal: null },
+          }
+        : shiftAt(K2, K2.seconds),
+    ),
   shift_say: ({ text }) =>
     change(
       shift && {

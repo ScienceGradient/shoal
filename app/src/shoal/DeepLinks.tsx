@@ -1,10 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { deeplinkApi, type PendingDeepLink } from "@/lib/api/deeplink";
 import { toast } from "@/lib/toast";
 import { errorText } from "./errors";
+import {
+  ManagedTask,
+  readManagedDraft,
+  type ManagedDraft,
+} from "./ManagedTask";
+import { shoalApi } from "@/lib/api/shoal";
 import { requestSend, rereadLink } from "./link";
 
 /**
@@ -14,7 +20,8 @@ import { requestSend, rereadLink } from "./link";
  * Who is signed in here is read again before a task is handed on: a computer signed in at a terminal a moment ago
  * gets the task's sheet, not the offer to connect.
  */
-export function DeepLinks() {
+export function DeepLinks({ onStarted }: { onStarted?: () => void }) {
+  const [order, setOrder] = useState<ManagedDraft | null>(null);
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // The effect runs once per mount and must not depend on t: the language is corrected at startup, which replaces t,
@@ -40,6 +47,15 @@ export function DeepLinks() {
 
     const showPending = async (pending: PendingDeepLink): Promise<boolean> => {
       if (disposed) return false;
+      if (pending.kind === "order") {
+        try {
+          const draft = readManagedDraft(pending.draft, await shoalApi.link());
+          if (!disposed) setOrder(draft);
+        } catch {
+          toast.error(tRef.current("shoal.shift.managed.invalid"));
+        }
+        return true;
+      }
       if (pending.kind === "send") {
         const before = notices;
         await rereadLink(queryClient);
@@ -114,5 +130,17 @@ export function DeepLinks() {
     };
   }, [queryClient]);
 
-  return null;
+  return (
+    order && (
+      <ManagedTask
+        key={JSON.stringify(order)}
+        order={order}
+        dismiss={() => setOrder(null)}
+        started={() => {
+          setOrder(null);
+          onStarted?.();
+        }}
+      />
+    )
+  );
 }

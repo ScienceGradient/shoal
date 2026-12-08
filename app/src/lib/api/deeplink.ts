@@ -35,6 +35,7 @@ export interface SendLink {
 
 /** A link the backend holds until the page has handled it: a task sent from its page on the site, or why not */
 export type PendingDeepLink =
+  | { kind: "order"; draft: string }
   | { kind: "error"; url: string; error: string }
   /** "Send from Shoal Workbench" on an issue's, a pull request's or a problem's page (`shoal://v1/send`), or a run link (`shoal://v1/run`) */
   | ({ kind: "send" } & SendLink);
