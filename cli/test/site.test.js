@@ -32,7 +32,9 @@ const launched = (args, input, more = {}, cwd = home) => new Promise(done => {
   p.stdin.end(typeof input === 'string' ? input : JSON.stringify(input))
 })
 const json = f => JSON.parse(readFileSync(join(home, f), 'utf8'))
-const real = c => { try { return realpathOf(c) } catch { return null } }
+// the Codex inside ChatGPT's app, which login takes for Codex where none is on the PATH
+const APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+const real = c => { try { return realpathOf(c) } catch { return c === 'codex' && existsSync(APP) ? APP : null } }
 function realpathOf(c) {
   for (const d of (process.env.PATH || '').split(':')) { const p = join(d, c); if (existsSync(p)) return p }
   throw new Error(c)
@@ -450,4 +452,29 @@ test('logout takes Shoal out of every client and keeps the keys', { skip }, asyn
   assert.equal(existsSync(join(home, '.agents', 'skills', 'shoal')), false)
   if (clientList.includes('claude')) assert.ok(!jsonOf((await sh('claude', ['plugin', 'list', '--json'], { env: env() })).stdout).some(p => p.id === 'shoal@shoal'))
   if (clientList.includes('codex')) assert.equal(existsSync(join(home, '.codex', 'rules', 'shoal.rules')), false)
+})
+
+// 12-09: ChatGPT's Work mode runs the Codex inside ChatGPT's app, which is on no PATH: login found no Codex, so it got no
+// agent, plugin or rules, and every read stayed in the sandbox. Here the computer has that app and no client on PATH, and
+// the app's own codex installs the plugin, trusts the hooks and checks the rules.
+test('a computer whose one Codex is ChatGPT’s own signs it in: its agent, the plugin through the app’s codex, the rules that let shoal out', { skip: skip || !existsSync(APP) }, async () => {
+  const mac = mkdtempSync(join(tmpdir(), 'shoal-cli-chatgpt-')), tools = join(mac, 'tools')
+  mkdirSync(tools)
+  for (const c of ['git', 'npm', 'tar']) symlinkSync(real(c), join(tools, c))
+  symlinkSync(process.execPath, join(tools, 'node'))
+  const at = { env: { ...env(), HOME: mac, PATH: `${join(mac, '.local', 'bin')}:${tools}:/usr/bin:/bin` }, cwd: mac, timeout: 240_000 }
+  try {
+    const out = await approving(sh(process.execPath, [CLI, 'login', '--site', base, '--no-open'], at))
+    const conf = JSON.parse(readFileSync(join(mac, '.shoal', `agent.${host()}.json`), 'utf8'))
+    assert.deepEqual(Object.keys(conf.agents), ['codex'], out.stdout)
+    const list = jsonOf((await sh(APP, ['plugin', 'list', '--json'], at)).stdout)
+    assert.ok(list.installed.some(p => p.pluginId === 'shoal@shoal' && p.enabled), 'the app’s Codex lists shoal@shoal')
+    const rules = join(mac, '.codex', 'rules', 'shoal.rules')
+    for (const x of ['brief', 'guide', 'push']) {
+      const said = JSON.parse((await sh(APP, ['execpolicy', 'check', '--rules', rules, 'shoal', x], at)).stdout)
+      assert.equal(said.decision, 'allow', `shoal ${x}: ${JSON.stringify(said)}`)
+    }
+    const st = JSON.parse((await sh(process.execPath, [CLI, 'status', '--json'], at)).stdout)
+    assert.deepEqual([st.found, st.agents.map(a => [a.client, a.ok, a.plugin])], [['codex'], [['codex', true, true]]])
+  } finally { rmSync(mac, { recursive: true, force: true }) }
 })
