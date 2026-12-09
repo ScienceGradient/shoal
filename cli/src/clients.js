@@ -25,7 +25,11 @@ export const CLIENTS = [
 export const byId = id => CLIENTS.find(c => c.id === id || c.bin === id)
 export const nameOf = id => byId(id)?.name || id
 
-/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), or null. */
+// ChatGPT's desktop app runs a Codex of its own (its Work mode), with ~/.codex for its home, and puts no `codex` on PATH:
+// found by PATH alone, that Codex got no agent and no rules, so every `shoal` read stayed in its sandbox.
+export const APP_CODEX = ['/', HOME].map(d => join(d, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'))
+
+/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), else Codex's inside ChatGPT's app, or null. */
 export function which(bin, { absolutePathOnly = false } = {}) {
   const exts = WINDOWS ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : ['']
   for (const d of (process.env.PATH || '').split(delimiter)) {
@@ -43,7 +47,7 @@ export function which(bin, { absolutePathOnly = false } = {}) {
 // A client that came inside a desktop app and is on no PATH: Codex in the ChatGPT app for macOS is
 // /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex. SHOAL_APP_DIRS names the
 // folders to look in (empty: none); else /Applications and ~/Applications.
-const IN_APPS = { codex: [['ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'], ['Codex.app', 'Contents', 'Resources', 'codex']] }
+const IN_APPS = { codex: [['ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'], ['ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'], ['Codex.app', 'Contents', 'Resources', 'codex']] }
 export function inApp(bin) {
   if (process.platform !== 'darwin' || !IN_APPS[bin]) return null
   const dirs = process.env.SHOAL_APP_DIRS !== undefined ? process.env.SHOAL_APP_DIRS.split(delimiter).filter(Boolean) : ['/Applications', join(HOME, 'Applications')]

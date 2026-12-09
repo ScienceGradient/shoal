@@ -237,17 +237,23 @@ test('a test home never points the computer’s shared folders at itself', async
 // its stack, and the agent wrote "Shoal outage" into its notes and stopped short of the pull request.
 test('a command that cannot reach the site says why in one line: a sandbox with no network is named, and what lets the command out', async () => {
   const { unreached } = await import('../src/site.js')
-  const inSandbox = unreached('https://shoal.club', new TypeError('fetch failed'), { CODEX_SANDBOX_NETWORK_DISABLED: '1' })
+  // Codex signed in: its rules let a plain line out
+  const codexHome = mkdtempSync(join(tmpdir(), 'shoal-codex-home-'))
+  mkdirSync(join(codexHome, 'rules')); writeFileSync(join(codexHome, 'rules', 'shoal.rules'), 'prefix_rule(pattern=["shoal","brief"], decision="allow")\n')
+  const inSandbox = unreached('https://shoal.club', new TypeError('fetch failed'), { CODEX_SANDBOX_NETWORK_DISABLED: '1', CODEX_HOME: codexHome })
   assert.match(inSandbox, /sandbox, which has no network\. The site is not down\./)
   assert.match(inSandbox, /quote any word with # \? \* ~ or \$/)
   assert.match(inSandbox, /ask them to approve this exact command/)
+  // no rules (12-09: signed in before ChatGPT's own Codex was found): plainer words let nothing out, signing Codex in does
+  rmSync(join(codexHome, 'rules'), { recursive: true })
+  const unruled = unreached('https://shoal.club', new TypeError('fetch failed'), { CODEX_SANDBOX_NETWORK_DISABLED: '1', CODEX_HOME: codexHome })
+  assert.match(unruled, /The site is not down\. No rule lets Codex out of it yet: ask your person to run `shoal login --client codex` once, in a terminal, and to start this client again\./)
+  assert.doesNotMatch(unruled, /plain words/)
+  rmSync(codexHome, { recursive: true })
   const outside = unreached('https://shoal.club', Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), {})
   assert.match(outside, /did not answer \(ECONNREFUSED\)/)
   // and the command itself ends with that line and no stack: a site nobody serves, asked from inside a sandbox
   const { execFile } = await import('node:child_process')
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
   const home = homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unreached-'))) - 1]
   mkdirSync(join(home, '.shoal'), { recursive: true }); mkdirSync(join(home, '.config', '127.0.0.1:9'), { recursive: true })
   writeFileSync(join(home, '.shoal', 'config.json'), JSON.stringify({ site: 'http://127.0.0.1:9' }))
@@ -1221,6 +1227,10 @@ test('Codex inside the ChatGPT app for macOS is found though no PATH has it; SHO
     process.env.SHOAL_APP_DIRS = apps
     assert.equal(which('codex'), codex)
     assert.equal(which('claude'), null, 'only the clients known to come in an app')
+    // the newer layout's shim, codex-cli/bin/codex, comes before the binary it points at
+    const shim = join(apps, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')
+    mkdirSync(dirname(shim), { recursive: true }); writeFileSync(shim, '#!/bin/sh\n'); chmodSync(shim, 0o755)
+    assert.equal(which('codex'), shim)
   } finally { process.env.PATH = saved.path; process.env.SHOAL_APP_DIRS = saved.dirs; rmSync(apps, { recursive: true, force: true }) }
 })
 
