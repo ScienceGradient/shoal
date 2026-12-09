@@ -25,7 +25,11 @@ export const CLIENTS = [
 export const byId = id => CLIENTS.find(c => c.id === id || c.bin === id)
 export const nameOf = id => byId(id)?.name || id
 
-/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), or null. */
+// ChatGPT's desktop app runs a Codex of its own (its Work mode), with ~/.codex for its home, and puts no `codex` on PATH:
+// found by PATH alone, that Codex got no agent and no rules, so every `shoal` read stayed in its sandbox.
+export const APP_CODEX = ['/', HOME].map(d => join(d, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'))
+
+/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), else Codex's inside ChatGPT's app, or null. */
 export function which(bin, { absolutePathOnly = false } = {}) {
   const exts = WINDOWS ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : ['']
   for (const d of (process.env.PATH || '').split(delimiter)) {
@@ -34,6 +38,11 @@ export function which(bin, { absolutePathOnly = false } = {}) {
     if (absolutePathOnly && bin === 'copilot' && d.split(/[\\/]/).some(part => part.toLowerCase() === 'copilot-shim')) continue
     for (const x of exts) {
       const p = join(d, bin + x)
+      try { if (statSync(p).isFile()) return p } catch {}
+    }
+  }
+  if (bin === 'codex' && !WINDOWS) {
+    for (const p of APP_CODEX) {
       try { if (statSync(p).isFile()) return p } catch {}
     }
   }

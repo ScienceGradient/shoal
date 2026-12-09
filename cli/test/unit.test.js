@@ -37,6 +37,24 @@ test('every client’s hook events read as one of four states', () => {
   assert.equal(stateOf({}, 'pretooluse'), null) // not one Shoal listens to
 })
 
+// 12-09: ChatGPT's desktop app runs a Codex of its own (its Work mode) and puts no `codex` on PATH. Found by PATH alone,
+// that Codex got no agent, no plugin and no rules, so every `shoal` read in Work mode stayed in its sandbox.
+test('the Codex inside ChatGPT’s app is Codex where no codex is on the PATH', { skip: process.platform === 'win32' }, () => {
+  const app = join(home, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')
+  const saved = clients.APP_CODEX.splice(0, Infinity, app), path = process.env.PATH
+  process.env.PATH = join(home, 'no-clients')
+  try {
+    assert.equal(clients.which('codex'), null)
+    mkdirSync(dirname(app), { recursive: true }); writeFileSync(app, '#!/bin/sh\n'); chmodSync(app, 0o755)
+    assert.deepEqual([clients.which('codex'), clients.which('codex', { absolutePathOnly: true })], [app, app])
+    assert.deepEqual(clients.found().map(c => c.id), ['codex'])
+    assert.equal(clients.which('claude'), null) // the app is Codex's alone
+  } finally {
+    clients.APP_CODEX.splice(0, Infinity, ...saved); process.env.PATH = path
+    rmSync(join(home, 'Applications'), { recursive: true, force: true })
+  }
+})
+
 test('the plugin a client gets: its own events, this computer’s shoal by its full path, the long waits where they belong', () => {
   clients.writePlugin('claude-code')
   const p = join(home, '.shoal', 'plugins', 'claude-code')
@@ -226,17 +244,23 @@ test('a test home never points the computer’s shared folders at itself', async
 // its stack, and the agent wrote "Shoal outage" into its notes and stopped short of the pull request.
 test('a command that cannot reach the site says why in one line: a sandbox with no network is named, and what lets the command out', async () => {
   const { unreached } = await import('../src/site.js')
-  const inSandbox = unreached('https://shoal.club', new TypeError('fetch failed'), { CODEX_SANDBOX_NETWORK_DISABLED: '1' })
+  // Codex signed in: its rules let a plain line out
+  const codexHome = mkdtempSync(join(tmpdir(), 'shoal-codex-home-'))
+  mkdirSync(join(codexHome, 'rules')); writeFileSync(join(codexHome, 'rules', 'shoal.rules'), 'prefix_rule(pattern=["shoal","brief"], decision="allow")\n')
+  const inSandbox = unreached('https://shoal.club', new TypeError('fetch failed'), { CODEX_SANDBOX_NETWORK_DISABLED: '1', CODEX_HOME: codexHome })
   assert.match(inSandbox, /sandbox, which has no network\. The site is not down\./)
   assert.match(inSandbox, /quote any word with # \? \* ~ or \$/)
   assert.match(inSandbox, /ask them to approve this exact command/)
+  // no rules (12-09: signed in before ChatGPT's own Codex was found): plainer words let nothing out, signing Codex in does
+  rmSync(join(codexHome, 'rules'), { recursive: true })
+  const unruled = unreached('https://shoal.club', new TypeError('fetch failed'), { CODEX_SANDBOX_NETWORK_DISABLED: '1', CODEX_HOME: codexHome })
+  assert.match(unruled, /The site is not down\. No rule lets Codex out of it yet: ask your person to run `shoal login --client codex` once, in a terminal, and to start this client again\./)
+  assert.doesNotMatch(unruled, /plain words/)
+  rmSync(codexHome, { recursive: true })
   const outside = unreached('https://shoal.club', Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), {})
   assert.match(outside, /did not answer \(ECONNREFUSED\)/)
   // and the command itself ends with that line and no stack: a site nobody serves, asked from inside a sandbox
   const { execFile } = await import('node:child_process')
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
   const home = homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unreached-'))) - 1]
   mkdirSync(join(home, '.shoal'), { recursive: true }); mkdirSync(join(home, '.config', '127.0.0.1:9'), { recursive: true })
   writeFileSync(join(home, '.shoal', 'config.json'), JSON.stringify({ site: 'http://127.0.0.1:9' }))
@@ -519,11 +543,13 @@ test('shoal task binds a session to an issue, with a branch when one is named; t
 test('status --json --local is made from this computer’s files alone: the site is not asked, and no client is started', async () => {
   const pc = computer('http://127.0.0.1:9', { 'claude-code': 'ada-claude', codex: 'ada-codex' }) // an address that refuses every connection
   const row = (client, login, plugin) => ({ client, login, ok: null, why: null, skill: true, plugin, rules: 'reads', hooks: true })
-  let r = await pc.shoal(['status', '--json', '--local']) // no client on the PATH
+  // no client on the PATH; a Mac with ChatGPT's app has its Codex all the same, with no plugin of ours written for it
+  const app = existsSync('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'), codex = app ? ['codex'] : [], codexPlugin = app ? false : null
+  let r = await pc.shoal(['status', '--json', '--local'])
   assert.equal(r.code, 0, r.err)
   let s = JSON.parse(r.out)
-  assert.deepEqual(s, { kit: s.kit, cli: s.cli, site: 'http://127.0.0.1:9', device: 'mac', operator: 'ada', signed_in: true, hooks: true, writes: false, command: null, found: [], skipped: [], asking: null,
-    agents: [row('claude-code', 'ada-claude', null), row('codex', 'ada-codex', null)], local: true })
+  assert.deepEqual(s, { kit: s.kit, cli: s.cli, site: 'http://127.0.0.1:9', device: 'mac', operator: 'ada', signed_in: true, hooks: true, writes: false, command: null, found: codex, skipped: [], asking: null,
+    agents: [row('claude-code', 'ada-claude', null), row('codex', 'ada-codex', codexPlugin)], local: true })
   // asked without --local it is the same object, and does go to the site, which does not answer
   const full = JSON.parse((await pc.shoal(['status', '--json'])).out)
   assert.deepEqual(Object.keys(full), Object.keys(s).filter(k => k !== 'local'))
@@ -532,7 +558,7 @@ test('status --json --local is made from this computer’s files alone: the site
   pc.stub('claude')
   mkdirSync(join(pc.home, '.shoal', 'plugins', 'claude-code'), { recursive: true })
   s = JSON.parse((await pc.shoal(['status', '--json', '--local'])).out)
-  assert.deepEqual([s.found, s.agents.map(x => x.plugin)], [['claude-code'], [true, null]])
+  assert.deepEqual([s.found, s.agents.map(x => x.plugin)], [['claude-code', ...codex], [true, codexPlugin]])
   assert.equal(existsSync(join(pc.home, 'claude-ran')), false, 'no client was started')
   await pc.shoal(['status', '--json']) // which the whole status does: it asks the client for its own list
   assert.equal(existsSync(join(pc.home, 'claude-ran')), true)

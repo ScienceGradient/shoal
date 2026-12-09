@@ -64,12 +64,13 @@ test('shoal auth reports usage, missing clients, and native exit status', t => {
     assert.match(invalid.stderr, /shoal auth <client>\n/)
     assert.equal(invalid.stdout, '')
   }
-  const missing = run('codex')
+  // Claude Code, not Codex: a Mac with ChatGPT's app has a Codex off the PATH (its own), which auth would start
+  const missing = run('claude-code')
   assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /Codex was not found on PATH/)
+  assert.match(missing.stderr, /Claude Code was not found on PATH/)
   env.PATH = ['', '.', env.PATH].join(delimiter)
-  writeFileSync(join(project, windows ? 'codex.cmd' : 'codex'), windows ? '@echo unsafe\r\n' : '#!/bin/sh\necho unsafe\n', { mode: 0o755 })
-  assert.match(run('codex').stderr, /Codex was not found on PATH/)
+  writeFileSync(join(project, windows ? 'claude.cmd' : 'claude'), windows ? '@echo unsafe\r\n' : '#!/bin/sh\necho unsafe\n', { mode: 0o755 })
+  assert.match(run('claude-code').stderr, /Claude Code was not found on PATH/)
   stub('codex', 7)
   assert.equal(run('codex').status, 7)
 })
