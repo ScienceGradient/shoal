@@ -12,18 +12,22 @@ import { formatRelativeTime } from "@/components/usage/format";
 export function SourceTag({
   kind,
   app,
+  wrap = false,
   readAt,
   now,
 }: {
   kind: "official" | "estimate" | "client" | "credential";
   /** The client, which `client` names */
   app?: AppId;
+  wrap?: boolean;
   readAt?: number | null;
   now: number;
 }) {
   const { t } = useTranslation();
   return (
-    <span className="whitespace-nowrap font-mono text-badge font-light text-fg-3">
+    <span
+      className={`${wrap ? "break-words" : "whitespace-nowrap"} font-mono text-badge font-light text-fg-3`}
+    >
       {t(`shoal.source.${kind}`, { app: app ? APP_DISPLAY_NAME[app] : "" })}
       {readAt ? ` · ${formatRelativeTime(readAt, t, now)}` : ""}
     </span>

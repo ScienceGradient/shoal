@@ -1,4 +1,10 @@
-import { Fragment, useMemo, useState, type CSSProperties } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -22,7 +28,7 @@ import {
   resetPhrase,
   spareWindow,
   useAgentActivityState,
-  useAgentQuotas,
+  useAgentQuotasState,
   usedApps,
   useTick,
   type QuotaWindow,
@@ -32,10 +38,12 @@ import { enter } from "./motion";
 import {
   carriedAgents,
   continueWords,
+  kitApp,
   kitClientName,
   useKitStatus,
 } from "./kit";
 import { openPairing, useShoalLink } from "./link";
+import { useQuotaGaps, useQuotaInstalls } from "./QuotaGaps";
 import { ShoalLockup } from "./ShoalLockup";
 import { DEFAULT_KEEP } from "./prefs";
 import hazeDawn from "./img/haze-dawn.jpg";
@@ -65,6 +73,13 @@ export function clauses(title: string) {
   ));
 }
 
+const WELCOME_EVENT = "shoal:open-welcome";
+
+/** Show the first-run page again (Settings → About), over whatever is open. */
+export function openWelcome() {
+  window.dispatchEvent(new Event(WELCOME_EVENT));
+}
+
 /**
  * First run, before any pairing: something useful in the first minute, the clients found on this computer and the
  * quota read from them, and the promise that nothing was changed in their configs. Its one main action is the next
@@ -79,7 +94,7 @@ export function Welcome({
   onInstall,
 }: {
   apps: AppId[];
-  /** Opens the page where a client is installed and signed in */
+  /** Opens the page where a client is installed and signed in, or a session started in one found here */
   onInstall: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -87,13 +102,30 @@ export function Welcome({
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   const [dismissed, setDismissed] = useState(false);
+  // asked for again from Settings → About, after it was seen
+  const [again, setAgain] = useState(false);
+  useEffect(() => {
+    const show = () => setAgain(true);
+    window.addEventListener(WELCOME_EVENT, show);
+    return () => window.removeEventListener(WELCOME_EVENT, show);
+  }, []);
   const open =
-    settings != null && settings.firstRunNoticeConfirmed !== true && !dismissed;
+    settings != null &&
+    (again || (settings.firstRunNoticeConfirmed !== true && !dismissed));
   const { activity, loaded } = useAgentActivityState({ poll: false });
-  const agents = usedApps(apps, activity);
+  const { installs, pending: probingInstalls } = useQuotaInstalls(apps, open);
+  const active = usedApps(apps, activity);
+  const detectedDesktops = apps.filter((app) =>
+    installs.some(
+      ({ name, desktop_app_detected, managed_by }) =>
+        name === app &&
+        (desktop_app_detected || managed_by === "claude_desktop"),
+    ),
+  );
+  const agents = [...new Set([...active, ...detectedDesktops])];
   // No session yet does not mean no client: the command says which are here, as a sign-in would find them, before
   // none is said; and whom the earlier app connected, whose agents the main action then carries over
-  const unused = open && loaded && agents.length === 0;
+  const unused = open && loaded && active.length === 0;
   const { data: kit } = useKitStatus(open);
   const { data: link } = useShoalLink();
   const installed = kit?.found ?? [];
@@ -101,8 +133,14 @@ export function Welcome({
   const carries = carried.length > 0;
   // a command that could not be read found nothing: that is no reason to install a client
   const noClient =
-    unused && kit != null && !kit.error && installed.length === 0;
-  const quotas = useAgentQuotas(open ? agents : []);
+    unused &&
+    !probingInstalls &&
+    agents.length === 0 &&
+    kit != null &&
+    !kit.error &&
+    installed.length === 0;
+  const { quotas, misses } = useAgentQuotasState(open ? agents : []);
+  const gaps = useQuotaGaps(misses, installs);
   const now = useTick(30_000);
   const windows = useMemo(() => quotaWindows(t, quotas), [t, quotas]);
   const featured = spareWindow(windows, DEFAULT_KEEP, now) ?? windows[0];
@@ -111,7 +149,8 @@ export function Welcome({
 
   const start = async () => {
     setDismissed(true);
-    if (!settings) return;
+    setAgain(false);
+    if (!settings || settings.firstRunNoticeConfirmed === true) return;
     try {
       await settingsApi.save({ ...settings, firstRunNoticeConfirmed: true });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -120,6 +159,8 @@ export function Welcome({
       toast.error(t("shoal.welcome.saveFailed"));
     }
   };
+
+  const gapOf = (app: AppId) => gaps.find((g) => g.app === app)?.gap;
 
   const items = [
     ...agents.slice(0, 4).map((app) => {
@@ -133,18 +174,24 @@ export function Welcome({
               tier: first.label,
               left: first.line.left,
             })
-          : QUOTA_APPS.includes(app)
-            ? t("shoal.welcome.quotaUnread")
-            : t("shoal.welcome.quotaNone"),
+          : gapOf(app)
+            ? t(`shoal.quotaGap.${gapOf(app)}`, {
+                name: APP_DISPLAY_NAME[app],
+              })
+            : QUOTA_APPS.includes(app)
+              ? t("shoal.welcome.quotaUnread")
+              : t("shoal.welcome.quotaNone"),
       };
     }),
     ...(unused
-      ? installed.map((client) => ({
-          key: client,
-          ok: true,
-          title: t("shoal.welcome.found", { name: kitClientName(client) }),
-          detail: t("shoal.welcome.noSessions"),
-        }))
+      ? installed
+          .filter((client) => !agents.some((app) => kitApp(client) === app))
+          .map((client) => ({
+            key: client,
+            ok: true,
+            title: t("shoal.welcome.found", { name: kitClientName(client) }),
+            detail: t("shoal.welcome.noSessions"),
+          }))
       : []),
     ...(noClient
       ? [
@@ -255,7 +302,11 @@ export function Welcome({
                 <Button
                   variant="neutral"
                   size="regular"
-                  onClick={() => void start()}
+                  onClick={() => {
+                    void start();
+                    // somewhere to begin: the page where a session is started in a client found here
+                    if (!noClient) onInstall();
+                  }}
                 >
                   {t("shoal.welcome.start")}
                 </Button>

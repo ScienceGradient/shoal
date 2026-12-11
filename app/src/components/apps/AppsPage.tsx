@@ -713,12 +713,16 @@ function ToolRow({
   const isVersionLoading =
     Boolean(tools.loadingTools[tool]) ||
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
-  const isOutdated = isUpdateAvailable(info?.version, info?.latest_version);
+  const managedByDesktop = info?.managed_by === "claude_desktop";
+  const desktopWithoutCli =
+    info?.desktop_app_detected && !info.version && !info.installed_but_broken;
+  const isOutdated =
+    !managedByDesktop && isUpdateAvailable(info?.version, info?.latest_version);
   const nodeGap = isOutdated ? info?.update_blocked_by_node : null;
   const broken = Boolean(info?.installed_but_broken);
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const canUninstall = isToolPresent(info, report);
+  const canUninstall = !managedByDesktop && isToolPresent(info, report);
   const action: Exclude<ToolLifecycleAction, "uninstall"> | null =
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading || broken
@@ -761,7 +765,15 @@ function ToolRow({
       {t("appsPage.notRunnable")}
     </span>
   ) : (
-    <span className="text-caption text-fg-2">{t("common.notInstalled")}</span>
+    <span className="text-caption text-fg-2">
+      {t(
+        desktopWithoutCli
+          ? "appsPage.desktopDetected"
+          : tool === "agy" || tool === "gemini"
+            ? "appsPage.cliNotDetected"
+            : "common.notInstalled",
+      )}
+    </span>
   );
 
   const actionButton = action ? (
@@ -803,6 +815,8 @@ function ToolRow({
     ) : null;
   const meta = progressMeta ? (
     progressMeta
+  ) : managedByDesktop ? (
+    <span>{t("appsPage.managedByClaudeDesktop")}</span>
   ) : defaultInstall ? (
     <>
       <span className="min-w-0 truncate font-mono" title={defaultInstall.path}>
@@ -827,7 +841,7 @@ function ToolRow({
     </>
   ) : !info?.version && !isVersionLoading ? (
     <span className="truncate" title={installHint}>
-      {installHint}
+      {desktopWithoutCli ? t("appsPage.desktopNeedsCli") : installHint}
     </span>
   ) : null;
 

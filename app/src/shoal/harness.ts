@@ -65,6 +65,7 @@ export type RowStep =
   | "install"
   /** on this computer, but it does not run */
   | "broken"
+  | "desktopOnly"
   | "signIn"
   | "open";
 
@@ -73,6 +74,7 @@ export type RowStep =
  * not be read is offered to open (it says so itself if it is not signed in).
  */
 export function rowStep(row: {
+  tool: ToolName;
   info: ToolVersion | undefined;
   loading: boolean;
   busy: ToolLifecycleAction | undefined;
@@ -83,8 +85,10 @@ export function rowStep(row: {
 }): RowStep {
   if (row.busy) return "busy";
   if (row.loading) return "loading";
+  if (row.tool === "dsh") return "desktopOnly";
   if (row.info?.installed_but_broken) return "broken";
-  if (!row.info?.version) return "install";
+  if (!row.info?.version || row.info.managed_by === "claude_desktop")
+    return "install";
   if (row.signedIn === false && !row.ownKey) return "signIn";
   return "open";
 }

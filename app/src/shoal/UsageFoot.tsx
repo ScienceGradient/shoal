@@ -4,9 +4,9 @@ import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import { cn } from "@/lib/utils";
-import { forecast, type QuotaWindow } from "./agents";
+import type { QuotaWindow } from "./agents";
 import { tightest } from "./harness";
-import { MeterBar, leftClass, paceAt } from "./Meter";
+import { MeterBar, leftClass } from "./Meter";
 
 /**
  * What is left of each subscription, kept at the foot of the sidebar as a status bar keeps it (Orca's usage meters
@@ -15,11 +15,9 @@ import { MeterBar, leftClass, paceAt } from "./Meter";
  */
 export function UsageFoot({
   windows,
-  now,
   onOpen,
 }: {
   windows: QuotaWindow[];
-  now: number;
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
@@ -58,7 +56,6 @@ export function UsageFoot({
         className="mx-2 flex h-7 w-[220px] shrink-0 items-center gap-3 rounded-control px-2 transition-colors hover:bg-subtle"
       >
         {shown.map((w) => {
-          const ahead = forecast(w.line, now);
           return (
             <span
               key={w.app}
@@ -67,8 +64,7 @@ export function UsageFoot({
               <AppGlyph app={w.app as AppId} size={14} />
               <MeterBar
                 left={w.line.left}
-                unused={ahead?.kind === "unused" ? ahead.percent : 0}
-                pace={paceAt(w, now)}
+                tone={w.line.tone}
                 display={display}
                 className="min-w-5 flex-1"
               />

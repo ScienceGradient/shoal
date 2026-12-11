@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Github, Globe, Loader2 } from "lucide-react";
+import { ExternalLink, Github, Globe, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { getVersion } from "@tauri-apps/api/app";
 import { settingsApi } from "@/lib/api";
 import { ShoalLockup } from "@/shoal/ShoalLockup";
+import { openWelcome } from "@/shoal/Welcome";
 import {
   SHOAL_RELEASED,
   SHOAL_REPOSITORY,
@@ -110,6 +111,15 @@ export function AboutSection() {
         >
           <Globe className="h-3.5 w-3.5" />
           {t("settings.officialWebsite")}
+        </Button>
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          onClick={openWelcome}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          {t("shoal.about.welcomeAgain")}
         </Button>
         {SHOAL_RELEASED && (
           <Button

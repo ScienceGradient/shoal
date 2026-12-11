@@ -49,6 +49,14 @@ i18n.use(initReactI18next).init({
   debug: false,
 });
 
+/** The page's lang names the interface's language, so the stylesheet can set Chinese apart (src/index.css) */
+const markLanguage = (language: string): void => {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+};
+markLanguage(i18n.language);
+i18n.on("languageChanged", markLanguage);
+
 /**
  * 用后端 settings.json 里保存的语言校正界面语言。
  *

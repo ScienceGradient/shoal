@@ -32,6 +32,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ShoalLockup } from "@/shoal/ShoalLockup";
+import { ShoalMark } from "@/shoal/ShoalMark";
 import { NowRail } from "@/shoal/NowRail";
 import { UsageFoot } from "@/shoal/UsageFoot";
 import { ChannelCount, StateDot, type AgentState } from "@/shoal/StateDot";
@@ -428,7 +429,6 @@ function MainDirectory({
       {!collapsed && (
         <UsageFoot
           windows={quotaWindows(t, quotas)}
-          now={now}
           onOpen={() => onSelectPage("usage")}
         />
       )}
@@ -487,16 +487,21 @@ function AccountItem({
     operator && site
       ? void settingsApi.openExternal(profileUrl(site, chat, operator))
       : openPairing();
-  const tile = (
+  // signed in, your initial in a tile, as people are shown; before that the way in is an icon like the ones beside
+  // it, Shoal's mark (the plug is Model sources')
+  const tile = operator ? (
     <span
       aria-hidden="true"
       className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] bg-surface font-medium uppercase text-fg-2 shadow-[inset_0_0_0_1px_var(--border-strong)]"
     >
-      {operator ? (
-        operator.slice(0, 1)
-      ) : (
-        <Plug className="h-3 w-3" strokeWidth={1.5} />
-      )}
+      {operator.slice(0, 1)}
+    </span>
+  ) : (
+    <span
+      aria-hidden="true"
+      className="grid h-[22px] w-[22px] shrink-0 place-items-center text-fg-2"
+    >
+      <ShoalMark className="w-[18px]" />
     </span>
   );
   if (collapsed)

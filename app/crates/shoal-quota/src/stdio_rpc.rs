@@ -14,7 +14,7 @@ use tokio::io::{
 };
 
 use crate::subscription::{
-    client_command, launch_env, now_millis, unix_ts_to_iso, window_seconds_to_tier_name,
+    client_start_error, launch_client, now_millis, unix_ts_to_iso, window_seconds_to_tier_name,
     CredentialStatus, QuotaTier, ResetCredits, SubscriptionQuota, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
 };
 
@@ -157,19 +157,27 @@ fn start(
     mut command: tokio::process::Command,
     framing: Framing,
     versioned: bool,
-) -> Option<(Running, ChildPeer)> {
+) -> std::io::Result<(Running, ChildPeer)> {
     command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped());
-    let mut child = command.spawn().ok()?;
+    let mut child = command.spawn()?;
     let tree = shoal_core::process::Tree::of(&child);
-    let reader = BufReader::new(child.stdout.take()?);
-    let writer = child.stdin.take()?;
+    let reader = BufReader::new(
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| std::io::Error::other("missing client stdout"))?,
+    );
+    let writer = child
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing client stdin"))?;
     let running = Running {
         _child: child,
         _tree: tree,
     };
-    Some((running, Peer::new(reader, writer, framing, versioned)))
+    Ok((running, Peer::new(reader, writer, framing, versioned)))
 }
 
 fn nothing(tool: &str) -> Result<SubscriptionQuota, String> {
@@ -276,10 +284,15 @@ fn codex_reset_credits(summary: &Value, now_secs: i64) -> ResetCredits {
 
 /// Asks a running-for-the-moment `codex app-server` for the account's rate limits.
 pub(crate) async fn read_codex_app_server() -> Result<SubscriptionQuota, String> {
-    let mut command = client_command("codex", launch_env().await);
+    let Some(mut command) = launch_client("codex").await? else {
+        return nothing("codex");
+    };
     command.arg("app-server");
+    let (_child, mut peer) = match start(command, Framing::Lines, false) {
+        Ok(started) => started,
+        Err(error) => return client_start_error("codex", error),
+    };
     let answer = tokio::time::timeout(TIMEOUT, async {
-        let (_child, mut peer) = start(command, Framing::Lines, false)?;
         let hello = json!({
             "clientInfo": { "name": "shoal", "title": "Shoal", "version": env!("CARGO_PKG_VERSION") }
         });
@@ -288,8 +301,7 @@ pub(crate) async fn read_codex_app_server() -> Result<SubscriptionQuota, String>
         peer.request("account/rateLimits/read", Value::Null).await
     })
     .await
-    .ok()
-    .flatten();
+    .map_err(|_| "codex quota query timed out".to_string())?;
     match answer.and_then(|answer| codex_app_server_quota(&answer, now_millis() / 1000)) {
         Some(quota) => Ok(quota),
         None => nothing("codex"),
@@ -353,15 +365,19 @@ fn copilot_quota(answer: &Value) -> Option<SubscriptionQuota> {
 
 /// Asks the Copilot CLI, started as a server for the moment, for the account's quota.
 pub(crate) async fn read_copilot_quota() -> Result<SubscriptionQuota, String> {
-    let mut command = client_command("copilot", launch_env().await);
+    let Some(mut command) = launch_client("copilot").await? else {
+        return nothing("copilot");
+    };
     command.args(["--headless", "--no-auto-update", "--stdio"]);
+    let (_child, mut peer) = match start(command, Framing::ContentLength, true) {
+        Ok(started) => started,
+        Err(error) => return client_start_error("copilot", error),
+    };
     let answer = tokio::time::timeout(TIMEOUT, async {
-        let (_child, mut peer) = start(command, Framing::ContentLength, true)?;
         peer.request("account.getQuota", json!({})).await
     })
     .await
-    .ok()
-    .flatten();
+    .map_err(|_| "copilot quota query timed out".to_string())?;
     match answer.as_ref().and_then(copilot_quota) {
         Some(quota) => Ok(quota),
         None => nothing("copilot"),
@@ -417,10 +433,15 @@ fn grok_billing_quota(answer: &Value, now_secs: i64) -> Option<SubscriptionQuota
 /// xAI's own extension of the Agent Client Protocol, whose extensions travel with an underscore in front; the
 /// bare name is tried too.
 pub(crate) async fn read_grok_billing() -> Result<SubscriptionQuota, String> {
-    let mut command = client_command("grok", launch_env().await);
+    let Some(mut command) = launch_client("grok").await? else {
+        return nothing("grokbuild");
+    };
     command.args(["agent", "stdio"]);
+    let (_child, mut peer) = match start(command, Framing::Lines, true) {
+        Ok(started) => started,
+        Err(error) => return client_start_error("grokbuild", error),
+    };
     let answer = tokio::time::timeout(TIMEOUT, async {
-        let (_child, mut peer) = start(command, Framing::Lines, true)?;
         let hello = json!({ "protocolVersion": 1, "clientCapabilities": {} });
         peer.request("initialize", hello).await?;
         match peer.request("_x.ai/billing", json!({})).await {
@@ -429,8 +450,7 @@ pub(crate) async fn read_grok_billing() -> Result<SubscriptionQuota, String> {
         }
     })
     .await
-    .ok()
-    .flatten();
+    .map_err(|_| "grokbuild quota query timed out".to_string())?;
     match answer.and_then(|answer| grok_billing_quota(&answer, now_millis() / 1000)) {
         Some(quota) => Ok(quota),
         None => nothing("grokbuild"),
@@ -772,7 +792,7 @@ mod tests {
             format!("{}:/usr/bin:/bin", dir.path().display()),
         )];
 
-        let mut command = client_command("codex", env);
+        let mut command = crate::subscription::client_command(std::path::Path::new("codex"), env);
         command.arg("app-server");
         let (_child, mut peer) = start(command, Framing::Lines, false).unwrap();
         peer.request("initialize", json!({})).await.unwrap();
@@ -790,6 +810,11 @@ mod tests {
 
         // A program that is not there cannot be started
         let nowhere = vec![("PATH".to_string(), "/nonexistent".to_string())];
-        assert!(start(client_command("codex", nowhere), Framing::Lines, false).is_none());
+        assert!(start(
+            crate::subscription::client_command(std::path::Path::new("codex"), nowhere),
+            Framing::Lines,
+            false
+        )
+        .is_err());
     }
 }

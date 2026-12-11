@@ -231,8 +231,10 @@ is unpacked, and nothing is put on your `PATH`.
   Sessions page, the sessions at work outside the app, usage and cost. Deleting a session you chose on the Sessions
   page is the one exception;
 - each client's own report of its plan, in the background (for Claude Code its cache in `~/.claude.json`, else its
-  `/usage` command; for Codex its session files, else its own server asked on stdio). A client's stored sign-in is
-  used to ask its vendor only for a client you turned that on for, and is never renewed or written;
+  `/usage` command; for Codex its session files, else its own server asked on stdio). For Claude Code, Codex, Gemini CLI
+  and Grok Build, the app can use the client's stored sign-in to ask its vendor when automatic reading has no quota
+  windows or when you choose to read with the sign-in. Choosing the client's own report keeps it on that source.
+  The app never renews or writes the sign-in;
 - your login shell's environment, when a client is started;
 - your `PATH`, to find a client as your shell would, passing over VS Code's `copilot` in its `copilot-shim` folder,
   which fetches and installs Copilot CLI when it finds none. On Windows, Copilot CLI is also looked for where that
@@ -279,8 +281,9 @@ The app has no updater, analytics or crash reporting. What it asks, and of whom:
   Settings · Accounts looks for a newer one, at most once an hour.
 - **A model source's address**, with its key: for its model list when you add the key, and for its balance or plan
   while its card's usage is on.
-- **A client's vendor**, with that client's own sign-in, only for a client you set to read its plan with its
-  sign-in; for the others the app asks the client itself (its `/usage`, or its own server on stdio).
+- **A client's vendor**, with that client's own sign-in, when you choose that source or when automatic reading
+  falls back to it because the client's own report has no quota windows. The client's own report is read locally
+  (for example, through its `/usage` command or stdio server).
 - **httpbin.org, google.com and api.anthropic.com**, only when you test an outbound proxy.
 - **An image's address**, when you choose to load an image in a session you are reading.
 

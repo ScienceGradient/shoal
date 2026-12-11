@@ -3,11 +3,9 @@ import { render } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import i18n from "i18next";
 import { en, zh } from "@/i18n/locales";
-import { Meter, paceAt } from "@/shoal/Meter";
+import { Meter } from "@/shoal/Meter";
 import type { QuotaWindow } from "@/shoal/agents";
 import { createTestQueryClient } from "../utils/testQueryClient";
-
-const HOUR = 3_600_000;
 
 function windowWith(
   left: number,
@@ -47,29 +45,32 @@ describe("a quota window", () => {
     expect(unknown.container.textContent).toContain("—");
   });
 
-  it("marks where the window is in its time, when its length is known", () => {
+  it("draws the level alone, in the figure's tone, with no other mark on it", () => {
     const now = Date.UTC(2026, 10, 13, 12);
-    // a five-hour window resetting in three hours is two fifths through
-    const running = windowWith(
-      60,
-      "five_hour",
-      new Date(now + 3 * HOUR).toISOString(),
-    );
-    expect(paceAt(running, now)).toBe(40);
-    // written as what is left, the mark stands where an even pace would leave the level now: at 60
-    const { container } = draw(running, now);
-    const mark = [...container.querySelectorAll<HTMLElement>("[style]")].find(
-      (el) => el.style.insetInlineStart,
-    );
-    expect(mark?.style.insetInlineStart).toBe("60%");
-    // a window of unknown length, or one already reset, has no mark
-    expect(paceAt(windowWith(60, "weekly_credits", null), now)).toBeNull();
-    expect(
-      paceAt(
-        windowWith(60, "five_hour", new Date(now - HOUR).toISOString()),
-        now,
+    const low = {
+      ...windowWith(
+        12,
+        "five_hour",
+        new Date(now + 3 * 3_600_000).toISOString(),
       ),
-    ).toBeNull();
+      line: {
+        key: "five_hour",
+        left: 12,
+        tone: "warning",
+        resetsAt: new Date(now + 3 * 3_600_000).toISOString(),
+      },
+    } as unknown as QuotaWindow;
+    const { container } = draw(low, now);
+    const level = container.querySelector<HTMLElement>(".bg-data-sand");
+    expect(level?.style.width).toBe("12%");
+    expect(container.querySelector(".bg-data-teal")).toBeNull();
+    // no pace mark, no hatch: the bar's only part is its level
+    expect(container.querySelector(".shoal-hatch-over")).toBeNull();
+    expect(
+      [...container.querySelectorAll<HTMLElement>("[style]")].filter(
+        (el) => el.style.insetInlineStart,
+      ),
+    ).toHaveLength(0);
   });
 
   // the figure is cut out of the sentence to be set apart: both languages, both ways of writing it, keep it whole

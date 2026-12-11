@@ -1,11 +1,11 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NewSessionPage } from "@/shoal/NewSessionPage";
 import { server } from "../msw/server";
 import { renderWithQueryClient } from "../utils/testQueryClient";
 
-// Claude Code is on this computer, and nothing else is being installed or looked for
+// Claude Code and DeepSeek Harness are installed.
 vi.mock("@/components/apps/useToolManagement", async (original) => {
   const real =
     await original<typeof import("@/components/apps/useToolManagement")>();
@@ -20,6 +20,19 @@ vi.mock("@/components/apps/useToolManagement", async (original) => {
           error: null,
           installed_but_broken: false,
           env_type: "macos",
+          wsl_distro: null,
+          update_blocked_by_node: null,
+        },
+      ],
+      [
+        "dsh",
+        {
+          name: "dsh",
+          version: "0.2.2-rc.5",
+          latest_version: null,
+          error: null,
+          installed_but_broken: false,
+          env_type: "windows",
           wsl_distro: null,
           update_blocked_by_node: null,
         },
@@ -67,6 +80,10 @@ function show(envKeys: string[] = []) {
         agents: [],
       }),
     ),
+    http.post(`${TAURI}/shoal_open_tool_in_app`, async ({ request }) => {
+      launches.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ id: "t2", app: "dsh", startedAt: 1 });
+    }),
     http.post(`${TAURI}/open_provider_terminal_in_app`, async ({ request }) => {
       launches.push((await request.json()) as Record<string, unknown>);
       return HttpResponse.json({
@@ -91,6 +108,22 @@ const start = () =>
 
 describe("NewSessionPage: reaching a session from the phone", () => {
   beforeEach(() => window.localStorage.clear());
+
+  it("explains DSH before launching and keeps New session for interactive terminals", async () => {
+    const launches = show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /DeepSeek Harness/ }),
+    );
+    const row = within(
+      await screen.findByRole("listitem", { name: "DeepSeek Harness" }),
+    );
+    expect(row.getByText("shoal.errors.dshTerminalUnavailable")).toBeVisible();
+    expect(
+      row.queryByRole("button", { name: "shoal.harness.open" }),
+    ).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    await waitFor(() => expect(launches).toHaveLength(0));
+  });
 
   it("Claude Code on its own sign-in can be started with its Remote Control, the flag last", async () => {
     const launches = show();

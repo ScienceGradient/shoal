@@ -301,7 +301,17 @@ export function UsageHero({
         />
         {/* The estimate at API prices goes last: subscribers don't pay those prices */}
         <MetricCell
-          label={t("usage.totalCost")}
+          label={t(
+            appType === "dsh" ? "usage.dshLocalCost" : "usage.totalCost",
+          )}
+          help={
+            appType === "dsh"
+              ? {
+                  title: t("usage.dshLocalCost"),
+                  body: t("usage.dshLocalCostHint"),
+                }
+              : undefined
+          }
           value={placeholder ?? (totalCost == null ? "—" : money(totalCost, 2))}
           title={
             totalCost == null ? undefined : exact(moneyTitle(totalCost, 6))

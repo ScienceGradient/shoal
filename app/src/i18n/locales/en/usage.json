@@ -1,5 +1,7 @@
 {
   "usage": {
+    "dshLocalCost": "Local usage · estimated cost",
+    "dshLocalCostHint": "From local DeepSeek Harness sessions. Cost is estimated at API rates.",
     "subtitle": "View AI model usage and cost statistics",
     "presetToday": "Today",
     "preset1d": "Last 24 hours",

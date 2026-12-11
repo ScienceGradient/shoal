@@ -96,12 +96,14 @@
       "nextResetNone": "Next reset",
       "unusedThen": "Likely unused then",
       "quota": "Quota",
-      "quotaNote": "One bar per window: teal is used, light teal is what this pace will still use, hatched sand is what it leaves; right of the line is yours",
+      "quotaNote": "Each bar is what is left of a window; left of the line is kept for you",
+      "quotaNoteUsed": "Each bar is what is used of a window; right of the line is kept for you",
       "keep": "Keep {{keep}}% for me",
       "keepShort": "keep {{keep}}%",
       "keepTitle": "Keep for me",
       "keepHelp": "The last part of every window is yours alone. Shoal only ever looks at what this pace leaves unused left of the line. Use − and + here, or drag any line, to change it for every window.",
       "left": "left",
+      "used": "used",
       "fitsNow": "What fits now",
       "fitsNowUnpaired": "Connect to Shoal to pick up tasks for your spare quota here.",
       "allTasks": "See all tasks on Shoal",
@@ -119,19 +121,37 @@
       "keepLess": "Keep 5% less",
       "keepMore": "Keep 5% more"
     },
+    "quotaGap": {
+      "title": "Plans that could not be read",
+      "noCommand": "Workbench couldn’t find a standalone {{name}} command. To read its plan, install the CLI from New session and sign in.",
+      "desktopSignIn": "Claude Desktop includes Claude Code. To read its plan in Workbench, install the standalone CLI from New session and sign in.",
+      "desktopCliMissing": "The desktop app is installed. To read quota, install the {{name}} command-line client and sign in there.",
+      "readBySignIn": "{{name}} does not report quota through the command. In Plans, choose to read it with its sign-in.",
+      "signIn": "Workbench couldn’t read a plan from {{name}}. Check that the CLI is signed in with a subscription account.",
+      "expired": "{{name}}'s sign-in has expired: sign in again in New session.",
+      "refreshing": "{{name}}'s sign-in is due a refresh: it comes back the next time the client runs.",
+      "unreadable": "{{name}}'s sign-in could not be read: try signing in again in New session.",
+      "failed": "This reading did not finish (it timed out, or {{name}} could not start); it will be tried again. If it keeps happening, see whether it runs on Machines & environment.",
+      "noWindows": "It was read, and the account has no plan window now.",
+      "action": {
+        "openNewSession": "Open New session",
+        "signIn": "Sign in",
+        "plans": "Open Plans"
+      }
+    },
     "welcome": {
       "title": "Your agents, on this computer",
       "intro": "See what each coding agent here is doing and how much quota its plan has left. Connect to Shoal and you can send it an open task: it runs here, in a terminal you can watch, on your own subscription.",
       "found": "Found {{name}}",
       "quota": "Quota read · {{tier}}: {{left}}% left",
-      "quotaUnread": "Quota not readable yet: it shows up once you sign in to the client",
+      "quotaUnread": "No quota reading yet. Check the client’s status in Spare time or its reading source in Plans.",
       "quotaNone": "This client does not report its quota",
-      "noSessions": "Installed, with no session on this computer yet: its quota shows up once it has run and signed in",
+      "noSessions": "Installed. Open New session to start using this client.",
       "noClients": "No agent client is installed",
       "noClientsHint": "Agents here run in Claude Code or Codex. Install one with its own installer and sign in; then it can be connected to Shoal.",
       "untouched": "No client's settings were changed",
       "untouchedHint": "The workbench writes only one thing into a client's files: that a folder is trusted, before the first session there.",
-      "start": "Look around first",
+      "start": "Use it here first",
       "install": "Install Claude Code or Codex",
       "local": "Quota, sessions and model sources stay on this computer. Once you connect, Shoal hears your plans' shares and how the sessions that work there stand; it never uses your quota.",
       "cardSourceClient": "Read from what {{name}} itself reports.",
@@ -387,6 +407,8 @@
       "expires_other": "Sign-in expires in {{count}} days",
       "expired": "Sign-in expired",
       "runsOn": "Runs on",
+      "startsWith": "How it starts",
+      "here": "On this computer",
       "shelf": "Harnesses on this computer",
       "moreCount": "{{count}} available",
       "today": "Today",
@@ -428,6 +450,7 @@
       "noWorkspace": "This agent has no workspace yet",
       "openFolder": "Could not open the folder: {{error}}",
       "cannotLaunch": "{{client}} cannot be started from here yet",
+      "dshTerminalUnavailable": "Start new DeepSeek Harness sessions in its desktop app. Workbench does not yet open them in its terminal.",
       "noJobFolder": "There is no job folder {{job}}",
       "readTasks": "Could not read the tasks: {{error}}",
       "readTask": "Could not read the task: {{error}}",
@@ -475,6 +498,7 @@
       "kitTerminal": "Only you can change that, at a terminal: run {{line}} in one."
     },
     "about": {
+      "welcomeAgain": "Show the welcome again",
       "noRelease": "Built from source. No release has been published yet, so this copy does not check for updates: to update, pull the code and build again."
     }
   }

@@ -247,6 +247,7 @@ export function NewSessionPage({ onOpenApps }: { onOpenApps?: () => void }) {
       busy: tools.busyTools.get(tool),
       progress: tools.toolProgress.get(tool),
       step: rowStep({
+        tool,
         info,
         loading:
           Boolean(tools.loadingTools[tool]) ||
@@ -992,6 +993,8 @@ function Note({
         {error}
       </span>
     )
+  ) : row.step === "desktopOnly" ? (
+    <span>{t("shoal.errors.dshTerminalUnavailable")}</span>
   ) : row.ownKey && row.provider ? (
     <span className="truncate">{row.provider.name}</span>
   ) : expires != null ? (
@@ -1061,7 +1064,8 @@ function Go({
   const { t } = useTranslation();
   if (row.step === "loading")
     return <Loader2 className="h-4 w-4 shrink-0 animate-spin text-fg-3" />;
-  if (row.busy || row.step === "broken") return null;
+  if (row.busy || row.step === "broken" || row.step === "desktopOnly")
+    return null;
   if (row.step === "install" || row.step === "busy")
     return (
       <Button
@@ -1078,7 +1082,9 @@ function Go({
         )}
         {row.step === "busy"
           ? t("shoal.harness.installing")
-          : t("settings.toolInstall")}
+          : row.info?.managed_by === "claude_desktop"
+            ? t("appsPage.installStandaloneCli")
+            : t("settings.toolInstall")}
       </Button>
     );
   return (
@@ -1102,9 +1108,9 @@ function Go({
 }
 
 /**
- * The settings of the harness on the band, under its figures, side by side as far as the band is wide: what it runs
- * on (its model sources, the one chosen marked), how it starts, and who and where it is (its agent on Shoal, its
- * installs). Only the list of sources carries a name; the rest say what they are. Claude Code on its own sign-in
+ * The settings of the harness on the band, under its figures, in two columns as far as the band is wide, each group
+ * under its name: on one side what it runs on (its model sources, the one chosen marked) and where it is (its agent
+ * on Shoal, its installs), on the other how it starts. Claude Code on its own sign-in
  * can also be reached from the phone (its Remote Control), which a key cannot: the switch is there only then.
  */
 function Setup({
@@ -1134,43 +1140,77 @@ function Setup({
 }) {
   const { t } = useTranslation();
   const plan = planLabel(row.status?.plan);
-  const live = row.step !== "broken";
+  const live = row.step !== "broken" && row.step !== "desktopOnly";
   return (
     <div className="shoal-setup">
-      {row.sourced && live && (
+      <div className="flex min-w-0 flex-col gap-4">
+        {row.sourced && live && (
+          <section className="min-w-0">
+            <SetupHeading>{t("shoal.harness.runsOn")}</SetupHeading>
+            <div role="radiogroup" aria-label={t("shoal.harness.runsOn")}>
+              {row.sources.map((p) => {
+                const on = p.id === row.provider?.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => onChoose(p.id)}
+                    className="-mx-2 flex min-h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-control px-2 text-start text-body transition-colors hover:bg-[color-mix(in_srgb,var(--text-1)_5%,transparent)]"
+                  >
+                    <span className="truncate text-fg-1">{p.name}</span>
+                    {p.kind === "own" && plan && <PlanMark>{plan}</PlanMark>}
+                    <Check
+                      aria-hidden="true"
+                      className={cn(
+                        "ms-auto h-3.5 w-3.5 shrink-0 text-fg-1",
+                        !on && "invisible",
+                      )}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
         <section className="min-w-0">
-          <h3 className="m-0 pb-1.5 font-mono text-badge font-medium tracking-[0.08em] text-fg-3">
-            {t("shoal.harness.runsOn")}
-          </h3>
-          <div role="radiogroup" aria-label={t("shoal.harness.runsOn")}>
-            {row.sources.map((p) => {
-              const on = p.id === row.provider?.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => onChoose(p.id)}
-                  className="-mx-2 flex min-h-8 w-[calc(100%+1rem)] items-center gap-2.5 rounded-control px-2 text-start text-body transition-colors hover:bg-[color-mix(in_srgb,var(--text-1)_5%,transparent)]"
-                >
-                  <span className="truncate text-fg-1">{p.name}</span>
-                  {p.kind === "own" && plan && <PlanMark>{plan}</PlanMark>}
-                  <Check
-                    aria-hidden="true"
-                    className={cn(
-                      "ms-auto h-3.5 w-3.5 shrink-0 text-fg-1",
-                      !on && "invisible",
-                    )}
-                  />
-                </button>
-              );
-            })}
-          </div>
+          <SetupHeading>{t("shoal.harness.here")}</SetupHeading>
+          {row.pairable &&
+            (row.agent ? (
+              <div className="flex min-h-8 items-center gap-2 text-body text-fg-1">
+                <Fish className="w-[15px] shrink-0 text-brand-ink" />
+                <span className="truncate">{row.agent.login}</span>
+              </div>
+            ) : (
+              <div className="flex min-h-8 items-center">
+                <Button variant="neutral" size="compact" onClick={openPairing}>
+                  {t("shoal.nav.connect")}
+                </Button>
+              </div>
+            ))}
+          {(row.report?.installs ?? []).map((inst) => (
+            <div key={inst.path} className="flex min-h-8 items-center">
+              <div className="min-w-0 flex-1">
+                <ToolInstallRow inst={inst} />
+              </div>
+            </div>
+          ))}
+          {onOpenApps && (
+            <button
+              type="button"
+              onClick={onOpenApps}
+              className="flex min-h-8 items-center gap-0.5 text-start text-caption text-fg-2 hover:text-fg-1"
+            >
+              {t("nav.apps")}
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          )}
         </section>
-      )}
+      </div>
       {live && (
         <section className="min-w-0">
+          <SetupHeading>{t("shoal.harness.startsWith")}</SetupHeading>
           {row.sourced && row.app !== "opencode" && (
             <label
               title={skipPermissionsFlag(row.app)}
@@ -1213,39 +1253,14 @@ function Setup({
           )}
         </section>
       )}
-      <section className="min-w-0">
-        {row.pairable &&
-          (row.agent ? (
-            <div className="flex min-h-8 items-center gap-2 text-body text-fg-1">
-              <Fish className="w-[15px] shrink-0 text-brand-ink" />
-              <span className="truncate">{row.agent.login}</span>
-            </div>
-          ) : (
-            <div className="flex min-h-8 items-center">
-              <Button variant="neutral" size="compact" onClick={openPairing}>
-                {t("shoal.nav.connect")}
-              </Button>
-            </div>
-          ))}
-        {(row.report?.installs ?? []).map((inst) => (
-          <div key={inst.path} className="flex min-h-8 items-center">
-            <div className="min-w-0 flex-1">
-              <ToolInstallRow inst={inst} />
-            </div>
-          </div>
-        ))}
-        {onOpenApps && (
-          <button
-            type="button"
-            onClick={onOpenApps}
-            className="flex min-h-8 items-center gap-0.5 text-start text-caption text-fg-2 hover:text-fg-1"
-          >
-            {t("nav.apps")}
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-          </button>
-        )}
-      </section>
     </div>
+  );
+}
+
+/** The name of one group of a harness's settings */
+function SetupHeading({ children }: { children: ReactNode }) {
+  return (
+    <h3 className="m-0 pb-1 text-caption font-medium text-fg-3">{children}</h3>
   );
 }
 

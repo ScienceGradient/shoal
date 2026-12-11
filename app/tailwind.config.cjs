@@ -229,7 +229,20 @@ module.exports = {
           "system-ui",
           "sans-serif",
         ],
-        display: ["Outfit", '"Google Sans Flex"', "system-ui", "sans-serif"],
+        // Outfit and Google Sans Flex are Latin only: Chinese goes to the same faces as body text, not to whatever
+        // system-ui picks
+        display: [
+          "Outfit",
+          '"Google Sans Flex"',
+          '"PingFang SC"',
+          '"Hiragino Sans GB"',
+          '"Microsoft YaHei UI"',
+          '"Microsoft YaHei"',
+          "system-ui",
+          "sans-serif",
+        ],
+        // None of the monospace faces has Chinese, and the generic monospace's Chinese is SimSun on Windows, drawn
+        // from its bitmaps at small sizes: name the body's Chinese faces before it
         mono: [
           '"Google Sans Code"',
           "ui-monospace",
@@ -238,6 +251,10 @@ module.exports = {
           "Consolas",
           '"Liberation Mono"',
           "Menlo",
+          '"PingFang SC"',
+          '"Hiragino Sans GB"',
+          '"Microsoft YaHei UI"',
+          '"Microsoft YaHei"',
           "monospace",
         ],
       },

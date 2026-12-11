@@ -1267,19 +1267,42 @@ pub fn default_tool_program(tool: &'static str) -> Option<PathBuf> {
 pub fn locate_default_tool(
     tool: &str,
     deadline: Option<CommandDeadline>,
-) -> Result<std::path::PathBuf, String> {
-    let path_default = resolve_path_default(tool, deadline)?;
+) -> Result<PathBuf, String> {
+    resolve_default_tool(tool, deadline)?.ok_or_else(|| format!("{tool} is not installed"))
+}
 
+/// Resolve the default installation for a read-only probe. An absent executable is distinct
+/// from a failed lookup or multiple installations with no unambiguous default.
+pub fn resolve_default_tool(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+) -> Result<Option<PathBuf>, String> {
+    let path_default = resolve_path_default(tool, deadline)?;
+    select_default_tool(
+        tool,
+        path_default,
+        build_tool_search_paths(tool),
+        #[cfg(not(windows))]
+        deadline,
+    )
+}
+
+fn select_default_tool(
+    tool: &str,
+    path_default: Option<PathBuf>,
+    search_paths: Vec<PathBuf>,
+    #[cfg(not(windows))] deadline: Option<CommandDeadline>,
+) -> Result<Option<PathBuf>, String> {
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
-    for dir in build_tool_search_paths(tool) {
+    for dir in search_paths {
         for candidate in tool_executable_candidates(tool, &dir) {
-            if !candidate.exists() {
+            if !candidate.is_file() {
                 continue;
             }
             let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
             if path_default.as_ref() == Some(&real) {
-                return Ok(candidate);
+                return Ok(Some(candidate));
             }
             if seen.insert(real.clone()) {
                 candidates.push((candidate, real));
@@ -1288,7 +1311,7 @@ pub fn locate_default_tool(
     }
 
     if let Some(path) = path_default {
-        return Ok(path);
+        return Ok(Some(path));
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1297,13 +1320,13 @@ pub fn locate_default_tool(
             .iter()
             .find_map(|(candidate, real)| mise_shim_target(tool, candidate, real, deadline))
         {
-            return Ok(target);
+            return Ok(Some(target));
         }
     }
 
     match candidates.as_slice() {
-        [(only, _)] => Ok(only.clone()),
-        [] => Err(format!("{tool} is not installed")),
+        [(only, _)] => Ok(Some(only.clone())),
+        [] => Ok(None),
         _ => Err(format!(
             "{tool} is installed but its default installation is ambiguous"
         )),
@@ -1404,6 +1427,30 @@ pub fn find_program_in_env(program: &str, env: &[(String, String)]) -> Option<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn quota_lookup_finds_off_path_install_and_distinguishes_ambiguous_installations() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let cli = first.path().join("claude.exe");
+        std::fs::write(&cli, "").unwrap();
+        std::fs::write(second.path().join("claude.exe"), "").unwrap();
+
+        assert_eq!(
+            select_default_tool("claude", None, vec![first.path().to_path_buf()]).unwrap(),
+            Some(cli.clone())
+        );
+        assert_eq!(select_default_tool("claude", None, vec![]).unwrap(), None);
+
+        let all = vec![first.path().to_path_buf(), second.path().to_path_buf()];
+        assert!(select_default_tool("claude", None, all.clone()).is_err());
+        let canonical = std::fs::canonicalize(&cli).unwrap();
+        assert_eq!(
+            select_default_tool("claude", Some(canonical), all).unwrap(),
+            Some(cli)
+        );
+    }
 
     /// Timeout kill path: a hung child is killed as a whole process group when the deadline passes, and wait
     /// returns a timeout error instead of waiting forever. This also pins the semantics after the move to

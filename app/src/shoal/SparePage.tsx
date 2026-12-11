@@ -30,7 +30,9 @@ import { isPaired, openPairing, usePendingSend, useShoalLink } from "./link";
 import { FitsNow, WaitingSend } from "./SendJob";
 import { enter } from "./motion";
 import { MAX_KEEP, useKeepPercent } from "./prefs";
-import { leftClass } from "./Meter";
+import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { leftClass, levelClass, TRACK } from "./Meter";
+import { QuotaGaps, useQuotaGaps, useQuotaInstalls } from "./QuotaGaps";
 import { SourceTag } from "./SourceTag";
 import { useTide, type TideEntry } from "./tide";
 
@@ -39,6 +41,8 @@ interface SparePageProps {
   onOpenUsage: () => void;
   /** Model sources' Plans tab, where a client can be read with its sign-in */
   onOpenPlans: () => void;
+  /** New session, where a client is installed and signed in */
+  onOpenNew?: () => void;
 }
 
 /**
@@ -46,12 +50,20 @@ interface SparePageProps {
  * resets; results stay. Shoal never calls anyone's quota: the workbench reads it here, on this computer, and only
  * the part left of your keep line is ever offered to work.
  */
-export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
+export function SparePage({
+  apps,
+  onOpenUsage,
+  onOpenPlans,
+  onOpenNew,
+}: SparePageProps) {
   const { t, i18n } = useTranslation();
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
-  const { quotas, pending } = useAgentQuotasState(apps);
+  const { quotas, pending, misses } = useAgentQuotasState(apps);
+  const { installs } = useQuotaInstalls(apps, misses.length > 0);
+  const gaps = useQuotaGaps(misses, installs);
   const now = useTick(30_000);
   const [keep, setKeep] = useKeepPercent();
+  const display = useQuotaDisplay();
   const tide = useTide();
   const { data: link, isFetched: linkRead } = useShoalLink();
   const paired = isPaired(link);
@@ -120,7 +132,10 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
         >
           <div className="flex divide-x divide-border border-b border-border pb-6">
             {figures.map((figure) => (
-              <div key={figure.label} className="min-w-[180px] px-6 first:ps-0">
+              <div
+                key={figure.label}
+                className="min-w-0 px-4 first:ps-0 sm:px-6"
+              >
                 <div className="font-display text-[32px] font-light leading-10 tabular-nums text-fg-1">
                   {figure.value}
                 </div>
@@ -170,7 +185,7 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
                     {t("shoal.spare.tideEmpty")}
                   </p>
                 ) : (
-                  <ul className="mt-3 grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(320px,1fr))]">
+                  <ul className="mt-3 grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))]">
                     {past.map(([key, entry]) => (
                       <TideRow key={key} id={key} entry={entry} />
                     ))}
@@ -186,7 +201,11 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
                 {t("shoal.spare.quota")}
               </h2>
               <span className="text-caption text-fg-3">
-                {t("shoal.spare.quotaNote")}
+                {t(
+                  display === "used"
+                    ? "shoal.spare.quotaNoteUsed"
+                    : "shoal.spare.quotaNote",
+                )}
               </span>
               <span className="ms-auto flex items-center gap-1.5 text-caption text-fg-2">
                 {t("shoal.spare.keepTitle")}
@@ -247,6 +266,11 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
                 ))}
               </ul>
             )}
+            <QuotaGaps
+              gaps={gaps}
+              onOpenSignIn={onOpenNew}
+              onOpenPlans={onOpenPlans}
+            />
           </section>
         </div>
       </div>
@@ -255,11 +279,11 @@ export function SparePage({ apps, onOpenUsage, onOpenPlans }: SparePageProps) {
 }
 
 /**
- * One quota window as a bar: teal is what has been used, the hatched sand is what will be left at the reset at this
- * pace, and the line is where your own share starts. Drag the line (or use the arrow keys) to keep more or less;
- * every window follows.
+ * One quota window as a bar: its level in the window's tone, as `MeterBar` draws it everywhere else, and the line
+ * where your own share starts (the bottom of the level written as left, the end of the bar written as used). Drag the
+ * line (or use the arrow keys) to keep more or less; every window follows. What this pace comes to is said in words.
  */
-function QuotaMeter({
+export function QuotaMeter({
   window: { app, label, line, readAt },
   source,
   keep,
@@ -276,11 +300,17 @@ function QuotaMeter({
   locale: string;
 }) {
   const { t } = useTranslation();
+  const display = useQuotaDisplay();
+  const asLeft = display === "left";
   const ahead = forecast(line, now);
   const spare = spareSoon(line, keep, now);
-  const used = Number.isFinite(line.left) ? 100 - line.left : 0;
-  const unused = ahead?.kind === "unused" ? ahead.percent : 0;
+  const known = Number.isFinite(line.left);
+  const left = known ? line.left : 0;
+  const used = known ? 100 - line.left : 0;
+  // Written as used, your share is the end of the bar; written as left, the bottom of the level, the same line read
+  // from the other end
   const keepAt = 100 - keep;
+  const at = (point: number) => (asLeft ? 100 - point : point);
   const reset = resetPhrase(t, line.resetsAt, locale, now);
   const outlook =
     ahead?.kind === "runsOut"
@@ -291,7 +321,7 @@ function QuotaMeter({
 
   return (
     <li className="py-4">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,200px)] items-start gap-x-5">
+      <div className="shoal-quota-meter-details">
         <div className="flex min-w-0 items-center gap-2.5 pt-0.5">
           <AppGlyph app={app} size={18} />
           <div className="min-w-0">
@@ -308,16 +338,16 @@ function QuotaMeter({
               leftClass({ line }),
             )}
           >
-            {Number.isFinite(line.left) ? `${line.left}%` : "—"}
+            {known ? `${asLeft ? left : used}%` : "—"}
           </span>
           <span className="ms-1 text-caption text-fg-3">
-            {t("shoal.spare.left")}
+            {t(asLeft ? "shoal.spare.left" : "shoal.spare.used")}
           </span>
         </div>
-        <div className="min-w-0 text-caption">
+        <div className="shoal-quota-meter-source min-w-0 text-caption">
           <div
             className={cn(
-              "truncate",
+              "break-words",
               spare > 0 ? "font-medium text-sand-text" : "text-fg-1",
             )}
           >
@@ -326,7 +356,7 @@ function QuotaMeter({
           {outlook && (
             <div
               className={cn(
-                "truncate",
+                "break-words",
                 spare > 0 ? "text-sand-text" : "text-fg-2",
               )}
             >
@@ -336,49 +366,49 @@ function QuotaMeter({
           <SourceTag
             kind={source ?? "official"}
             app={app}
+            wrap
             readAt={readAt}
             now={now}
           />
         </div>
       </div>
       <div className="relative mt-3">
-        <div className="relative h-2.5 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--data-teal)_13%,transparent)]">
-          <span
-            className="absolute inset-y-0 start-0 bg-data-teal transition-[width] duration-[var(--shoal-scene)] ease-[var(--shoal-ease)]"
-            style={{ width: `${used}%` }}
-          />
-          {unused > 0 && (
-            <>
-              {100 - unused < keepAt && (
-                <span
-                  className="shoal-hatch absolute inset-y-0"
-                  style={{
-                    left: `${100 - unused}%`,
-                    width: `${keepAt - (100 - unused)}%`,
-                  }}
-                />
+        <div
+          className={cn("relative h-2.5 overflow-hidden rounded-full", TRACK)}
+        >
+          {(asLeft ? left : used) > 0 && (
+            <span
+              data-meter="fill"
+              className={cn(
+                "absolute inset-y-0 start-0 rounded-full transition-[width] duration-[var(--shoal-scene)] ease-[var(--shoal-ease)]",
+                levelClass(line.tone),
               )}
-              <span
-                className="shoal-hatch absolute inset-y-0 end-0 opacity-40"
-                style={{ left: `${Math.max(100 - unused, keepAt)}%` }}
-              />
-            </>
+              style={{ width: `${asLeft ? left : used}%` }}
+            />
           )}
         </div>
         <input
           type="range"
-          min={100 - MAX_KEEP}
-          max={100}
+          min={asLeft ? 0 : 100 - MAX_KEEP}
+          max={asLeft ? MAX_KEEP : 100}
           step={5}
-          value={keepAt}
-          onChange={(event) => onKeep(100 - Number(event.target.value))}
+          value={asLeft ? keep : keepAt}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            onKeep(asLeft ? value : 100 - value);
+          }}
           aria-label={t("shoal.spare.keepTitle")}
           aria-valuetext={t("shoal.spare.keep", { keep })}
-          className="shoal-keep absolute -inset-y-1.5 end-[-6px] start-[calc(50%-6px)]"
+          className={cn(
+            "shoal-keep absolute -inset-y-1.5",
+            asLeft
+              ? "start-[-6px] end-[calc(50%-6px)]"
+              : "end-[-6px] start-[calc(50%-6px)]",
+          )}
         />
         <div
           className="pointer-events-none absolute top-4 -translate-x-1/2 whitespace-nowrap font-mono text-badge text-fg-3"
-          style={{ left: `${keepAt}%` }}
+          style={{ left: `${at(keepAt)}%` }}
         >
           {t("shoal.spare.keepShort", { keep })}
         </div>
