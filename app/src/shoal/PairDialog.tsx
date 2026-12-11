@@ -10,7 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { AppGlyph } from "@/components/shell/AppGlyph";
+import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+import { APP_IDS } from "@/config/appConfig";
 import { settingsApi } from "@/lib/api";
 import {
   NODE_PROGRESS,
@@ -33,12 +34,14 @@ import {
 import {
   carriedAgents,
   continueWords,
+  isKitApp,
   kitApp,
   kitClientName,
   kitStatusKey,
   useKitStatus,
 } from "./kit";
 import { useSpareMode } from "./prefs";
+import { useAgentActivityState } from "./agents";
 import { ShoalMark } from "./ShoalMark";
 import { errorText } from "./errors";
 
@@ -81,7 +84,7 @@ type Step =
  * without a request.
  */
 export function PairDialog() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { data: link } = useShoalLink();
   const [open, setOpen] = useState(false);
@@ -97,7 +100,12 @@ export function PairDialog() {
   const [spareMode, setSpareMode] = useSpareMode();
   const { data: status } = useKitStatus(open && step.kind === "prep");
   const found = status?.found ?? [];
-  const shownSite = site ?? link?.site ?? "";
+  const { activity } = useAgentActivityState({ poll: false });
+  const unlisted = APP_IDS.filter((app) => activity.has(app) && !isKitApp(app));
+  const unlistedNames = unlisted
+    .map((app) => APP_DISPLAY_NAME[app])
+    .join(i18n.language.startsWith("zh") ? "、" : ", ");
+  const shownSite = site ?? link?.site ?? status?.site ?? "";
   const moved = editSite && shownSite.trim() !== link?.site;
   // the agents the earlier app connected here, which a sign-in for this site takes over as they are
   const earlier = !status?.signedIn && !moved ? status?.earlier : null;
@@ -270,6 +278,16 @@ export function PairDialog() {
     );
   };
 
+  const openFolderTasks = async () => {
+    setError(null);
+    try {
+      const tasks = new URL("/problems", shownSite.trim());
+      await settingsApi.openExternal(tasks.href);
+    } catch (error) {
+      setError(errorText(t, error));
+    }
+  };
+
   const host = siteHost(shownSite);
   const steps = [
     t("shoal.pair.step1"),
@@ -289,7 +307,7 @@ export function PairDialog() {
               key={label}
               aria-current={i === at ? "step" : undefined}
               className={cn(
-                "rounded-full border px-2.5 py-0.5 font-mono text-[11.5px]",
+                "rounded-full border px-2.5 py-0.5 text-caption tabular-nums",
                 i < at && "border-border text-success-text",
                 i === at &&
                   (failed
@@ -357,6 +375,25 @@ export function PairDialog() {
                         );
                       })}
                     </div>
+                  )}
+                  {status && unlisted.length > 0 && (
+                    <>
+                      <p className="mt-2 text-caption leading-5 text-fg-2">
+                        {t("shoal.connect.unlisted", {
+                          names: unlistedNames,
+                          count: unlisted.length,
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        className="mt-1 inline-flex items-center gap-1 text-caption text-fg-1 underline underline-offset-2 disabled:opacity-50"
+                        disabled={!shownSite.trim()}
+                        onClick={() => void openFolderTasks()}
+                      >
+                        {t("shoal.connect.folderTasks")}
+                        <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                      </button>
+                    </>
                   )}
                 </div>
                 {!carrying && (

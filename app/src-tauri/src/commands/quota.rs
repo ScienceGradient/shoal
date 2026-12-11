@@ -219,7 +219,7 @@ pub async fn queryProviderUsage(
     .await
 }
 
-/// The way Settings chooses to read this client's plan (`quotaReadWays`); none reads what the client reports.
+/// A fixed source from Settings (`quotaReadWays`); none lets the quota reader choose a fallback.
 fn read_way(tool: &str) -> Option<Source> {
     match shoal_base::settings::get_settings()
         .quota_read_ways

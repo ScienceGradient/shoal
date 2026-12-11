@@ -449,6 +449,17 @@ html.dark {
   color-scheme: dark;
 }
 
+/* Chinese at 11px has too few pixels a stroke: in Chinese the smallest roles are a pixel larger, and never light.
+   Not in the tray panel, whose window has a fixed size. */
+html:lang(zh)
+  body:not(.tray-panel)
+  :is(.text-badge, .text-\[11px\], .text-\[10\.5px\]) {
+  font-size: 12px;
+}
+html:lang(zh) body:not(.tray-panel) :is(.text-badge, .text-caption).font-light {
+  font-weight: 400;
+}
+
 .status-heartbeat {
   opacity: 1;
   transition-property: color, opacity;
@@ -831,6 +842,20 @@ input[type="password"]::-ms-clear {
 }
 .shoal-spare-past {
   order: 1;
+}
+.shoal-quota-meter-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(8rem, 12.5rem);
+  align-items: start;
+  gap: 0.5rem 1.25rem;
+}
+@container (max-width: 760px) {
+  .shoal-quota-meter-details {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .shoal-quota-meter-source {
+    grid-column: 1 / -1;
+  }
 }
 @container (min-width: 1240px) {
   .shoal-spare {

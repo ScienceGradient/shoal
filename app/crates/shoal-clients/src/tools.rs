@@ -20,6 +20,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tool_lifecycle_progress::ToolLifecycleProgress;
 
+#[cfg(windows)]
+mod claude_desktop;
+#[cfg(windows)]
+mod google_desktop;
 mod tool_lifecycle_progress;
 mod tool_node_requirement;
 mod tool_uninstall;
@@ -35,6 +39,10 @@ pub struct ToolVersion {
     name: String,
     version: Option<String>,
     latest_version: Option<String>, // Latest version available.
+    /// The owner of a bundled install, when Workbench cannot maintain it independently.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    managed_by: Option<&'static str>,
+    desktop_app_detected: bool,
     error: Option<String>,
     /// True when the executable was located but `--version` exited with an error: the tool is installed but
     /// cannot run, for example because the Node version is too old. It lets the front end tell "not
@@ -86,6 +94,7 @@ fn tool_env_type_and_wsl_distro(_tool: &str) -> (String, Option<String>) {
 pub async fn get_tool_versions(
     tools: Option<Vec<String>>,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
+    local_only: bool,
 ) -> Result<Vec<ToolVersion>, String> {
     let requested: Vec<&str> = if let Some(tools) = tools.as_ref() {
         let set: std::collections::HashSet<&str> = tools.iter().map(|s| s.as_str()).collect();
@@ -104,7 +113,10 @@ pub async fn get_tool_versions(
         let tool_wsl_shell = pref.and_then(|p| p.wsl_shell.as_deref());
         let tool_wsl_shell_flag = pref.and_then(|p| p.wsl_shell_flag.as_deref());
 
-        results.push(get_single_tool_version_impl(tool, tool_wsl_shell, tool_wsl_shell_flag).await);
+        results.push(
+            get_single_tool_version_impl(tool, tool_wsl_shell, tool_wsl_shell_flag, local_only)
+                .await,
+        );
     }
 
     Ok(results)
@@ -1204,6 +1216,7 @@ async fn get_single_tool_version_impl(
     tool: &str,
     wsl_shell: Option<&str>,
     wsl_shell_flag: Option<&str>,
+    local_only: bool,
 ) -> ToolVersion {
     debug_assert!(
         VALID_TOOLS.contains(&tool),
@@ -1213,11 +1226,25 @@ async fn get_single_tool_version_impl(
     // Determine the tool's runtime environment and its WSL distro, if any.
     let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
 
-    // Use the global HTTP client, which already includes the proxy configuration.
-    let client = shoal_base::http_client::get();
-
     // 1. Get the local version.
     let probe = probe_local_version(tool, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag);
+    #[cfg(windows)]
+    if tool == "claude" && wsl_distro.is_none() && matches!(&probe, ShellProbe::NotFound(_)) {
+        if let Some(version) = claude_desktop::current_version() {
+            return ToolVersion {
+                name: tool.to_string(),
+                version: Some(version),
+                latest_version: None,
+                managed_by: Some(claude_desktop::MANAGER),
+                desktop_app_detected: true,
+                error: None,
+                installed_but_broken: false,
+                env_type,
+                wsl_distro,
+                update_blocked_by_node: None,
+            };
+        }
+    }
     let (local_version, local_error, installed_but_broken) = match probe {
         ShellProbe::Found(v) => (Some(v), None, false),
         ShellProbe::FoundButFailed(e) => (None, Some(e), true),
@@ -1228,6 +1255,33 @@ async fn get_single_tool_version_impl(
         ShellProbe::NotFound(e) => (None, Some(e), false),
     };
 
+    #[cfg(windows)]
+    let desktop_app_detected = local_version.is_none()
+        && !installed_but_broken
+        && match tool {
+            "claude" => claude_desktop::desktop_is_registered(),
+            "gemini" | "agy" => google_desktop::is_installed(tool),
+            _ => false,
+        };
+    #[cfg(not(windows))]
+    let desktop_app_detected = false;
+
+    if local_only {
+        return ToolVersion {
+            name: tool.to_string(),
+            version: local_version,
+            latest_version: None,
+            managed_by: None,
+            desktop_app_detected,
+            error: local_error,
+            installed_but_broken,
+            env_type,
+            wsl_distro,
+            update_blocked_by_node: None,
+        };
+    }
+
+    let client = shoal_base::http_client::get();
     // 2. Get the latest remote version. For an npm tool whose local version is ahead of latest, the
     //    prerelease channels are checked as well; see fetch_npm_latest_for_tool / npm_prerelease_tags.
     let local = local_version.as_deref();
@@ -1278,6 +1332,8 @@ async fn get_single_tool_version_impl(
         name: tool.to_string(),
         version: local_version,
         latest_version,
+        managed_by: None,
+        desktop_app_detected,
         error: local_error,
         installed_but_broken,
         env_type,
@@ -2422,6 +2478,12 @@ fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
             let is_path_default = path_default.as_ref() == Some(&real);
             let path_str = tool_path.display().to_string();
             let source = infer_install_source_for_install(&tool_path, &real);
+            #[cfg(windows)]
+            let source = if tool == "claude" && claude_desktop::owns(&real) {
+                claude_desktop::MANAGER
+            } else {
+                source
+            };
 
             installs.push(ToolInstallation {
                 path: path_str,
@@ -3720,6 +3782,10 @@ enum UpdateCommand {
 }
 
 fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
+    #[cfg(windows)]
+    if is_claude_desktop_update(tool, installs) {
+        return UpdateCommand::Unmanaged;
+    }
     if let Some(command) = installs_anchored_command(tool, installs) {
         return UpdateCommand::Anchored(command);
     }
@@ -3727,6 +3793,17 @@ fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCo
         return UpdateCommand::Unmanaged;
     }
     UpdateCommand::Static(static_fallback_command(tool))
+}
+
+#[cfg(windows)]
+fn is_claude_desktop_update(tool: &str, installs: &[ToolInstallation]) -> bool {
+    if tool != "claude" {
+        return false;
+    }
+    if installs.is_empty() {
+        return claude_desktop::current_version().is_some();
+    }
+    default_install(installs).is_some_and(|install| install.source == claude_desktop::MANAGER)
 }
 
 /// Reports whether an installation is a native executable whose real path is outside `node_modules`;
@@ -3768,6 +3845,10 @@ fn is_native_executable(path: &Path) -> bool {
 /// skipped the tool based on the probe's `unmanaged` and shown a localized hint; this is reached only
 /// when the probe failed and the frontend executed directly.
 fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
+    #[cfg(windows)]
+    if is_claude_desktop_update(tool, installs) {
+        return claude_desktop::MANAGED_NOTICE.into();
+    }
     let path = default_install(installs)
         .map(|inst| inst.path.as_str())
         .unwrap_or_default();

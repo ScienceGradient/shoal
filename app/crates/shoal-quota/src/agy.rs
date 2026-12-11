@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use crate::subscription::{
-    client_command, launch_env, CredentialStatus, QuotaTier, SubscriptionQuota,
+    client_start_error, launch_client, CredentialStatus, QuotaTier, SubscriptionQuota,
 };
 
 const TOOL: &str = "agy";
@@ -112,20 +112,23 @@ pub(crate) fn collect_tiers(
 /// Antigravity's quota. Without agy installed there is nothing to read (the page shows nothing). A timeout, no
 /// sign-in or output that cannot be read is a failed query, and the error never carries agy's own output.
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
-    let mut command = client_command("agy", launch_env().await);
+    let Some(mut command) = launch_client("agy").await? else {
+        return Ok(SubscriptionQuota::not_found(TOOL));
+    };
     command
         .args(["--print", "/usage", "--output-format", "json"])
         // Ask about the sign-in only: a key left in the app's own environment would switch agy to key mode.
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_GEMINI_BASE_URL");
-    let Ok(child) = command.stdout(std::process::Stdio::piped()).spawn() else {
-        return Ok(SubscriptionQuota::not_found(TOOL));
+    let child = match command.stdout(std::process::Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(error) => return client_start_error(TOOL, error),
     };
     // a reading that ends, or runs out of time, leaves nothing of agy's behind (on Windows, what it started too)
     let _tree = shoal_core::process::Tree::of(&child);
     let output = match tokio::time::timeout(TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => output,
-        Ok(Err(_)) => return Ok(SubscriptionQuota::not_found(TOOL)),
+        Ok(Err(error)) => return Err(format!("Could not read Antigravity quota: {error}")),
         Err(_) => return Err("Antigravity quota query timed out".to_string()),
     };
     let tiers = output

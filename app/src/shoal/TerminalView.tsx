@@ -10,8 +10,10 @@ import { isMac, isWindows } from "@/lib/platform";
 import { errorText } from "./errors";
 import { decodeOutput, rememberSize, showFront, shownFront } from "./terminal";
 
+// The monospace faces have no Chinese, and the generic monospace's is SimSun on Windows: a client's Chinese goes to
+// the page's Chinese faces instead
 const FONT =
-  '"Google Sans Code", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
+  '"Google Sans Code", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", monospace';
 
 /**
  * What a key does in a terminal off macOS, as in Windows Terminal: false when the page takes it (a copy; or a paste,

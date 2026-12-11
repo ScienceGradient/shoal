@@ -1,92 +1,72 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
-import { windowSpan } from "@/components/quota/rule";
 import { cn } from "@/lib/utils";
 import {
   aboutDuration,
   forecast,
-  msUntil,
   resetPhrase,
   type QuotaWindow,
 } from "./agents";
 import { useTide } from "./tide";
 
-/** How far through its time a window is, 0–100, when its length is known: where an even pace would have used it to */
-export function paceAt(window: QuotaWindow, now: number): number | null {
-  const span = windowSpan(window.line.key);
-  const remaining = msUntil(window.line.resetsAt, now);
-  if (!span || remaining == null || remaining > span) return null;
-  return Math.round(((span - remaining) / span) * 100);
-}
-
 /**
- * The bar of one window, saying what its figure says: written as what is left (the default), the teal is what is
- * left, like a level that falls as it is used; written as used, the teal is what is used. In sand, what this pace
- * will leave unused at the reset, striped over the teal so the level still reads: where it will still stand then. The thin upright mark is where an
- * even pace would have it now: a level above the mark has some to spare, below it is running out early.
+ * The bar of one window: its level and nothing else, saying what its figure says. Written as what is left (the
+ * default), the fill is what is left, a level that falls as it is used; written as used, the fill is what is used.
+ * Its colour is the window's tone, the figure's: teal while there is enough, sand when it runs low, red when gone. On
+ * a neutral track, so only the fill reads as a quantity. What the pace comes to is said in words beside it, not drawn.
  */
 export function MeterBar({
   left,
-  unused = 0,
-  pace = null,
+  tone = "normal",
   display = "left",
   tall = false,
   className,
 }: {
   /** Points left, 0–100 */
   left: number;
-  /** Points this pace leaves unused at the reset */
-  unused?: number;
-  /** How far through its time the window is, 0–100 (`paceAt`) */
-  pace?: number | null;
+  tone?: QuotaWindow["line"]["tone"];
   display?: "left" | "used";
   tall?: boolean;
   className?: string;
 }) {
   const have = Math.min(100, Math.max(0, left));
-  const spare = Math.min(have, Math.max(0, unused));
   const fill = display === "used" ? 100 - have : have;
-  const mark = pace == null ? null : display === "used" ? pace : 100 - pace;
   return (
-    <span
-      aria-hidden="true"
-      className={cn("relative flex items-center", className)}
-    >
+    <span aria-hidden="true" className={cn("flex items-center", className)}>
       <span
         className={cn(
-          "relative flex w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--data-teal)_14%,transparent)]",
+          "relative flex w-full overflow-hidden rounded-full",
+          TRACK,
           tall ? "h-1.5" : "h-[3px]",
         )}
       >
         {fill > 0 && (
           <span
-            className="absolute inset-y-0 start-0 min-w-[3px] rounded-full bg-data-teal"
+            className={cn(
+              "absolute inset-y-0 start-0 min-w-[3px] rounded-full",
+              levelClass(tone),
+            )}
             style={{ width: `${fill}%` }}
           />
         )}
-        {spare > 0 && (
-          <span
-            className={cn(
-              "absolute inset-y-0",
-              display === "used" ? "end-0" : "start-0",
-              "shoal-hatch-over",
-            )}
-            style={{ width: `${spare}%` }}
-          />
-        )}
       </span>
-      {mark != null && mark > 0 && mark < 100 && (
-        <span
-          className={cn(
-            "absolute w-[1.5px] -translate-x-1/2 rounded-full bg-[color-mix(in_srgb,var(--text-1)_72%,transparent)]",
-            tall ? "-inset-y-[3px]" : "-inset-y-[2.5px]",
-          )}
-          style={{ insetInlineStart: `${mark}%` }}
-        />
-      )}
     </span>
   );
+}
+
+/** The track a quota bar's level stands in: neutral, so it does not read as a quantity of its own */
+export const TRACK = "bg-[color-mix(in_srgb,var(--text-1)_8%,transparent)]";
+
+/** A quota bar's fill in the window's tone, as `leftClass` colours its figure */
+export function levelClass(tone: QuotaWindow["line"]["tone"]): string {
+  return tone === "warning"
+    ? "bg-data-sand"
+    : tone === "danger"
+      ? "bg-danger"
+      : tone === "muted"
+        ? "bg-[var(--text-3)]"
+        : "bg-data-teal";
 }
 
 /** How much is left, in the window's tone: plain while there is enough, sand when it runs low, red when gone */
@@ -159,7 +139,6 @@ export function Meter({
   const { t } = useTranslation();
   const display = useQuotaDisplay();
   const { left } = window.line;
-  const ahead = forecast(window.line, now);
   const resets = resetPhrase(t, window.line.resetsAt, locale, now);
   const said =
     note !== undefined ? note : window.line.tone !== "normal" ? resets : null;
@@ -174,8 +153,7 @@ export function Meter({
       </span>
       <MeterBar
         left={Number.isFinite(left) ? left : 0}
-        unused={ahead?.kind === "unused" ? ahead.percent : 0}
-        pace={paceAt(window, now)}
+        tone={window.line.tone}
         display={display}
       />
       {said && (
@@ -250,8 +228,7 @@ export function WindowTable({
             </span>
             <MeterBar
               left={Number.isFinite(left) ? left : 0}
-              unused={ahead?.kind === "unused" ? ahead.percent : 0}
-              pace={paceAt(window, now)}
+              tone={window.line.tone}
               display={display}
               tall
             />

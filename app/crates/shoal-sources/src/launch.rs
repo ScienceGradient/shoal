@@ -795,6 +795,9 @@ pub fn tool_launch(
     cwd: Option<String>,
     record: bool,
 ) -> Result<Launch, String> {
+    if tool == "dsh" {
+        return Err(say("dshTerminalUnavailable", &[]));
+    }
     let cwd = match resolve_launch_cwd(cwd)? {
         Some(dir) => dir,
         None => scratch_workspace(tool)?,
@@ -1377,6 +1380,13 @@ mod tests {
         // nothing injected, nothing to resume it by
         assert!(launch.args.is_empty() && launch.env.is_empty() && launch.cleanup.is_empty());
         assert!(launch.source.is_none());
+    }
+
+    #[test]
+    fn dsh_is_reported_unavailable_before_starting_a_terminal() {
+        let error =
+            tool_launch("dsh", Some(PathBuf::from("/opt/bin/dsh")), None, true).unwrap_err();
+        assert_eq!(error, say("dshTerminalUnavailable", &[]));
     }
 
     #[test]

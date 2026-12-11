@@ -323,6 +323,7 @@ function App() {
               setUsageFromSpare(true);
             }}
             onOpenPlans={() => openPage("plans")}
+            onOpenNew={() => openPage("new")}
           />
         );
       case "usage":

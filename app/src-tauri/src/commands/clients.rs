@@ -23,8 +23,10 @@ pub(crate) fn emitter<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> shoal_base
 pub async fn get_tool_versions(
     tools: Option<Vec<String>>,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
+    local_only: Option<bool>,
 ) -> Result<Vec<ToolVersion>, String> {
-    shoal_clients::tools::get_tool_versions(tools, wsl_shell_by_tool).await
+    shoal_clients::tools::get_tool_versions(tools, wsl_shell_by_tool, local_only.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]

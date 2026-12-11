@@ -50,6 +50,7 @@ export const settingsApi = {
       string,
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
+    localOnly?: boolean,
   ): Promise<
     Array<{
       name: string;
@@ -57,12 +58,18 @@ export const settingsApi = {
       latest_version: string | null;
       error: string | null;
       installed_but_broken: boolean;
+      managed_by?: "claude_desktop";
+      desktop_app_detected?: boolean;
       env_type: "windows" | "wsl" | "macos" | "linux" | "unknown";
       wsl_distro: string | null;
       update_blocked_by_node: NodeRequirementGap | null;
     }>
   > {
-    return await invoke("get_tool_versions", { tools, wslShellByTool });
+    return await invoke("get_tool_versions", {
+      tools,
+      wslShellByTool,
+      localOnly,
+    });
   },
 
   async runToolLifecycleAction(

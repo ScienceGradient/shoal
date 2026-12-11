@@ -274,6 +274,50 @@ describe("AppsPage concurrent CLI upgrades", () => {
       });
   });
 
+  it("distinguishes an installed desktop app from its absent command-line client", async () => {
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "gemini"
+          ? { ...tool, version: null, desktop_app_detected: true }
+          : tool,
+      ),
+    );
+    await renderApps();
+    fireEvent.click(screen.getByText("appsPage.moreToInstall"));
+    const gemini = card("Gemini CLI");
+    expect(gemini.getByText("appsPage.desktopDetected")).toBeVisible();
+    expect(
+      gemini.getByRole("button", { name: /settings\.toolInstall/ }),
+    ).toBeEnabled();
+    expect(
+      gemini.queryByRole("button", { name: /appPage\.moreActions/ }),
+    ).toBeNull();
+  });
+
+  it("labels the desktop-managed Claude Code and withholds upgrade and uninstall", async () => {
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "claude"
+          ? { ...tool, managed_by: "claude_desktop" }
+          : tool,
+      ),
+    );
+    await renderApps();
+    const claude = card("Claude Code");
+    expect(claude.getByText("appsPage.managedByClaudeDesktop")).toBeVisible();
+    expect(
+      claude.queryByRole("button", { name: /settings\.toolUpdate/ }),
+    ).toBeNull();
+    expect(
+      claude.queryByRole("button", { name: /appPage\.moreActions/ }),
+    ).toBeNull();
+    expect(
+      card("Codex").getByRole("button", { name: /settings\.toolUpdate/ }),
+    ).toBeEnabled();
+  });
+
   it("lists the three clients added since, and offers no update for Cursor, which has no version feed", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>

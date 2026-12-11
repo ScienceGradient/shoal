@@ -13,6 +13,7 @@ import { PairDialog } from "@/shoal/PairDialog";
 import { openPairing } from "@/shoal/link";
 import { toast } from "@/lib/toast";
 import { server } from "../msw/server";
+import { addSessions } from "../msw/state";
 import { emitTauriEvent } from "../msw/tauriMocks";
 import {
   APPROVE,
@@ -242,6 +243,48 @@ describe("PairDialog", () => {
       screen.getByRole("button", { name: "shoal.pair.start" }),
     ).toBeDisabled();
     expect(shoal.calls).toEqual([]);
+  });
+
+  it("names a client in use here that the command cannot connect, even when it is the only one", async () => {
+    addSessions([
+      {
+        providerId: "dsh",
+        sessionId: "dsh-1",
+        title: "DSH",
+        projectDir: "/mock/dsh",
+        createdAt: 1,
+        lastActiveAt: 2,
+        sourcePath: "/mock/dsh/1.jsonl",
+      },
+    ]);
+    const shoal = show({ ...NOBODY, found: [] });
+    expect(await screen.findByText("shoal.connect.none")).toBeInTheDocument();
+    expect(
+      await screen.findByText("shoal.connect.unlisted"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "shoal.pair.changeSite" }),
+    );
+    fireEvent.change(screen.getAllByRole("textbox").at(-1)!, {
+      target: { value: "https://test.shoal.example" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "shoal.connect.folderTasks" }),
+    );
+    await waitFor(() =>
+      expect(shoal.opened).toEqual(["https://test.shoal.example/problems"]),
+    );
+  });
+
+  it("says nothing more when every client in use here can be connected", async () => {
+    show();
+    await screen.findByRole("button", { name: "Claude Code" });
+    // the default sessions are Codex's and Claude Code's
+    await waitFor(() =>
+      expect(
+        screen.queryByText("shoal.connect.unlisted"),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("a computer with no Node.js is told what would be fetched, and one button fetches it and connects", async () => {

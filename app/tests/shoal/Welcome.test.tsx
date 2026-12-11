@@ -1,10 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import type { KitStatus } from "@/lib/api/shoal";
 import { onOpenPairing } from "@/shoal/link";
-import { Welcome } from "@/shoal/Welcome";
+import { isWindows } from "@/lib/platform";
+import { openWelcome, Welcome } from "@/shoal/Welcome";
 import { server } from "../msw/server";
 import { fakeShoal, NOBODY } from "../msw/shoal";
 import { getSettings } from "../msw/state";
@@ -87,6 +94,37 @@ describe("Welcome", () => {
     // and what the workbench writes into a client's files
     expect(screen.getByText("shoal.welcome.untouchedHint")).toBeInTheDocument();
   });
+
+  it.runIf(isWindows())(
+    "explains the desktop-managed CLI on first run without a session",
+    async () => {
+      server.use(
+        http.post(`${TAURI}/get_tool_versions`, () =>
+          HttpResponse.json([
+            {
+              name: "claude",
+              version: "2.1.345",
+              managed_by: "claude_desktop",
+            },
+          ]),
+        ),
+        http.post(`${TAURI}/get_subscription_quota`, () =>
+          HttpResponse.json({
+            tool: "claude",
+            success: false,
+            tiers: [],
+            credentialStatus: "not_found",
+            source: "client",
+          }),
+        ),
+      );
+      firstRun([]);
+      expect(
+        await screen.findByText("shoal.quotaGap.desktopSignIn"),
+      ).toBeVisible();
+      expect(screen.queryByText("shoal.welcome.noClients")).toBeNull();
+    },
+  );
 
   it("counts a client that is installed but has no session yet as found, and offers to connect", async () => {
     firstRun(["claude-code"]);
@@ -186,5 +224,56 @@ describe("Welcome", () => {
     expect(
       screen.queryByRole("button", { name: "shoal.welcome.install" }),
     ).toBeNull();
+  });
+  it("looking around first leads to starting a session in a client found here", async () => {
+    const { onInstall } = firstRun(["codex"]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "shoal.welcome.start" }),
+    );
+    expect(onInstall).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(getSettings().firstRunNoticeConfirmed).toBe(true),
+    );
+    expect(screen.queryByText("shoal.welcome.untouched")).toBeNull();
+  });
+
+  it("once seen, stays shut until asked for again, and closes again without a write", async () => {
+    server.use(
+      http.post(`${TAURI}/get_settings`, () =>
+        HttpResponse.json({
+          showInTray: true,
+          language: "en",
+          firstRunNoticeConfirmed: true,
+        }),
+      ),
+      http.post(`${TAURI}/list_sessions`, () => HttpResponse.json([])),
+    );
+    fakeShoal({ ...NOBODY, found: ["codex"] });
+    const saved = vi.fn();
+    server.use(
+      http.post(`${TAURI}/save_settings`, () => {
+        saved();
+        return HttpResponse.json(true);
+      }),
+    );
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <Welcome apps={["claude", "codex"]} onInstall={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    // a moment for the settings to be read
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(screen.queryByText("shoal.welcome.untouched")).toBeNull();
+    act(() => openWelcome());
+    expect(
+      await screen.findByText("shoal.welcome.untouched"),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("shoal.welcome.untouched")).toBeNull(),
+    );
+    expect(saved).not.toHaveBeenCalled();
   });
 });

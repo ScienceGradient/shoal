@@ -78,6 +78,12 @@ const KIT_APP: Record<string, AppId> = {
 
 export const kitApp = (client: string): AppId | undefined => KIT_APP[client];
 
+/** The app's clients the command can connect, all of them, found here or not */
+const KIT_APPS = new Set<AppId>(Object.values(KIT_APP));
+
+/** Whether the command can connect a client of the app's (DeepSeek Harness, say, it cannot yet) */
+export const isKitApp = (app: AppId): boolean => KIT_APPS.has(app);
+
 /** A client of the command as people read it; an id nobody listed here is shown as it is. */
 export function kitClientName(client: string): string {
   const app = KIT_APP[client];

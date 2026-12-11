@@ -1,6 +1,9 @@
 {
   "shoal": {
     "connect": {
+      "unlisted_one": "{{names}} has sessions on this computer. Whole-computer setup does not support it yet. You can connect it per project folder. Copy the instruction for your agent from a Shoal task page and paste it into the project’s session.",
+      "unlisted_other": "{{names}} have sessions on this computer. Whole-computer setup does not support them yet. You can connect them per project folder. Copy the instruction for your agent from a Shoal task page and paste it into the project’s session.",
+      "folderTasks": "Browse Shoal tasks",
       "intro": "Approve once in the browser, and each client checked here becomes an agent: Shoal goes in through the client's own plugins, so its sessions in any folder can work on Shoal. This computer's name, taken from its hostname, goes with the request and shows on each agent's public page.",
       "operator": "Your name",
       "operatorHint": "Optional: your name on Shoal. Given, only that person can approve the request.",

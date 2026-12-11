@@ -316,10 +316,67 @@ export function useAgentQuotas(apps: AppId[]): Map<AppId, SubscriptionQuota> {
   return useAgentQuotasState(apps).quotas;
 }
 
-/** The quotas plus whether some are still being read the first time. */
+/**
+ * Why a client's plan shows no window, in the terms of what the person can do about it, or null when it does show
+ * one, or nothing is known yet.
+ * - `noCommand`: its command was not found here (a desktop app's own copy is not looked for)
+ * - `readBySignIn`: the client does not report its own usage, and reading it with its sign-in is not chosen (Gemini)
+ * - `signIn`: it ran but reported no plan, or with the sign-in chosen there is none to read
+ * - `expired`, `refreshing`, `unreadable`: the sign-in it has
+ * - `failed`: the reading failed in a way that may pass (it timed out, say); the page tries again
+ * - `noWindows`: it was read, and the plan has no window now
+ */
+export type QuotaGap =
+  | "noCommand"
+  | "desktopSignIn"
+  | "desktopCliMissing"
+  | "readBySignIn"
+  | "signIn"
+  | "expired"
+  | "refreshing"
+  | "unreadable"
+  | "failed"
+  | "noWindows";
+
+export function quotaGap(
+  app: AppId,
+  quota: SubscriptionQuota | undefined,
+  failed: boolean,
+  way: "client" | "credential" | undefined,
+  claudeDesktopManaged = false,
+): QuotaGap | null {
+  if (quota?.success && quota.tiers.length > 0) return null;
+  if (failed) return "failed";
+  if (!quota) return null;
+  switch (quota.credentialStatus) {
+    case "expired":
+      return "expired";
+    case "refresh_pending":
+      return "refreshing";
+    case "parse_error":
+      return "unreadable";
+    case "not_found":
+      if (app === "claude" && claudeDesktopManaged) return "desktopSignIn";
+      if ((quota.source ?? way) === "credential") return "signIn";
+      return app === "gemini" ? "readBySignIn" : "noCommand";
+    default:
+      return quota.success ? "noWindows" : "signIn";
+  }
+}
+
+/** A client asked for its plan that shows no window: the last reading (if any), and whether reading it failed. */
+export interface QuotaMiss {
+  app: AppId;
+  quota: SubscriptionQuota | undefined;
+  failed: boolean;
+}
+
+/** The quotas plus whether some are still being read the first time, and those read that show no window. */
 export function useAgentQuotasState(apps: AppId[]): {
   quotas: Map<AppId, SubscriptionQuota>;
   pending: boolean;
+  /** The clients read that show no window, so a page can say why rather than leave them out unsaid */
+  misses: QuotaMiss[];
 } {
   const wanted = apps.filter((app) => QUOTA_APPS.includes(app));
   const results = useQueries({
@@ -333,16 +390,24 @@ export function useAgentQuotasState(apps: AppId[]): {
   const stamp = results
     .map((result, i) => `${wanted[i]}:${result.dataUpdatedAt}`)
     .join(",");
-  const quotas = useMemo(() => {
+  const failedStamp = results.map((result) => Number(result.isError)).join("");
+  const { quotas, misses } = useMemo(() => {
     const map = new Map<AppId, SubscriptionQuota>();
+    const missed: QuotaMiss[] = [];
     results.forEach((result, i) => {
       const quota = result.data;
       if (quota?.success && quota.tiers.length > 0) map.set(wanted[i], quota);
+      else if (!result.isPending)
+        missed.push({ app: wanted[i], quota, failed: result.isError });
     });
-    return map;
-    // `stamp` changes exactly when one of the results does
-  }, [stamp]);
-  return { quotas, pending: results.some((result) => result.isPending) };
+    return { quotas: map, misses: missed };
+    // `stamp` and `failedStamp` change exactly when one of the results does
+  }, [stamp, failedStamp]);
+  return {
+    quotas,
+    pending: results.some((result) => result.isPending),
+    misses,
+  };
 }
 
 export interface QuotaWindow {

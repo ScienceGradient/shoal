@@ -31,6 +31,10 @@ pub(super) fn candidates(
     let _ = pref;
     let installs = enumerate_tool_installations(tool);
     if installs.is_empty() {
+        #[cfg(windows)]
+        if tool == "claude" && claude_desktop::current_version().is_some() {
+            return Err(claude_desktop::MANAGED_NOTICE.into());
+        }
         return Err(format!(
             "Cannot identify the installation of {} to uninstall. Check installations and try again.",
             tool_display_name(tool)
@@ -85,6 +89,10 @@ fn plan_and_removals(
     tool: &str,
     inst: &ToolInstallation,
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
+    #[cfg(windows)]
+    if inst.source == claude_desktop::MANAGER {
+        return Err(claude_desktop::MANAGED_NOTICE.into());
+    }
     let mut removals = Vec::new();
     let (command, native) = if let Some(command) = package_uninstall_command(tool, inst)? {
         (command, false)

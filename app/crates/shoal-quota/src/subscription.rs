@@ -434,7 +434,7 @@ fn client_env(base: impl IntoIterator<Item = (String, String)>) -> Vec<(String, 
 /// nothing to read on stdin. `SHOAL_INNER` tells Shoal's own hooks in the client that the run is a reading, not
 /// a session, as the `shoal` command marks the clients it starts.
 pub(crate) fn client_command(
-    program: &str,
+    program: &Path,
     base_env: Vec<(String, String)>,
 ) -> tokio::process::Command {
     let env = client_env(base_env);
@@ -453,43 +453,81 @@ pub(crate) fn client_command(
     command
 }
 
-/// A client on Windows: found on the PATH it is given, as cmd would find it, and started without cmd where it can
-/// be, as its own `.exe` or as the script behind npm's launcher, with Node.js. Through cmd, a client that is not
-/// installed would start all the same (cmd does) and read as one that answered nothing, and a reading that runs out
-/// of time would end cmd alone. Any other batch file is started as Rust starts one, through cmd; a client that is not
-/// there is named alone, and does not start. No console window opens for it.
+/// Start a resolved Windows executable directly, including the Node script behind an npm shim.
+/// Other batch files use Rust's cmd handling. A quota check never opens its own console.
 #[cfg(windows)]
-fn windows_client(program: &str, env: &[(String, String)]) -> tokio::process::Command {
-    use shoal_core::terminal::{find_program, is_batch, npm_launcher};
+fn windows_client(program: &Path, env: &[(String, String)]) -> tokio::process::Command {
+    use shoal_core::terminal::{is_batch, npm_launcher};
     let path = env
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
-        .map(|(_, value)| std::ffi::OsString::from(value));
-    let mut command = match find_program(program, path.as_deref()) {
-        Some(file) if is_batch(&file) => match npm_launcher(&file, path.as_deref()) {
-            Some((node, words)) => {
-                let mut command = tokio::process::Command::new(node);
-                command.args(words);
-                command
-            }
-            None => tokio::process::Command::new(file),
-        },
-        Some(file) => tokio::process::Command::new(file),
+        .map(|(_, value)| std::ffi::OsStr::new(value));
+    let npm = if is_batch(program) {
+        npm_launcher(program, path)
+    } else {
+        None
+    };
+    let mut command = match npm {
+        Some((node, words)) => {
+            let mut command = tokio::process::Command::new(node);
+            command.args(words);
+            command
+        }
         None => tokio::process::Command::new(program),
     };
     shoal_core::process::no_window_async(&mut command);
     command
 }
 
-/// The login shell's environment, read off the async threads (it starts a shell).
-pub(crate) async fn launch_env() -> Vec<(String, String)> {
-    // A test never starts a real client: with nowhere to look, none is found
-    #[cfg(test)]
-    return vec![("PATH".to_string(), String::new())];
-    #[cfg(not(test))]
-    tokio::task::spawn_blocking(shoal_base::env::launch_base_env)
+/// Environment and executable discovery can read the system or run a login shell off the async
+/// threads. On Windows a missing tool stays missing; a bare executable name can make Windows look
+/// in directories the workbench's probe deliberately skipped.
+pub(crate) async fn launch_client(
+    tool: &'static str,
+) -> Result<Option<tokio::process::Command>, String> {
+    #[cfg(all(windows, not(test)))]
+    {
+        tokio::task::spawn_blocking(move || {
+            use shoal_base::env::{resolve_default_tool, CommandDeadline, INSTALL_PROBE_TIMEOUT};
+
+            let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
+            let program = resolve_default_tool(tool, deadline)?;
+            Ok(program.map(|program| client_command(&program, shoal_base::env::launch_base_env())))
+        })
         .await
-        .unwrap_or_else(|_| std::env::vars().collect())
+        .map_err(|_| format!("Could not resolve {tool} for a quota reading"))?
+    }
+    #[cfg(all(windows, test))]
+    {
+        // Unit tests must never launch an installed client.
+        let _ = tool;
+        Ok(None)
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(test)]
+        let env = vec![("PATH".to_string(), String::new())];
+        #[cfg(not(test))]
+        let env = tokio::task::spawn_blocking(shoal_base::env::launch_base_env)
+            .await
+            .unwrap_or_else(|_| std::env::vars().collect());
+        Ok(Some(client_command(Path::new(tool), env)))
+    }
+}
+
+/// A missing command (also reported by spawn on Unix) has no quota. Any other launch failure is
+/// a failed reading, so callers can diagnose it and keep a previously successful quota.
+pub(crate) fn client_start_error(
+    tool: &str,
+    error: std::io::Error,
+) -> Result<SubscriptionQuota, String> {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        Ok(SubscriptionQuota::not_found(tool))
+    } else {
+        Err(format!(
+            "Could not start {tool} for a quota reading: {error}"
+        ))
+    }
 }
 
 const CLAUDE_USAGE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -556,14 +594,16 @@ where
 /// Code installed there is nothing to read; a run that does not finish in time is a failure that may pass.
 async fn read_claude_usage() -> Result<SubscriptionQuota, String> {
     let claude_json = shoal_base::config::get_claude_mcp_path();
-    claude_usage_with(launch_env().await, &claude_json).await
+    let Some(command) = launch_client("claude").await? else {
+        return Ok(SubscriptionQuota::not_found("claude"));
+    };
+    claude_usage_with(command, &claude_json).await
 }
 
 async fn claude_usage_with(
-    base_env: Vec<(String, String)>,
+    mut command: tokio::process::Command,
     claude_json: &Path,
 ) -> Result<SubscriptionQuota, String> {
-    let mut command = client_command("claude", base_env);
     command
         // In safe mode none of the person's hooks or plugins run, and with no session persistence the run leaves
         // no session behind
@@ -576,21 +616,28 @@ async fn claude_usage_with(
             "stream-json",
             "--verbose",
         ]);
-    let Ok(child) = command.stdout(std::process::Stdio::piped()).spawn() else {
-        return Ok(SubscriptionQuota::not_found("claude"));
+    let child = match command.stdout(std::process::Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(error) => return client_start_error("claude", error),
     };
-    // on Windows the client is cmd with Node.js behind it: a reading that ends, or runs out of time, leaves none of
-    // them behind
+    // A reading that ends or times out must also clean up any descendants on Windows.
     let _tree = shoal_core::process::Tree::of(&child);
     let output = match tokio::time::timeout(CLAUDE_USAGE_TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => output,
-        Ok(Err(_)) => return Ok(SubscriptionQuota::not_found("claude")),
+        Ok(Err(error)) => return Err(format!("Could not read Claude Code quota: {error}")),
         Err(_) => return Err("Claude Code usage query timed out".to_string()),
     };
-    Ok(claude_quota_from_stream(
+    let quota = claude_quota_from_stream(
         &String::from_utf8_lossy(&output.stdout),
         claude_plan_name(claude_json),
-    ))
+    );
+    if !output.status.success() && !quota.success && quota.error.is_none() {
+        return Err(format!(
+            "Claude Code quota command exited with {}",
+            output.status
+        ));
+    }
+    Ok(quota)
 }
 
 /// How many of the newest rollout files are looked at for a reading.
@@ -792,6 +839,11 @@ async fn read_codex(
     }
     let (live, taken) =
         read_on_cadence(cache, app, ask, crate::stdio_rpc::read_codex_app_server).await;
+    // A readable local record is still useful after a failed live check. With no record,
+    // preserve the failure so a broken launcher does not look like an uninstalled client.
+    if recorded.is_none() && live.is_err() {
+        return (live, taken);
+    }
     let live = live.ok().filter(|quota| quota.success);
     let recorded = recorded.map(|(quota, _)| stamped(quota, Source::Client));
     match (recorded, live) {
@@ -853,8 +905,8 @@ pub fn reading_due(
 /// How one reading is asked for.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Ask {
-    /// The way to read this client, as the person's settings choose it. None reads what the client itself
-    /// reports, and nothing for a client that reports nothing.
+    /// An explicit choice fixes the source. None tries the client's report and falls back to its
+    /// sign-in when the report has no windows and the vendor can read the plan.
     pub way: Option<Source>,
     /// A person asked for it: read now, whatever the cadence says.
     pub refresh: bool,
@@ -908,8 +960,8 @@ where
 }
 
 /// The plan usage of one client (`claude`, `codex`, `agy`, `copilot`, `grokbuild`, `gemini`), read the way `ask`
-/// says. Every client but Gemini reports its own usage; Claude, Codex, Gemini and Grok can be asked of their
-/// vendor with the client's sign-in instead, when the person chose that.
+/// says. By default, prefer the client's own report. Claude, Codex, Gemini and Grok can also be
+/// read with the client's sign-in when that is the explicit choice or the client's report has no windows.
 ///
 /// A reading that was taken (a success, or a failure that will not pass by itself) goes into `cache` and out to
 /// the page as `usage-cache-updated`, so the page and the tray show the same one. A failure that may pass is an
@@ -926,36 +978,104 @@ pub async fn get_subscription_quota(
     let Ok(app) = AppType::from_str(tool) else {
         return Ok(SubscriptionQuota::not_found(tool));
     };
-    let way = ask.way.unwrap_or(Source::Client);
-    let (outcome, taken) = match (way, &app) {
+    read_subscription_with(cache, emit, app.clone(), ask.way, |way| {
+        read_subscription_source(cache, &app, ask, way)
+    })
+    .await
+}
+
+type QuotaReading = (Result<SubscriptionQuota, String>, bool);
+
+fn supports_credential(app: &AppType) -> bool {
+    matches!(
+        app,
+        AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild
+    )
+}
+
+async fn read_subscription_source(
+    cache: &UsageCache,
+    app: &AppType,
+    ask: Ask,
+    way: Source,
+) -> QuotaReading {
+    match (way, app) {
         (Source::Client, AppType::Claude) => {
             let claude_json = shoal_base::config::get_claude_mcp_path();
-            read_claude(cache, &app, ask, claude_json, read_claude_usage).await
+            read_claude(cache, app, ask, claude_json, read_claude_usage).await
         }
         (Source::Client, AppType::Agy) => {
-            read_on_cadence(cache, &app, ask, crate::agy::get_agy_subscription_quota).await
+            read_on_cadence(cache, app, ask, crate::agy::get_agy_subscription_quota).await
         }
-        (Source::Client, AppType::Codex) => read_codex(cache, &app, ask).await,
+        (Source::Client, AppType::Codex) => read_codex(cache, app, ask).await,
         (Source::Client, AppType::Copilot) => {
-            read_on_cadence(cache, &app, ask, crate::stdio_rpc::read_copilot_quota).await
+            read_on_cadence(cache, app, ask, crate::stdio_rpc::read_copilot_quota).await
         }
         (Source::Client, AppType::GrokBuild) => {
-            read_on_cadence(cache, &app, ask, crate::stdio_rpc::read_grok_billing).await
+            read_on_cadence(cache, app, ask, crate::stdio_rpc::read_grok_billing).await
         }
-        (
-            Source::Credential,
-            AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild,
-        ) => (
+        (Source::Credential, app) if supports_credential(app) => (
             crate::direct::get_subscription_quota(app.as_str())
                 .await
                 .map(|quota| stamped(quota, way)),
             true,
         ),
         // No reader this way for this client: nothing to read
-        _ => return Ok(SubscriptionQuota::not_found(tool)),
-    };
+        _ => (Ok(SubscriptionQuota::not_found(app.as_str())), false),
+    }
+}
+
+fn has_windows(quota: &SubscriptionQuota) -> bool {
+    quota.success && !quota.tiers.is_empty()
+}
+
+/// Report a concrete sign-in problem before a generic failure. An account with no windows is
+/// still a more useful answer than a missing CLI or sign-in.
+fn failure_priority(quota: &SubscriptionQuota) -> u8 {
+    match quota.credential_status {
+        CredentialStatus::Expired
+        | CredentialStatus::RefreshPending
+        | CredentialStatus::ParseError => 3,
+        CredentialStatus::Valid if !quota.success => 2,
+        CredentialStatus::Valid => 1,
+        CredentialStatus::NotFound => 0,
+    }
+}
+
+async fn read_subscription_with<F, Fut>(
+    cache: &UsageCache,
+    emit: &shoal_base::Emit,
+    app: AppType,
+    way: Option<Source>,
+    mut read: F,
+) -> Result<SubscriptionQuota, String>
+where
+    F: FnMut(Source) -> Fut,
+    Fut: std::future::Future<Output = QuotaReading>,
+{
+    let (mut outcome, mut taken) = read(way.unwrap_or(Source::Client)).await;
+    if way.is_none() && supports_credential(&app) {
+        // A transient error should be retried using the same source, without using credentials.
+        if let Ok(first) = &outcome {
+            if !has_windows(first) {
+                let (fallback, fallback_taken) = read(Source::Credential).await;
+                let second = fallback?;
+                if has_windows(&second)
+                    || first.source.is_none()
+                    || failure_priority(&second) > failure_priority(first)
+                {
+                    outcome = Ok(second);
+                    taken = fallback_taken;
+                }
+            }
+        }
+    }
     if let Ok(snapshot) = &outcome {
-        if taken {
+        if snapshot.source.is_none() {
+            return outcome;
+        }
+        let cached_source = cache.with_subscription(&app, |quota| quota.source);
+        if taken || cached_source.is_some_and(|source| source != snapshot.source) {
             emit(
                 "usage-cache-updated",
                 serde_json::json!({
@@ -965,7 +1085,7 @@ pub async fn get_subscription_quota(
                 }),
             );
             cache.put_subscription(app, snapshot.clone());
-        } else if cache.with_subscription(&app, |_| ()).is_none() {
+        } else if cached_source.is_none() {
             // The cache was emptied since this reading was taken: it is still the latest
             cache.put_subscription(app, snapshot.clone());
         }
@@ -1232,7 +1352,11 @@ mod tests {
         let read = || async {
             started.fetch_add(1, SeqCst);
             let path = format!("{}:/usr/bin:/bin", dir.path().display());
-            claude_usage_with(vec![("PATH".to_string(), path)], &claude_json).await
+            claude_usage_with(
+                client_command(Path::new("claude"), vec![("PATH".to_string(), path)]),
+                &claude_json,
+            )
+            .await
         };
         let refresh = Ask {
             refresh: true,
@@ -1447,7 +1571,10 @@ mod tests {
             ]
         );
 
-        let command = client_command("claude", vec![("CLAUDECODE".to_string(), "1".to_string())]);
+        let command = client_command(
+            Path::new("claude"),
+            vec![("CLAUDECODE".to_string(), "1".to_string())],
+        );
         let command = command.as_std();
         assert_eq!(
             command.get_current_dir(),
@@ -1457,6 +1584,33 @@ mod tests {
         assert!(command
             .get_envs()
             .any(|(key, value)| key == "SHOAL_INNER" && value == Some("1".as_ref())));
+    }
+
+    #[test]
+    fn a_broken_client_launch_is_distinct_from_a_missing_client() {
+        use std::io::{Error, ErrorKind};
+        let absent = client_start_error("claude", Error::from(ErrorKind::NotFound)).unwrap();
+        assert!(matches!(
+            absent.credential_status,
+            CredentialStatus::NotFound
+        ));
+        let denied =
+            client_start_error("claude", Error::from(ErrorKind::PermissionDenied)).unwrap_err();
+        assert!(denied.contains("Could not start claude"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_resolved_client_outside_path_can_be_run_for_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("claude.cmd");
+        std::fs::write(&program, "@echo off\r\necho %SHOAL_INNER%\r\n").unwrap();
+        let output = client_command(&program, vec![("PATH".to_string(), String::new())])
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1");
     }
 
     /// A stand-in `claude` on a PATH of its own: it notes how it was started and prints the fixture.
@@ -1494,7 +1648,9 @@ mod tests {
             ),
             ("CLAUDECODE".to_string(), "1".to_string()),
         ];
-        let quota = claude_usage_with(env, &claude_json).await.unwrap();
+        let quota = claude_usage_with(client_command(Path::new("claude"), env), &claude_json)
+            .await
+            .unwrap();
         assert!(quota.success);
         assert_eq!(
             names(&quota),
@@ -1514,7 +1670,9 @@ mod tests {
 
         // With no claude to start there is nothing to read
         let nowhere = vec![("PATH".to_string(), dir.path().display().to_string())];
-        let quota = claude_usage_with(nowhere, &claude_json).await.unwrap();
+        let quota = claude_usage_with(client_command(Path::new("claude"), nowhere), &claude_json)
+            .await
+            .unwrap();
         assert!(matches!(
             quota.credential_status,
             CredentialStatus::NotFound
@@ -2003,6 +2161,147 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_read_falls_back_and_publishes_the_source_that_returned_windows() {
+        for app in [AppType::Claude, AppType::Gemini] {
+            let cache = UsageCache::new();
+            let (emit, events) = collecting_emit();
+            let mut ways = Vec::new();
+            let quota = read_subscription_with(&cache, &emit, app.clone(), None, |way| {
+                ways.push(way);
+                let reading = match way {
+                    Source::Client if app == AppType::Gemini => {
+                        (Ok(SubscriptionQuota::not_found(app.as_str())), false)
+                    }
+                    Source::Client => (
+                        Ok(stamped(SubscriptionQuota::not_found(app.as_str()), way)),
+                        true,
+                    ),
+                    Source::Credential => {
+                        let mut quota = claude_quota_from_stream(CLAUDE_USAGE, None);
+                        quota.tool = app.as_str().into();
+                        (Ok(stamped(quota, way)), true)
+                    }
+                };
+                std::future::ready(reading)
+            })
+            .await
+            .unwrap();
+
+            assert_eq!(ways, [Source::Client, Source::Credential]);
+            assert!(has_windows(&quota));
+            assert_eq!(quota.source, Some(Source::Credential));
+            assert_eq!(
+                cache.with_subscription(&app, |quota| quota.source),
+                Some(Some(Source::Credential))
+            );
+            let events = events.lock().unwrap();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].1["data"]["source"], "credential");
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_sources_and_transient_client_failures_never_fall_back() {
+        let cache = UsageCache::new();
+        let (emit, _) = collecting_emit();
+        for explicit in [Source::Client, Source::Credential] {
+            let quota =
+                read_subscription_with(&cache, &emit, AppType::Claude, Some(explicit), |way| {
+                    assert_eq!(way, explicit);
+                    std::future::ready((
+                        Ok(stamped(SubscriptionQuota::not_found("claude"), way)),
+                        true,
+                    ))
+                })
+                .await
+                .unwrap();
+            assert_eq!(quota.source, Some(explicit));
+        }
+
+        let failure = read_subscription_with(&cache, &emit, AppType::Claude, None, |way| {
+            assert_eq!(way, Source::Client);
+            std::future::ready((Err("client timed out".into()), true))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(failure, "client timed out");
+    }
+
+    #[tokio::test]
+    async fn cached_client_read_becomes_visible_after_switching_from_the_fallback() {
+        let cache = UsageCache::new();
+        let (emit, events) = collecting_emit();
+        let app = AppType::Claude;
+        cache.put_subscription(
+            app.clone(),
+            stamped(
+                claude_quota_from_stream(CLAUDE_USAGE, None),
+                Source::Credential,
+            ),
+        );
+        let quota =
+            read_subscription_with(&cache, &emit, app.clone(), Some(Source::Client), |way| {
+                assert_eq!(way, Source::Client);
+                std::future::ready((
+                    Ok(stamped(claude_quota_from_stream(CLAUDE_USAGE, None), way)),
+                    false,
+                ))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(quota.source, Some(Source::Client));
+        assert_eq!(
+            cache.with_subscription(&app, |quota| quota.source),
+            Some(Some(Source::Client))
+        );
+        assert_eq!(events.lock().unwrap()[0].1["data"]["source"], "client");
+    }
+
+    #[tokio::test]
+    async fn two_readings_without_windows_return_the_more_informative_result() {
+        let cache = UsageCache::new();
+        let (emit, _) = collecting_emit();
+        for status in [CredentialStatus::Expired, CredentialStatus::NotFound] {
+            let expect_credential = matches!(status, CredentialStatus::Expired);
+            let quota = read_subscription_with(&cache, &emit, AppType::Claude, None, |way| {
+                let quota = match way {
+                    Source::Client => SubscriptionQuota::error(
+                        "claude",
+                        CredentialStatus::Valid,
+                        "no report from CLI".into(),
+                    ),
+                    Source::Credential if expect_credential => SubscriptionQuota::error(
+                        "claude",
+                        status.clone(),
+                        "sign-in has expired".into(),
+                    ),
+                    Source::Credential => SubscriptionQuota::not_found("claude"),
+                };
+                std::future::ready((Ok(stamped(quota, way)), true))
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                quota.source,
+                Some(if expect_credential {
+                    Source::Credential
+                } else {
+                    Source::Client
+                })
+            );
+            assert_eq!(
+                quota.error.as_deref(),
+                Some(if expect_credential {
+                    "sign-in has expired"
+                } else {
+                    "no report from CLI"
+                })
+            );
+        }
+    }
+
+    #[tokio::test]
     #[serial_test::serial]
     async fn a_client_that_is_not_installed_has_nothing_to_read() {
         // An empty home: Claude Code has cached nothing there
@@ -2012,8 +2311,12 @@ mod tests {
         let cache = UsageCache::new();
         let (emit, _) = collecting_emit();
         let mut read = Vec::new();
+        let client = Ask {
+            way: Some(Source::Client),
+            ..Ask::default()
+        };
         for tool in ["claude", "agy", "copilot", "grokbuild"] {
-            read.push(get_subscription_quota(&cache, &emit, tool, Ask::default()).await);
+            read.push(get_subscription_quota(&cache, &emit, tool, client).await);
         }
         // Antigravity and Copilot have no reading by sign-in: chosen, it is nothing rather than another way
         let credential = Ask {
@@ -2066,9 +2369,17 @@ mod tests {
         let quota = get_subscription_quota(&cache, &emit, "codex", Ask::default())
             .await
             .unwrap();
-        let gemini = get_subscription_quota(&cache, &emit, "gemini", Ask::default())
-            .await
-            .unwrap();
+        let gemini = get_subscription_quota(
+            &cache,
+            &emit,
+            "gemini",
+            Ask {
+                way: Some(Source::Client),
+                ..Ask::default()
+            },
+        )
+        .await
+        .unwrap();
         let unknown = get_subscription_quota(&cache, &emit, "no-such-client", Ask::default())
             .await
             .unwrap();

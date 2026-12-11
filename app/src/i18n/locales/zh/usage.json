@@ -1,5 +1,7 @@
 {
   "usage": {
+    "dshLocalCost": "本地用量 · 估算费用",
+    "dshLocalCostHint": "数据来自 DeepSeek Harness 本地会话，费用按 API 单价估算。",
     "subtitle": "查看 AI 模型的使用情况和成本统计",
     "presetToday": "当天",
     "preset1d": "近 24 小时",

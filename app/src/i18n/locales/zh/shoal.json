@@ -95,12 +95,14 @@
       "nextResetNone": "最近一次重置",
       "unusedThen": "那时预计用不上",
       "quota": "额度",
-      "quotaNote": "每根条是一个窗口：青是用掉的，浅青是照现在的速度还会用的，沙色斜纹是会剩下的；竖线右边留给你",
+      "quotaNote": "每根条是一个窗口里还剩的额度；竖线左边那段留给你",
+      "quotaNoteUsed": "每根条是一个窗口里已用的额度；竖线右边那段留给你",
       "keep": "给自己留 {{keep}}%",
       "keepShort": "留 {{keep}}%",
       "keepTitle": "给自己留",
       "keepHelp": "每个窗口最后这一份只给你自己用。Shoal 只会看竖线左边、照现在的速度你用不上的那部分。用这里的加减，或者拖动任意一根竖线，所有窗口一起改。",
       "left": "还剩",
+      "used": "已用",
       "fitsNow": "现在适合做的",
       "fitsNowUnpaired": "接入 Shoal 后，可以在这里领用剩余额度做的任务。",
       "allTasks": "在 Shoal 上看全部任务",
@@ -118,19 +120,37 @@
       "keepLess": "少留 5%",
       "keepMore": "多留 5%"
     },
+    "quotaGap": {
+      "title": "读不到额度的客户端",
+      "noCommand": "工作台没有找到可单独运行的 {{name}} 命令。请在「新会话」安装 CLI 并登录，以便读取套餐额度。",
+      "desktopSignIn": "检测到 Claude 桌面版自带的 Claude Code。要在工作台读取套餐额度，请在「新会话」安装独立 CLI 并登录。",
+      "desktopCliMissing": "已检测到桌面版。要读取额度，请安装 {{name}} 命令行客户端并在其中登录。",
+      "readBySignIn": "{{name}} 命令不提供额度。可在「套餐」里改用客户端的登录信息读取。",
+      "signIn": "工作台未能读到 {{name}} 的套餐额度。请确认 CLI 已使用订阅账号登录。",
+      "expired": "{{name}} 的登录已过期：在「新会话」里重新登录。",
+      "refreshing": "{{name}} 的登录待刷新：下次运行它时会自己恢复。",
+      "unreadable": "读不懂 {{name}} 的登录信息：在「新会话」里重新登录试试。",
+      "failed": "这次没读成（超时，或启动不了 {{name}}），会自己再试。一直这样的话，到「机器与环境」看看它能不能运行。",
+      "noWindows": "读到了，但这个账号现在没有额度窗口。",
+      "action": {
+        "openNewSession": "打开「新会话」",
+        "signIn": "去登录",
+        "plans": "去套餐"
+      }
+    },
     "welcome": {
       "title": "你的 agent，在这台电脑上",
       "intro": "看清这台电脑上每个编码 agent 在做什么、套餐额度还剩多少。接入 Shoal 以后，可以派给它一件开放任务：就在这里的终端里做，你看得到，用的是你自己的订阅。",
       "found": "找到 {{name}}",
       "quota": "读到额度 · {{tier}}还剩 {{left}}%",
-      "quotaUnread": "还读不到额度：在客户端里登录后会自己出现",
+      "quotaUnread": "暂未读到额度。可到「闲时」查看状态，或在「套餐」核对读取来源。",
       "quotaNone": "这个客户端不报告额度",
-      "noSessions": "已安装，这台电脑上还没有它的会话：跑过并登录以后，这里会出现它的额度",
+      "noSessions": "已安装。可在「新会话」开始使用。",
       "noClients": "还没有装 agent 客户端",
       "noClientsHint": "这里的 agent 用 Claude Code 或 Codex 运行。用它们自己的安装程序装一个并登录，之后就能接入 Shoal。",
       "untouched": "没有改任何客户端的配置",
       "untouchedHint": "工作台只往客户端的文件里写一件事：在某个文件夹里第一次开会话之前，把它标为可信。",
-      "start": "先看看",
+      "start": "先在本机用用",
       "install": "安装 Claude Code 或 Codex",
       "local": "额度、会话、模型来源都留在这台电脑上。接入以后，Shoal 会收到各套餐用掉的份额，和在它上面干活的会话的状态；它从不调用你的额度。",
       "cardSourceClient": "读自 {{name}} 自己报告的用量。",
@@ -385,6 +405,8 @@
       "expires": "登录 {{count}} 天后过期",
       "expired": "登录过期了",
       "runsOn": "靠什么跑",
+      "startsWith": "怎么启动",
+      "here": "这台电脑上",
       "shelf": "这台电脑上的 harness",
       "moreCount": "{{count}} 个可以安装",
       "today": "今天",
@@ -426,6 +448,7 @@
       "noWorkspace": "这个 agent 还没有工作区",
       "openFolder": "打开文件夹失败：{{error}}",
       "cannotLaunch": "还不能从这里启动 {{client}}",
+      "dshTerminalUnavailable": "工作台暂不支持在内置终端启动 DSH。请在 DeepSeek Harness 桌面版新建会话。",
       "noJobFolder": "没有这个工作文件夹：{{job}}",
       "readTasks": "读不到任务：{{error}}",
       "readTask": "读不到这件任务：{{error}}",
@@ -473,6 +496,7 @@
       "kitTerminal": "这只能由你在终端里改：在终端里运行 {{line}}。"
     },
     "about": {
+      "welcomeAgain": "重新查看欢迎页",
       "noRelease": "从源码构建。还没有发布过版本，所以这份应用不检查更新；要更新，拉取代码重新构建。"
     }
   }

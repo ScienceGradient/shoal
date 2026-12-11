@@ -76,12 +76,19 @@ describe("the harnesses on the new-session page", () => {
 
 describe("the one thing a row offers", () => {
   const base = {
+    tool: "claude" as const,
     info: version(),
     loading: false,
     busy: undefined,
     signedIn: true as boolean | null | undefined,
     ownKey: false,
   };
+
+  it("directs DeepSeek Harness to its desktop app even if its CLI is installed", () => {
+    expect(
+      rowStep({ ...base, tool: "dsh", info: version({ name: "dsh" }) }),
+    ).toBe("desktopOnly");
+  });
 
   it("is to open it when it is installed and signed in", () => {
     expect(rowStep(base)).toBe("open");
