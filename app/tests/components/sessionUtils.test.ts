@@ -285,9 +285,16 @@ describe("session utils", () => {
     ).toBe(false);
   });
 
-  it("quotes the project directory in the cd-and-resume command", () => {
-    expect(buildCdResumeCommand("/tmp/it's", "claude --resume x")).toBe(
+  it("quotes the project directory for a POSIX shell", () => {
+    expect(buildCdResumeCommand("/tmp/it's", "claude --resume x", false)).toBe(
       "cd '/tmp/it'\\''s' && claude --resume x",
+    );
+  });
+
+  it("resumes only after PowerShell enters the literal Windows directory", () => {
+    const dir = "D:\\我的项目\\O'Brien [v2]\\Ada’s $draft";
+    expect(buildCdResumeCommand(dir, "codex resume x", true)).toBe(
+      "if (Set-Location -LiteralPath 'D:\\我的项目\\O''Brien [v2]\\Ada’’s $draft' -PassThru) { codex resume x }",
     );
   });
 

@@ -361,9 +361,19 @@ export const groupSessionsByTime = (
     .map((bucket) => ({ bucket, sessions: buckets.get(bucket)! }));
 };
 
-/** 恢复命令前面加上进入项目目录（POSIX shell）。 */
-export const buildCdResumeCommand = (projectDir: string, command: string) =>
-  `cd '${projectDir.replace(/'/g, `'\\''`)}' && ${command}`;
+/** 进入项目目录成功后才恢复会话。Windows PowerShell 5.1 不支持 &&。 */
+export const buildCdResumeCommand = (
+  projectDir: string,
+  command: string,
+  windows: boolean,
+) => {
+  if (windows) {
+    // PowerShell 也把弯单引号当作引号。-LiteralPath 让方括号等按原样匹配。
+    const dir = projectDir.replace(/['\u2018-\u201b]/g, "$&$&");
+    return `if (Set-Location -LiteralPath '${dir}' -PassThru) { ${command} }`;
+  }
+  return `cd '${projectDir.replace(/'/g, `'\\''`)}' && ${command}`;
+};
 
 export const highlightText = (text: string, query: string): ReactNode => {
   if (!query) return text;

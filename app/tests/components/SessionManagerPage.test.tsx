@@ -444,6 +444,63 @@ describe("SessionManagerPage", () => {
     spy.mockRestore();
   });
 
+  it.each([
+    ["codex", "codex resume session-1"],
+    ["claude", "claude --resume session-1"],
+  ])(
+    "copies a PowerShell command for %s on Windows",
+    async (providerId, resumeCommand) => {
+      const projectDir = "D:\\我的项目\\O'Brien [v2]";
+      setSessionFixtures(
+        [
+          {
+            providerId,
+            sessionId: "session-1",
+            title: "Windows Session",
+            projectDir,
+            lastActiveAt: Date.now(),
+            sourcePath: projectDir + "\\session-1.jsonl",
+            resumeCommand,
+          },
+        ],
+        {},
+      );
+      window.localStorage.setItem(
+        EXPANDED_KEY,
+        JSON.stringify([projectDir.toLowerCase()]),
+      );
+      const ua = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+      try {
+        renderPage(providerId);
+        await screen.findByText("Windows Session");
+        openRow("Windows Session");
+        const menu = await screen.findByRole("button", {
+          name: "更多恢复方式",
+        });
+        await userEvent.click(menu);
+        await userEvent.click(
+          await screen.findByRole("menuitem", {
+            name: /进入目录并恢复.*PowerShell/,
+          }),
+        );
+        expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(
+          `if (Set-Location -LiteralPath 'D:\\我的项目\\O''Brien [v2]' -PassThru) { ${resumeCommand} }`,
+        );
+        await userEvent.click(menu);
+        await userEvent.click(
+          await screen.findByRole("menuitem", { name: "复制恢复命令" }),
+        );
+        expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(
+          resumeCommand,
+        );
+      } finally {
+        ua.mockRestore();
+      }
+    },
+  );
+
   it("resumes a Codex or Claude Code session in a terminal of the app, as a copy of it", async () => {
     const started = { id: "t9", app: "codex" } as TerminalInfo;
     const go = vi.spyOn(shoalApi, "continueOutside").mockResolvedValue(started);

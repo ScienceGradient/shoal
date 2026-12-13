@@ -33,7 +33,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { fieldClass } from "@/components/ui/input";
 import { useSessionUsageSummary } from "@/lib/query/usage";
-import { DRAG_REGION_ATTR } from "@/lib/platform";
+import { DRAG_REGION_ATTR, isWindows } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { SessionMeta, TurnIndex } from "@/types";
 import {
@@ -113,6 +113,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   const rt = useReaderT();
   const appId = isSessionAppId(session.providerId) ? session.providerId : null;
   const isCodex = session.providerId === "codex";
+  const windows = isWindows();
   const command = session.resumeCommand;
   const deletable = canDeleteSession(session);
 
@@ -194,20 +195,31 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
             </DropdownMenuItem>
             {session.projectDir && (
               <DropdownMenuItem
-                className={sessionMenuItemClass}
+                className={cn(
+                  sessionMenuItemClass,
+                  windows && "h-auto min-h-8",
+                )}
                 onSelect={() =>
                   onCopy(
-                    buildCdResumeCommand(session.projectDir!, command),
+                    buildCdResumeCommand(session.projectDir!, command, windows),
                     t("sessionManager.cdResumeCopied", {
                       defaultValue: "已复制「进入目录并恢复」命令",
                     }),
                   )
                 }
               >
-                <Folder className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
+                <Folder
+                  className="h-3.5 w-3.5 shrink-0 text-fg-2"
+                  strokeWidth={1.5}
+                />
                 {t("sessionManager.copyCdResume", {
                   defaultValue: "复制「进入目录并恢复」命令",
                 })}
+                {windows && (
+                  <span className="ms-auto shrink-0 text-caption text-fg-3">
+                    PowerShell
+                  </span>
+                )}
               </DropdownMenuItem>
             )}
             {isCodex && (
