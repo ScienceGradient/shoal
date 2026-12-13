@@ -20,6 +20,7 @@ import {
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
+  agentStateLabel,
   homePath,
   quotaWindows,
   runningJobs,
@@ -106,7 +107,6 @@ export function AgentPage({ onOpenSpare }: { onOpenSpare: () => void }) {
       .catch((e) =>
         toast.error(t("shoal.agent.launchFailed", { error: errorText(t, e) })),
       );
-  const jobAt = (job: JobInfo) => running.has(job.id);
   // a task's clone sits in the folder of the tasks itself; a job of the earlier app's workspace does not, and the
   // command does not start it
   const earlier = (job: JobInfo) =>
@@ -186,6 +186,7 @@ export function AgentPage({ onOpenSpare }: { onOpenSpare: () => void }) {
             ) : (
               <ul className="mt-2 divide-y divide-border border-y border-border">
                 {jobs.map((job) => {
+                  const active = running.get(job.id);
                   const lines = said.get(job.id) ?? [];
                   const open = receipt === job.id;
                   // how far it got, where it has stops of its own: a review and a proposal deliver none
@@ -197,11 +198,11 @@ export function AgentPage({ onOpenSpare }: { onOpenSpare: () => void }) {
                   const receipted =
                     !earlier(job) &&
                     job.task != null &&
-                    (Boolean(job.pushed) || !jobAt(job));
+                    (Boolean(job.pushed) || !active);
                   return (
                     <li key={job.id} className="py-3">
                       <div className="flex items-center gap-3">
-                        <StateDot state={jobAt(job) ? "working" : "idle"} />
+                        <StateDot state={active?.state ?? "idle"} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-body text-fg-1">
                             {job.title}
@@ -284,10 +285,17 @@ export function AgentPage({ onOpenSpare }: { onOpenSpare: () => void }) {
                           <span className="text-caption text-fg-3">
                             {t("shoal.agent.earlier")}
                           </span>
-                        ) : jobAt(job) ? (
+                        ) : active ? (
                           // Its session is open in a terminal: a second one would edit the same branch
-                          <span className="text-caption text-success-text">
-                            {t("shoal.agents.working")}
+                          <span
+                            className={cn(
+                              "text-caption",
+                              active.state === "waiting"
+                                ? "font-medium text-waiting-text"
+                                : "text-success-text",
+                            )}
+                          >
+                            {agentStateLabel(t, active.state, active.reason)}
                           </span>
                         ) : (
                           <>
@@ -313,7 +321,7 @@ export function AgentPage({ onOpenSpare }: { onOpenSpare: () => void }) {
                           job={job}
                           login={agent.login}
                           lines={lines}
-                          state={jobAt(job) ? "working" : "ended"}
+                          state={active?.state ?? "ended"}
                           className="ms-5 mt-3 border-b-0"
                         />
                       )}

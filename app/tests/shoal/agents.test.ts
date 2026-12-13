@@ -387,7 +387,7 @@ describe("runningJobs", () => {
       on("ada/a#1", "working", 60_000),
       on("ada/b#2", "waiting", 40 * 60_000),
     ];
-    expect([...runningJobs(sessions, ws, now)].sort()).toEqual([
+    expect([...runningJobs(sessions, ws, now).keys()].sort()).toEqual([
       "ada-a-1",
       "ada-b-2",
     ]);
@@ -402,7 +402,7 @@ describe("runningJobs", () => {
         ],
         ws,
         now,
-      ),
+      ).keys(),
     ]).toEqual([]);
     // a session not bound to its task is still that job's by its folder; one elsewhere is no job's
     expect([
@@ -416,8 +416,25 @@ describe("runningJobs", () => {
         ],
         ws,
         now,
-      ),
+      ).keys(),
     ]).toEqual(["ada-a-1"]);
-    expect([...runningJobs(undefined, ws, now)]).toEqual([]);
+    expect([...runningJobs(undefined, ws, now).keys()]).toEqual([]);
+  });
+
+  it("prefers a recent question to concurrent work but lets newer work supersede an old wait", () => {
+    const task = "ada/a#1";
+    const work = on(task, "working", 0);
+    const wait = on(task, "waiting", 60_000, { reason: "input" });
+    const old = on(task, "waiting", 40 * 60_000, {
+      session: "older",
+      reason: "permission",
+    });
+    const active = (...marks: SessionNow[]) =>
+      runningJobs(marks, ws, now).get("ada-a-1");
+    expect(active(work, wait, old)?.reason).toBe("input");
+    expect(active(old, wait, work)?.reason).toBe("input");
+    expect(active(old, work)?.state).toBe("working");
+    expect(active(work, old)?.state).toBe("working");
+    expect(active(old)?.reason).toBe("permission");
   });
 });

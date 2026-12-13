@@ -178,6 +178,22 @@ export function jobOf(
   return said ? `${said[1]}-${said[2]}-${said[3]}` : null;
 }
 
+export function agentStateLabel(
+  t: TFunction,
+  state: AgentState,
+  reason?: AgentNow["reason"],
+) {
+  if (state === "idle") return t("shoal.agents.idle");
+  if (state === "working") return t("shoal.agents.working");
+  if (reason === "permission") return t("shoal.agents.waitingPermission");
+  if (reason === "input") return t("shoal.agents.waitingInput");
+  return t("shoal.agents.waiting");
+}
+
+type RunningJob = Pick<SessionNow, "at" | "reason"> & {
+  state: "working" | "waiting";
+};
+
 /**
  * The jobs an agent is on now, so that none is started twice: those its sessions work on or wait for you in, as the
  * command's marks say. A mark keeps its session's last state, so it is aged as the agent's is: work for 15 minutes, a
@@ -187,18 +203,30 @@ export function runningJobs(
   sessions: SessionNow[] = [],
   workspace: string,
   now = Date.now(),
-): Set<string> {
-  const jobs = new Set<string>();
+): Map<string, RunningJob> {
+  const jobs = new Map<string, RunningJob>();
+  // As in workspace::now_of, a recent question takes priority, then the latest mark wins.
+  const recentWait = (mark: RunningJob) =>
+    mark.state === "waiting" && now - mark.at < WORKING_WINDOW_MS;
   for (const s of sessions) {
-    const on =
-      s.state === "working"
-        ? now - s.at < WORKING_WINDOW_MS
-        : s.state === "waiting" && now - s.at < WAITING_WINDOW_MS;
-    const job = on
-      ? ((s.task && taskFolder(s.task)) ??
-        jobOf({ projectDir: s.cwd ?? null, title: null }, workspace))
-      : null;
-    if (job) jobs.add(job);
+    if (s.state !== "working" && s.state !== "waiting") continue;
+    const maxAge =
+      s.state === "working" ? WORKING_WINDOW_MS : WAITING_WINDOW_MS;
+    if (!(now - s.at < maxAge)) continue;
+    const job =
+      (s.task && taskFolder(s.task)) ??
+      jobOf({ projectDir: s.cwd ?? null, title: null }, workspace);
+    if (!job) continue;
+    const mark: RunningJob = { state: s.state, reason: s.reason, at: s.at };
+    const current = jobs.get(job);
+    if (
+      !current ||
+      (recentWait(mark) !== recentWait(current)
+        ? recentWait(mark)
+        : mark.at > current.at)
+    ) {
+      jobs.set(job, mark);
+    }
   }
   return jobs;
 }

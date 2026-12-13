@@ -25,6 +25,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
   aboutDuration,
+  agentStateLabel,
   agentStateOf,
   countdown,
   forecast,
@@ -517,17 +518,7 @@ function AgentRow({
   // what its last session was about, when that says more than the job it was started for
   const said =
     activity?.title && !JOB_PROMPT.test(activity.title) ? activity.title : null;
-  const stateWord = waits
-    ? t(
-        waiting?.reason === "permission"
-          ? "shoal.agents.waitingPermission"
-          : waiting?.reason === "input"
-            ? "shoal.agents.waitingInput"
-            : "shoal.agents.waiting",
-      )
-    : busy
-      ? t("shoal.agents.working")
-      : t("shoal.agents.idle");
+  const stateWord = agentStateLabel(t, state, waiting?.reason);
   // when it last had a session, and where: the task it is bound to, else its folder
   const place = latest
     ? latest.task

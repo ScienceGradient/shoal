@@ -343,6 +343,41 @@ describe("Now", () => {
 });
 
 describe("an agent's page", () => {
+  it.each([
+    ["permission", "waitingPermission"],
+    ["input", "waitingInput"],
+    [null, "waiting"],
+  ] as const)(
+    "shows a job's own wait (%s) while another job works",
+    async (reason, word) => {
+      shell({
+        jobs: [
+          job(),
+          job({ id: "ada-tsp-42", task: "ada/tsp#42", title: "Other job" }),
+        ],
+        marks: [
+          { session: "s2", task: "ada/tsp#42", state: "working", at: NOW },
+          {
+            session: "s1",
+            task: "ada/tsp#41",
+            state: "waiting",
+            reason,
+            at: NOW - MIN,
+          },
+        ],
+      });
+      draw(<AgentPage onOpenSpare={() => {}} />);
+      const task = (await screen.findByText(job().title)).closest("li")!;
+      expect(
+        await within(task).findByText(`shoal.agents.${word}`),
+      ).toBeTruthy();
+      expect(within(task).queryByText("shoal.agents.working")).toBeNull();
+      expect(within(task).queryByText("shoal.agent.resume")).toBeNull();
+      const other = screen.getByText("Other job").closest("li")!;
+      expect(within(other).getByText("shoal.agents.working")).toBeTruthy();
+    },
+  );
+
   it("lists a project handed over to propose an issue for with what was said in its folder, and says whose turn a stopped job is", async () => {
     shell({
       jobs: [
