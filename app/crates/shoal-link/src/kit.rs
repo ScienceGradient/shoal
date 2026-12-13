@@ -10,9 +10,10 @@
 use crate::link;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use shoal_base::env::{
-    isolate_child_process_group, terminate_child_tree, wait_child_output, CommandDeadline,
-};
+use shoal_base::env::{terminate_child_tree, wait_child_output, CommandDeadline};
+// Unix only: the installer and the login under it are ended as one process group (both call sites are gated the same way).
+#[cfg(not(target_os = "windows"))]
+use shoal_base::env::isolate_child_process_group;
 use shoal_core::{say, terminal};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

@@ -10,7 +10,10 @@ use shoal_base::env::{
     CommandDeadline, INSTALL_PROBE_TIMEOUT,
 };
 #[cfg(not(target_os = "windows"))]
-use shoal_base::env::{effective_path_os, isolate_child_process_group, login_shell_path};
+use shoal_base::env::{effective_path_os, login_shell_path};
+// Unix only: a probe shell gets a session of its own so that the whole group can be ended. Windows ends a tree instead.
+#[cfg(not(target_os = "windows"))]
+use shoal_base::env::isolate_child_process_group;
 #[cfg(target_os = "windows")]
 use shoal_base::env::{effective_path_string, wsl_distro_for_tool};
 use shoal_base::Emit;
@@ -496,9 +499,8 @@ const MCODE_INSTALL_UNIX: &str =
 /// network down: curl fails, sh reads an empty script and exits 0, and `codex update` still prints
 /// "Update ran successfully" and exits 0. So `codex update` is not used; this command downloads to a
 /// temporary file and then runs it, so a curl failure does become a failure of the whole command. It is used
-/// only for anchored upgrades (Windows uses `CODEX_INSTALL_WINDOWS_SCRIPT`; WSL is not anchored), hence the
-/// platform gate.
-#[cfg(not(target_os = "windows"))]
+/// only for anchored upgrades (Windows uses `CODEX_INSTALL_WINDOWS_SCRIPT`; WSL is not anchored). It is defined on
+/// Windows too: a WSL install runs this POSIX line from a Windows build (`wsl_tool_action_shell_command`).
 const CODEX_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://chatgpt.com/codex/install.sh -o $tmp && sh $tmp; status=$?; rm -f $tmp; exit $status'";
 
