@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,6 +9,7 @@ import {
 import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { shoalApi } from "@/lib/api/shoal";
 import type {
   JobInfo,
   SaidLine,
@@ -19,7 +21,7 @@ import { AgentPage } from "@/shoal/AgentPage";
 import { NowPage } from "@/shoal/NowPage";
 import { writePref } from "@/shoal/prefs";
 import { SessionPage } from "@/shoal/SessionPage";
-import { selectTerminal } from "@/shoal/terminal";
+import { selectTerminal, terminalsKey } from "@/shoal/terminal";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -146,11 +148,9 @@ function shell(world: World) {
   return asked;
 }
 
-function draw(page: JSX.Element) {
+function draw(page: JSX.Element, client = createTestQueryClient()) {
   return render(
-    <QueryClientProvider client={createTestQueryClient()}>
-      {page}
-    </QueryClientProvider>,
+    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
   );
 }
 
@@ -163,11 +163,54 @@ describe("a claimed task's session page", () => {
   const open = (world: World) => {
     const asked = shell(world);
     selectTerminal("t1");
-    const view = draw(<SessionPage empty={<p>nothing</p>} />);
-    return { ...view, asked };
+    const client = createTestQueryClient();
+    const view = draw(<SessionPage empty={<p>nothing</p>} />, client);
+    return { ...view, asked, client };
   };
   const track = () =>
     screen.getByRole("list", { name: "shoal.session.progress" });
+
+  const askToStop = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "shoal.session.stop" }),
+    );
+    return screen.findByRole("dialog");
+  };
+
+  it("dismisses a stop request when switching sessions and requires a fresh confirmation", async () => {
+    const close = vi
+      .spyOn(shoalApi, "terminalClose")
+      .mockResolvedValue(undefined);
+    open({ terminals: [terminal(), terminal({ id: "t2", session: "s2" })] });
+    await askToStop();
+    act(() => selectTerminal("t2"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => selectTerminal("t1"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+
+    act(() => selectTerminal("t2"));
+    const dialog = await askToStop();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "shoal.session.stop" }),
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith("t2");
+  });
+
+  it("dismisses a stop request when the session ends on its own", async () => {
+    const close = vi
+      .spyOn(shoalApi, "terminalClose")
+      .mockResolvedValue(undefined);
+    const { client } = open({ terminals: [terminal()] });
+    await askToStop();
+    client.setQueryData(terminalsKey, [terminal({ endedAt: NOW })]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByRole("button", { name: "shoal.session.resume" }),
+    ).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+  });
 
   it("shows what its agent said under the track while it works, and no turn beside a state that says it", async () => {
     open({

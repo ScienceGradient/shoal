@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ExternalLink,
@@ -74,12 +74,15 @@ export function SessionPage({
   // the one picked (kept among the rows though it has ended), else the first of Now: as the sidebar marks it
   const row = currentRow(useNowSessions(wanted).rows, wanted);
   const [resuming, resume] = useResume();
-  const [ending, setEnding] = useState(false);
+  const [ending, setEnding] = useState<string | null>(null);
+  // A shortcut or notification can switch sessions while the dialog is open.
+  useEffect(() => setEnding(null), [row?.session.id, row?.session.endedAt]);
 
   if (!row) return <>{empty}</>;
 
   const { session, job, claimed, state } = row;
   const running = session.endedAt == null;
+  const confirming = running && ending === session.id;
 
   const close = () =>
     void shoalApi
@@ -87,7 +90,9 @@ export function SessionPage({
       .catch((e) => toast.error(errorText(t, e)));
   // a session at its prompt ends at once; one at work, or waiting for you, asks first
   const end = () =>
-    state === "working" || state === "waiting" ? setEnding(true) : close();
+    state === "working" || state === "waiting"
+      ? setEnding(session.id)
+      : close();
 
   const actions = (
     <>
@@ -170,7 +175,7 @@ export function SessionPage({
         )}
       </div>
       <ConfirmDialog
-        isOpen={ending}
+        isOpen={confirming}
         title={t(
           claimed
             ? "shoal.session.stopConfirm.title"
@@ -184,10 +189,11 @@ export function SessionPage({
         confirmText={t(claimed ? "shoal.session.stop" : "shoal.session.end")}
         variant="destructive"
         onConfirm={() => {
-          setEnding(false);
-          close();
+          setEnding(null);
+          // Closing an already ended session would discard its recording.
+          if (confirming) close();
         }}
-        onCancel={() => setEnding(false)}
+        onCancel={() => setEnding(null)}
       />
     </>
   );
