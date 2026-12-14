@@ -12,7 +12,7 @@ import {
 import { toast } from "@/lib/toast";
 import type { SessionMeta } from "@/types";
 import { errorText } from "./errors";
-import { launchSize, showTerminal } from "./terminal";
+import { launchSize, sameSessionFolder, showTerminal } from "./terminal";
 
 /** A session written this lately (its file, or a subagent's) is at work */
 export const ACTIVE_MS = 90_000;
@@ -38,8 +38,7 @@ export function outsideOnly(
           (t) =>
             t.app === "codex" &&
             !t.session &&
-            !!t.cwd &&
-            t.cwd === s.cwd &&
+            sameSessionFolder(t.cwd, s.cwd) &&
             Math.abs((s.startedAt ?? 0) - t.startedAt) < SAME_START_MS,
         )
       ),

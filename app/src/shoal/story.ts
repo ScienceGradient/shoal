@@ -14,6 +14,7 @@ import {
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { taskParts } from "./progress";
 import type { SessionState } from "./sessions";
+import { sameSessionFolder } from "./terminal";
 
 /** The shell's word that an agent left a line (its watcher of the marks folder); the line itself is the payload */
 export const SAID_EVENT = "shoal-said";
@@ -51,7 +52,7 @@ export function mergeSaid(
       line.login === who.login &&
       (line.task && !project
         ? line.task === who.task
-        : dir != null && line.cwd === dir),
+        : sameSessionFolder(line.cwd, dir)),
   );
   const kept = lines.length;
   for (const note of site ?? []) {

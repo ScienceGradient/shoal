@@ -174,6 +174,25 @@ export function resumable(info: TerminalInfo): boolean {
   return info.app === "codex" || (info.app === "claude" && !!info.session);
 }
 
+/** Compare the folder as the terminal, client and command wrote it. Keep POSIX names case-sensitive. */
+export function sameSessionFolder(
+  a?: string | null,
+  b?: string | null,
+): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+  if (!windows.test(a) || !windows.test(b)) return false;
+  const key = (path: string) =>
+    path
+      .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+      .replace(/^\\\\\?\\(?=[A-Za-z]:[\\/])/, "")
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")
+      .toLowerCase();
+  return key(a) === key(b);
+}
+
 /** The folder's own name; the path above it matters less in a list */
 export function folderName(cwd?: string | null): string {
   if (!cwd) return "";

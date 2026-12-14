@@ -94,6 +94,31 @@ function wrapper() {
 }
 
 describe("what an agent said", () => {
+  it("matches local reports by Windows folder without overriding task or agent", () => {
+    const cwd = "\\\\?\\C:\\Shoal\\ada-tsp-41";
+    const who = { task: TASK, login: LOGIN, dir: "c:/shoal/ada-tsp-41/" };
+    const report = line("Ready.", T0, { task: null, cwd });
+    const here = [
+      report,
+      { ...report, login: "other" },
+      { ...report, task: "ada/tsp#42" },
+      { ...report, cwd: cwd + "0" },
+    ];
+    expect(mergeSaid(here, [], who)).toEqual([report]);
+  });
+
+  it("finds a project proposal in the same Windows share", () => {
+    const report = line("Opened #41.", T0, {
+      cwd: "\\\\?\\UNC\\host\\share\\ada-tsp",
+    });
+    const project = {
+      task: "ada/tsp",
+      login: LOGIN,
+      dir: "\\\\Host\\Share\\ada-tsp",
+    };
+    expect(mergeSaid([report], [], project)).toEqual([report]);
+  });
+
   it("reads the site's time as a date, seconds or milliseconds, and none as none", () => {
     expect(noteTime("2026-11-30T10:00:00.000Z")).toBe(T0);
     expect(noteTime(T0 / 1000)).toBe(T0);

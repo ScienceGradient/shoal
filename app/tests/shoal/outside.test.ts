@@ -29,6 +29,31 @@ const terminal = (over: Partial<TerminalInfo>) =>
   }) as TerminalInfo;
 
 describe("sessions outside the workbench", () => {
+  it("recognizes a Codex terminal across Windows path spellings while its id is unknown", () => {
+    const ours = terminal({ app: "codex", cwd: "C:\\Users\\Ada Li\\项目" });
+    const found = outside({ app: "codex", cwd: "c:/users/ada li/项目/" });
+    expect(outsideOnly([found], [ours])).toEqual([]);
+    expect(outsideOnly([found], [{ ...ours, session: "other" }])).toEqual([
+      found,
+    ]);
+    expect(outsideOnly([found], [{ ...ours, startedAt: 780_000 }])).toEqual([
+      found,
+    ]);
+  });
+
+  it("keeps distinct folders separate, including case on POSIX", () => {
+    for (const [dir, cwd] of [
+      ["C:\\work", "D:/work"],
+      ["C:\\work", "c:/work/sub"],
+      ["/work/App", "/work/app"],
+    ]) {
+      const found = outside({ app: "codex", cwd });
+      expect(
+        outsideOnly([found], [terminal({ app: "codex", cwd: dir })]),
+      ).toEqual([found]);
+    }
+  });
+
   it("leaves out those of the workbench's own terminals", () => {
     const found = [
       outside({ sessionId: "ours" }),
