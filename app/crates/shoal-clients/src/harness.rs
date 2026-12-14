@@ -100,7 +100,8 @@ fn ask(app: &str, env: &[(String, String)]) -> Option<(bool, String, String)> {
     let path = env.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))?;
     let program = shoal_core::terminal::find_program(app, Some(std::ffi::OsStr::new(&path.1)))?;
     let inherited: Vec<String> = std::env::vars().map(|(k, _)| k).collect();
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .env_clear()
         .envs(shoal_core::terminal::child_env(
@@ -110,28 +111,28 @@ fn ask(app: &str, env: &[(String, String)]) -> Option<(bool, String, String)> {
         ))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::piped());
+    // an npm launcher on Windows is cmd with Node.js behind it: one that does not answer is ended with what it started
+    let mut asked =
+        shoal_core::process::Owned::new(shoal_core::process::no_window(&mut command).spawn().ok()?);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
-        match child.try_wait() {
+        match asked.child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(50))
             }
             _ => {
-                let _ = child.kill();
-                // reaped, so it leaves no zombie behind
-                let _ = child.wait();
+                // ended and reaped, so it leaves no zombie behind
+                asked.stop();
                 return None;
             }
         }
     };
     // read once it has exited: an answer is a few lines, far less than a pipe holds
     let (mut out, mut err) = (String::new(), String::new());
-    child.stdout.as_mut()?.read_to_string(&mut out).ok()?;
-    child.stderr.as_mut()?.read_to_string(&mut err).ok()?;
+    asked.child.stdout.as_mut()?.read_to_string(&mut out).ok()?;
+    asked.child.stderr.as_mut()?.read_to_string(&mut err).ok()?;
     Some((status.success(), out, err))
 }
 

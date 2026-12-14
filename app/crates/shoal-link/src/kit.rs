@@ -455,21 +455,113 @@ fn launcher_in(home: &Path) -> PathBuf {
     home.join(".shoal").join("bin").join(name)
 }
 
-/// The version of the Node.js the app fetched that the command is run with: its launcher names, in quotes, the
-/// Node.js it was installed with. None where that is the person's own, or the launcher is not there.
+/// What the command says its launcher runs, in the `shoal.json` its login and update write beside it on every system
+/// for a program that starts it (this app): the Node.js it was installed with (which may be gone since) and its
+/// script, by full paths. None where the file is not there (a command from before it wrote one), or the script it
+/// names is gone. The launcher itself need not be read then: on Windows it names its paths through `%USERPROFILE%`
+/// and 8.3 names, which cmd reads.
+fn launcher_record(launcher: &Path) -> Option<(Option<PathBuf>, PathBuf)> {
+    let text = std::fs::read_to_string(launcher.with_file_name("shoal.json")).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let entry = PathBuf::from(record.get("entry")?.as_str()?);
+    let node = record
+        .get("node")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from);
+    entry.is_file().then_some((node, entry))
+}
+
+/// What the command's Windows launcher (`shoal.cmd`) runs: the Node.js it names, when it names one that is there,
+/// and the command's own script (`…\bin\shoal.js`). Its words may name folders through variables: the person's
+/// (`%USERPROFILE%`, read from `env`), the launcher's own (`set "SHOAL_NODE=…"`, its first value) and its own folder
+/// (`%~dp0`). The command writes it in ASCII, the profile's folder as `%USERPROFILE%` and any other path in its 8.3
+/// form, as cmd.exe reads a batch file in the console's code page. None where it names no script that is there.
+fn launcher_entry(launcher: &Path, env: &[(String, String)]) -> Option<(Option<PathBuf>, PathBuf)> {
+    let text = std::fs::read(launcher).ok()?;
+    if text.len() > 16 * 1024 {
+        return None;
+    }
+    // ASCII paths read the same in the console's code page as in UTF-8; others come through the variables
+    let text = String::from_utf8_lossy(&text);
+    let dir = format!("{}\\", launcher.parent()?.display());
+    let mut vars = env.to_vec();
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('@');
+        let Some(set) = line
+            .get(..5)
+            .filter(|word| word.eq_ignore_ascii_case("set \""))
+            .and_then(|_| line[5..].strip_suffix('"'))
+        else {
+            continue;
+        };
+        if let Some((name, value)) = set.split_once('=') {
+            let known = vars.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
+            if let (false, Some(value)) = (known, expand_vars(&value.replace("%~dp0", &dir), &vars))
+            {
+                vars.push((name.to_string(), value));
+            }
+        }
+    }
+    let words: Vec<PathBuf> = text
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter_map(|word| expand_vars(&word.replace("%~dp0", &dir), &vars))
+        .map(PathBuf::from)
+        .collect();
+    let named = |end: &str| {
+        words
+            .iter()
+            .find(|w| w.to_string_lossy().to_ascii_lowercase().ends_with(end) && w.is_file())
+            .cloned()
+    };
+    let entry = named("shoal.js")?;
+    Some((named("node.exe"), entry))
+}
+
+/// A word with each `%NAME%` in it read from the environment, the name in any case (as on Windows), and `%%` as a
+/// batch file's own `%`; none where a variable it names is not set.
+fn expand_vars(word: &str, env: &[(String, String)]) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = word;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after.find('%')?;
+        let name = &after[..end];
+        if name.is_empty() {
+            out.push('%');
+        } else {
+            let (_, value) = env.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))?;
+            out.push_str(value);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// The version of the Node.js the app fetched that the command is run with: the one the command records it runs on
+/// (`launcher_record`), else the one its launcher names in quotes. None where that is the person's own, or the
+/// launcher is not there.
 pub fn launcher_node(home: &Path) -> Option<String> {
-    let launcher = std::fs::read_to_string(launcher_in(home)).ok()?;
     // Node.js says where it is with links followed: a home that is one (`/tmp` on a Mac) is written both ways
     let fetched = node_home(home);
-    let real = std::fs::canonicalize(&fetched).unwrap_or_else(|_| fetched.clone());
-    launcher.split('"').find_map(|quoted| {
-        let program = Path::new(quoted);
+    let real = shoal_core::real_path(&fetched);
+    let version_of = |program: &Path| {
         let inside = program
             .strip_prefix(&fetched)
             .or_else(|_| program.strip_prefix(&real));
         let version = inside.ok()?.components().next()?.as_os_str().to_str()?;
         numbers(version).map(|_| version.to_string())
-    })
+    };
+    let launcher = launcher_in(home);
+    if let Some((node, _)) = launcher_record(&launcher) {
+        return node.as_deref().and_then(version_of);
+    }
+    let text = std::fs::read_to_string(launcher).ok()?;
+    text.split('"')
+        .find_map(|quoted| version_of(Path::new(quoted)))
 }
 
 fn failed(detail: &dyn std::fmt::Display) -> String {
@@ -520,6 +612,7 @@ fn run(mut command: Command, script: Option<&str>, timeout: Duration) -> Result<
         .stderr(Stdio::piped());
     #[cfg(not(target_os = "windows"))]
     isolate_child_process_group(&mut command);
+    shoal_core::process::no_window(&mut command);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     if let (Some(mut stdin), Some(script)) = (child.stdin.take(), script) {
         let script = script.to_string();
@@ -612,6 +705,7 @@ fn start_login(mut command: Command, asks: String, script: Option<&str>) -> Resu
     // the installer ends in a login two programs down: stopping it stops them all
     #[cfg(not(target_os = "windows"))]
     isolate_child_process_group(&mut command);
+    shoal_core::process::no_window(&mut command);
     let mut child = command.spawn().map_err(|e| failed(&e))?;
     if let (Some(mut stdin), Some(script)) = (child.stdin.take(), script) {
         let script = script.to_string();
@@ -697,16 +791,50 @@ impl Kit {
     }
 
     /// The command: its launcher, else `shoal` as the person's shell finds it. The site's earlier kit left a
-    /// program of that name too, a line that runs `~/.shoal/shoal.py`: that one is not the command, and the site's
-    /// installer puts the command in its place.
+    /// program of that name too, a line that runs `~/.shoal/shoal.py` (`.shoal\shoal.py` in its Windows launcher):
+    /// that one is not the command, and the site's installer puts the command in its place.
     pub fn program(&self) -> Option<PathBuf> {
         let launcher = self.launcher();
         let earlier_kit = |found: &PathBuf| {
-            let mark = b".shoal/shoal.py";
-            std::fs::read(found).is_ok_and(|text| text.windows(mark.len()).any(|w| w == mark))
+            let marks: [&[u8]; 2] = [b".shoal/shoal.py", b".shoal\\shoal.py"];
+            std::fs::read(found).is_ok_and(|text| {
+                marks
+                    .iter()
+                    .any(|mark| text.windows(mark.len()).any(|w| w == *mark))
+            })
         };
         terminal::find_program(&launcher.to_string_lossy(), None)
             .or_else(|| self.find("shoal").filter(|found| !earlier_kit(found)))
+    }
+
+    /// How the command is started, from its program (`program`): the program itself, or on Windows, where it is a
+    /// batch file, the Node.js and the script that batch file runs (as the command records them beside it, else as the
+    /// batch file names them), started through no cmd, so that a hand-over's own words reach the command as written,
+    /// over several lines too (`run_print`). A launcher that names neither is started as it is.
+    fn started(&self, program: &Path) -> (PathBuf, Vec<String>) {
+        if cfg!(windows) && terminal::is_batch(program) {
+            // its variables as the command gets them: this home's
+            let env = terminal::child_env(self.child_env(), &[], &self.own_env());
+            if let Some((node, entry)) = launcher_record(program)
+                .or_else(|| launcher_entry(program, &env))
+                .and_then(|(node, entry)| {
+                    // the Node.js it names while that is there, else the one the PATH has, as the launcher does
+                    let node = node.filter(|node| node.is_file());
+                    Some((node.or_else(|| find(&env, "node"))?, entry))
+                })
+            {
+                return (node, vec![entry.to_string_lossy().into_owned()]);
+            }
+        }
+        (program.to_path_buf(), Vec::new())
+    }
+
+    /// `shoal`, from its program (`started`), with what the app sets for the command (`command`).
+    fn shoal_at(&self, program: &Path) -> Command {
+        let (program, before) = self.started(program);
+        let mut command = self.command(&program);
+        command.args(before);
+        command
     }
 
     /// The person's environment as what the app starts for the command gets it: with the folder of a Node.js the
@@ -732,13 +860,16 @@ impl Kit {
     }
 
     /// What the app sets over the person's environment for the command, however it is started: this home (the
-    /// command reads the home it is run with) and, where the app's interface is in Chinese, a Chinese locale. The
-    /// command words what it addresses to the person by `LC_ALL`, then `LC_MESSAGES`, then `LANG`; an app opened
-    /// from the Dock has none of them, and a shell's own may say another language than the window the words are
-    /// read in.
+    /// command reads the home it is run with: `HOME`, and on Windows `USERPROFILE`, where Node.js looks for it) and,
+    /// where the app's interface is in Chinese, a Chinese locale. The command words what it addresses to the person
+    /// by `LC_ALL`, then `LC_MESSAGES`, then `LANG`; an app opened from the Dock has none of them, Windows has none,
+    /// and a shell's own may say another language than the window the words are read in.
     fn own_env(&self) -> Vec<(String, Option<String>)> {
         let home = self.home.to_string_lossy().into_owned();
-        let mut env = vec![("HOME".to_string(), Some(home))];
+        let mut env = vec![("HOME".to_string(), Some(home.clone()))];
+        if cfg!(windows) {
+            env.push(("USERPROFILE".to_string(), Some(home)));
+        }
         if self.chinese {
             env.push(("LANG".to_string(), Some("zh_CN.UTF-8".to_string())));
             env.push(("LC_ALL".to_string(), None));
@@ -764,7 +895,7 @@ impl Kit {
         let program = self
             .program()
             .ok_or_else(|| failed(&"the shoal command is not on this computer"))?;
-        Ok(self.command(&program))
+        Ok(self.shoal_at(&program))
     }
 
     /// The version a `node` says it is: `22.11.0`.
@@ -860,7 +991,7 @@ impl Kit {
             earlier,
             ..KitStatus::default()
         };
-        let mut shoal = self.command(&program);
+        let mut shoal = self.shoal_at(&program);
         shoal.args(["status", "--json"]);
         if !checked {
             shoal.arg("--local");
@@ -893,6 +1024,11 @@ impl Kit {
     /// the command through `npx` and ends in its `login`, which waits for the person's approval as `login` does. The
     /// script goes to the shell's stdin and names the site itself; the words after it are checked (`Login::words`).
     pub fn install(&self, script: &str, login: &Login) -> Result<(), String> {
+        // this is the site's POSIX installer; its PowerShell one takes other words, and every build carries a copy of
+        // the command: on Windows the command comes from that copy alone
+        if cfg!(windows) {
+            return Err(say("kitNoCopy", &[]));
+        }
         let words = login.words(false)?;
         // without them the installer sets up the site's earlier kit, which the app does not drive
         if self.node_program().is_none() || find(&self.child_env(), "npx").is_none() {
@@ -936,11 +1072,15 @@ impl Kit {
         let program = self
             .program()
             .ok_or_else(|| failed(&"the shoal command is not on this computer"))?;
+        let (program, before) = self.started(&program);
         Ok(terminal::Launch {
             app: "shoal".into(),
             title: format!("shoal {}", words.join(" ")),
             program: program.to_string_lossy().into_owned(),
-            args: words.map(str::to_string).into(),
+            args: before
+                .into_iter()
+                .chain(words.map(str::to_string))
+                .collect(),
             env: self.own_env(),
             cwd: Some(self.home.clone()),
             plain: true,
@@ -1012,11 +1152,18 @@ impl Kit {
         if !launcher_node(&self.home).is_some_and(|named| older(&named, &newest)) {
             return Ok(());
         }
-        let launcher = std::fs::read_to_string(self.launcher()).map_err(|e| failed(&e))?;
-        // the launcher quotes the command's own program after the Node.js it runs it with
-        let entry = launcher.split('"').find(|q| q.ends_with("shoal.js"));
-        let entry =
-            entry.ok_or_else(|| failed(&"its launcher does not say where the command is"))?;
+        // the command's own program: as it records it, else as its launcher quotes it after the Node.js it runs it with
+        let entry = match launcher_record(&self.launcher()) {
+            Some((_, entry)) => entry,
+            None => {
+                let launcher = std::fs::read_to_string(self.launcher()).map_err(|e| failed(&e))?;
+                let quoted = launcher.split('"').find(|q| q.ends_with("shoal.js"));
+                PathBuf::from(
+                    quoted
+                        .ok_or_else(|| failed(&"its launcher does not say where the command is"))?,
+                )
+            }
+        };
         if adding().is_some() {
             return Err(say("kitBusy", &[]));
         }
@@ -2312,5 +2459,147 @@ printf '#!/bin/sh\nn="%s"\nexec "$n" "%s" "$@"\n' "$0" "$1" > "$HOME/.shoal/bin/
         );
         add_cancel();
         assert_eq!(kit.status(false).last_error, None);
+    }
+
+    /// A stand-in for the command's script on Windows: it keeps its words in the home it is run with
+    /// (`USERPROFILE`) and answers `run … --print` as the command does, echoing the hand-over's kind and words.
+    #[cfg(windows)]
+    const STUB_JS: &str = r#"const fs = require('fs'), path = require('path');
+const args = process.argv.slice(2);
+fs.writeFileSync(path.join(process.env.USERPROFILE, 'argv.json'), JSON.stringify(args));
+if (args[0] === 'run') {
+  const say = args.includes('--say') ? args[args.indexOf('--say') + 1] : undefined;
+  console.log(JSON.stringify({ client: 'claude-code', login: 'ada-claude', program: 'claude', args: [],
+    cwd: process.env.USERPROFILE, env: {}, task: args[1], page: '', prompt: 'p', kind: 'take', say }));
+}
+"#;
+
+    /// On Windows the command's launcher is a batch file: the app runs the Node.js and the script it names, so the
+    /// words of a hand-over over several lines, with quotes, `%`, `&`, `!` and Chinese, reach the command as written.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_hand_over_s_own_words_reach_the_command_as_written() {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let Some(node) = terminal::find_program("node", Some(std::ffi::OsStr::new(&path))) else {
+            eprintln!("skipped: no Node.js on the PATH to run the stand-in");
+            return;
+        };
+        let home = tempfile::tempdir().unwrap();
+        let entry = home.path().join(r".shoal\cli\0.9.0\bin\shoal.js");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, STUB_JS).unwrap();
+        // as the command's own login writes it (cli/src/install.js): its Node.js in a variable of its own, with the
+        // one on the PATH once that is gone, and the script under %USERPROFILE%
+        let launcher = launcher_in(home.path());
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(
+            &launcher,
+            format!(
+                "@echo off\r\nrem Shoal's command\r\nsetlocal\r\nset \"SHOAL_NODE={}\"\r\nif not exist \"%SHOAL_NODE%\" set \"SHOAL_NODE=node\"\r\n\"%SHOAL_NODE%\" \"%USERPROFILE%\\.shoal\\cli\\0.9.0\\bin\\shoal.js\" %*\r\n",
+                node.display(),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            launcher_entry(
+                &launcher,
+                &[("USERPROFILE".into(), home.path().display().to_string())]
+            ),
+            Some((Some(node.clone()), entry.clone()))
+        );
+        let kept = |name: &str| std::env::var(name).ok().map(|v| (name.to_string(), v));
+        let kit = Kit {
+            home: home.path().to_path_buf(),
+            env: ["PATH", "SystemRoot", "ComSpec", "PATHEXT"]
+                .into_iter()
+                .filter_map(kept)
+                .collect(),
+            site: "https://shoal.example".into(),
+            chinese: false,
+        };
+        let words = "First, \"quoted\" & 100% sure!\r\nSecond line ^ | < > 中文 ✓";
+        let plan = kit
+            .run_print("ada/tsp#41", "claude-code", "take", Some(words))
+            .unwrap();
+        assert_eq!(plan.task, "ada/tsp#41");
+        let said: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(home.path().join("argv.json")).unwrap())
+                .unwrap();
+        assert_eq!(said.last().map(String::as_str), Some(words));
+        assert_eq!(&said[..4], ["run", "ada/tsp#41", "--client", "claude-code"]);
+
+        // where the command records what its launcher runs (`shoal.json`, since its Windows launchers), that runs,
+        // whatever the batch file says
+        std::fs::write(
+            &launcher,
+            "@echo off\r\nrem a launcher the app cannot read\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            launcher.with_file_name("shoal.json"),
+            serde_json::json!({"node": node, "entry": entry, "version": "0.9.0"}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            kit.started(&launcher),
+            (node.clone(), vec![entry.to_string_lossy().into_owned()])
+        );
+    }
+
+    #[test]
+    fn a_launcher_s_variables_are_read_from_the_environment() {
+        let env = vec![
+            ("UserProfile".to_string(), r"C:\Users\张三".to_string()),
+            (
+                "LOCALAPPDATA".to_string(),
+                r"C:\Users\张三\AppData\Local".to_string(),
+            ),
+        ];
+        assert_eq!(
+            expand_vars(r"%USERPROFILE%\.shoal\bin\shoal.js", &env).as_deref(),
+            Some(r"C:\Users\张三\.shoal\bin\shoal.js")
+        );
+        assert_eq!(
+            expand_vars("no variables", &env).as_deref(),
+            Some("no variables")
+        );
+        // a batch file's own `%`
+        assert_eq!(
+            expand_vars(r"C:\100%%\x", &env).as_deref(),
+            Some(r"C:\100%\x")
+        );
+        // one that is not set: no path
+        assert_eq!(expand_vars(r"%NOT_SET%\x", &env), None);
+    }
+
+    /// The command records what its launcher runs (`shoal.json`): the Node.js the app fetched that it runs on is read
+    /// from there, whatever form the launcher names it in.
+    #[test]
+    fn the_node_the_command_runs_on_is_read_from_its_record_first() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let entry = home.join(".shoal/cli/0.4.0/bin/shoal.js");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, "").unwrap();
+        let launcher = launcher_in(home);
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        // as the Windows launcher names it, which only cmd reads
+        std::fs::write(
+            &launcher,
+            "@echo off\r\nset \"SHOAL_NODE=%USERPROFILE%\\.shoal\\node\\22.11.0\\node.exe\"\r\n",
+        )
+        .unwrap();
+        assert_eq!(launcher_node(home), None);
+        let node = node_home(home).join("22.11.0").join("node.exe");
+        let record = serde_json::json!({"node": node, "entry": entry, "version": "0.4.0"});
+        std::fs::write(launcher.with_file_name("shoal.json"), record.to_string()).unwrap();
+        assert_eq!(launcher_node(home).as_deref(), Some("22.11.0"));
+        assert_eq!(
+            launcher_record(&launcher),
+            Some((Some(node), entry.clone()))
+        );
+        // a record whose script is gone says nothing
+        std::fs::remove_file(&entry).unwrap();
+        assert_eq!(launcher_record(&launcher), None);
     }
 }

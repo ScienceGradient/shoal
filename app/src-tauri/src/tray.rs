@@ -1298,8 +1298,9 @@ pub fn handle_tray_menu_event(app: &AppHandle, id: &str) {
     }
     match id {
         "show_main" => crate::lifecycle::show_main_window(app),
-        // the app's own quit: its exit path runs `before_exit`
-        "quit" => app.exit(0),
+        // the app's own quit: its exit path runs `before_exit` (on Windows the person is asked first when claimed
+        // tasks would end with it)
+        "quit" => crate::lifecycle::quit(app),
         crate::tray_panel::OPEN_PANEL_ID => crate::tray_panel::show_at_cursor(app),
         _ => match parse_nav_id(id) {
             Some(navigation) => navigate(app, navigation),
