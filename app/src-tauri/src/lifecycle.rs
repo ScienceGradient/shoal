@@ -49,6 +49,10 @@ pub fn window_state_flags() -> StateFlags {
 /// The app's own quit ends the process with `std::process::exit`, which the window-state plugin's exit hook never
 /// sees: the window's place and size are written down here first. Not in full screen (see `window_fit`).
 pub fn save_window_state_before_exit(app: &AppHandle) {
+    // a home of the app's own keeps no window state (`own_home`)
+    if crate::own_home::active() {
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         if !window_fit::may_save(&window) {
             log::info!("the main window is in full screen: its size is not saved");

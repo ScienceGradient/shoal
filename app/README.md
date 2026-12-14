@@ -157,6 +157,17 @@ The installer is `target\release\bundle\nsis\Shoal Workbench_<version>_x64-setup
 page's server and a debug build of the shell, as on macOS; a debug build registers `shoal://` to itself
 (`target\debug`), so the installed app takes the links again only once it is installed again.
 
+A home of its own on Windows takes one variable. With `SHOAL_WORKBENCH_TEST_HOME` set, the app also points `HOME`,
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and (unless you set it) Codex's `CODEX_HOME` there, for itself and for what it
+starts (the `shoal` command, the clients, the kernel); it keeps the web view's data there, saves no window position,
+and a debug build registers no `shoal://`. The command run from there leaves your PATH and the registry alone. Quit
+the installed app first: one copy runs per Windows session.
+
+```powershell
+$env:SHOAL_WORKBENCH_TEST_HOME = "$env:TEMP\wb-home"
+& ".\target\release\shoal-workbench.exe"
+```
+
 ## Test
 
 ```sh
