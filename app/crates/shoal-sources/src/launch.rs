@@ -521,11 +521,15 @@ fn link_gemini_shared(own: &Path, card: &Path) {
         }
         #[cfg(unix)]
         let linked = std::os::unix::fs::symlink(&source, &target);
+        // A symlink needs Developer Mode or an administrator on Windows; without it a folder is linked as a
+        // junction and a file as a hard link, which need neither (both stay on the same volume as the card's home)
         #[cfg(windows)]
         let linked = if source.is_dir() {
             std::os::windows::fs::symlink_dir(&source, &target)
+                .or_else(|_| junction(&source, &target))
         } else {
             std::os::windows::fs::symlink_file(&source, &target)
+                .or_else(|_| std::fs::hard_link(&source, &target))
         };
         if let Err(e) = linked {
             log::warn!(
@@ -533,6 +537,26 @@ fn link_gemini_shared(own: &Path, card: &Path) {
                 source.display()
             );
         }
+    }
+}
+
+/// A junction at `target` to the folder `source` (cmd's `mklink /J`), which a standard Windows account may make.
+#[cfg(windows)]
+fn junction(source: &Path, target: &Path) -> std::io::Result<()> {
+    let mut mklink = std::process::Command::new("cmd");
+    mklink
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(target)
+        .arg(source)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let made = shoal_core::process::no_window(&mut mklink).status()?;
+    if made.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "mklink /J ended with {made}"
+        )))
     }
 }
 
@@ -735,7 +759,7 @@ pub fn scratch_workspace(app: &str) -> Result<PathBuf, String> {
     let dir = scratch_dir(&get_home_dir());
     std::fs::create_dir_all(&dir)
         .map_err(|e| say("makeDir", &[("path", &dir.display()), ("error", &e)]))?;
-    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let dir = shoal_core::real_path(&dir);
     if matches!(app, "claude" | "codex" | "gemini") {
         if let Err(e) = crate::trust::workspace(app, &dir.to_string_lossy()) {
             log::warn!("could not mark {} trusted for {app}: {e}", dir.display());
@@ -1596,10 +1620,14 @@ mod tests {
             &std::fs::read_to_string(home.dir.path().join(".claude.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(
-            claude["projects"][scratch.to_string_lossy().as_ref()]["hasTrustDialogAccepted"],
-            true
-        );
+        // under the name Claude Code gives the folder: on Windows with `/` between its parts
+        let scratch = scratch.to_string_lossy();
+        let key = if cfg!(windows) {
+            scratch.replace('\\', "/")
+        } else {
+            scratch.to_string()
+        };
+        assert_eq!(claude["projects"][&key]["hasTrustDialogAccepted"], true);
 
         // the card the old app made from the client's files may hold a key it read there: it is not used
         let old = Database::memory().unwrap();

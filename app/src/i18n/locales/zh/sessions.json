@@ -215,7 +215,9 @@
       },
       "path": {
         "copy": "复制路径",
-        "reveal": "在 Finder 中显示"
+        "reveal": "在 Finder 中显示",
+        "revealExplorer": "在文件资源管理器中显示",
+        "revealFiles": "在文件管理器中显示"
       },
       "merged": {
         "explored": "查看了 {{files}} 个文件、搜索 {{searches}} 次",

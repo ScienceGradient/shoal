@@ -32,7 +32,13 @@ import {
 import { isWindows } from "@/lib/platform";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { countdown, eatsIntoKeep, homePath, type QuotaWindow } from "./agents";
+import {
+  childPath,
+  countdown,
+  eatsIntoKeep,
+  homePath,
+  type QuotaWindow,
+} from "./agents";
 import {
   handedName,
   linkedAgents,
@@ -465,7 +471,7 @@ function SendSheet({
     ],
     [
       t("shoal.send.where"),
-      `${homePath(agent.workspace ?? "")}/${folder ?? "…"}`,
+      homePath(childPath(agent.workspace ?? "", folder ?? "…")),
     ],
     [
       t("shoal.send.quota"),
