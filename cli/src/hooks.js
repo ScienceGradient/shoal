@@ -106,7 +106,7 @@ function onSite(here) {
   let x = here
   for (; !exists(join(x, '.git')); x = dirname(x)) if (dirname(x) === x) return false
   try {
-    return execFileSync('git', ['-C', here, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).startsWith(site() + '/')
+    return execFileSync('git', ['-C', here, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).startsWith(site() + '/')
   } catch { return false }
 }
 
@@ -182,6 +182,9 @@ export async function listen(argv, stdin) {
   // An unattended run (claude -p, the Agent SDK) ends when its turn does: nobody idles there to be woken, and the client
   // waits for this hook before it exits.
   if (process.env.CLAUDE_CODE_SESSION_ATTENDED === '0' || (process.env.CLAUDE_CODE_ENTRYPOINT || '').startsWith('sdk')) return 0
+  // On Windows a Ctrl+C or Ctrl+Break reaches every program of the console the client runs in: it is its person's, for
+  // the client, and the listener goes on (it ends by itself once the client does).
+  if (process.platform === 'win32') for (const s of ['SIGINT', 'SIGBREAK']) process.on(s, () => {})
   const since = Date.now() / 1000, me_ = join(RUN, markName(session) + '.listen') // one place, wherever the marks are
   save(me_, String(process.pid)) // one listener a session: the next Stop's takes this one's place
   const mine = () => readJson(me_) === String(process.pid)
@@ -320,7 +323,7 @@ export async function hook(argv, stdin) {
     const due = join(RUN, 'usage-at') // the plan's usage, at most every ten minutes, in the background
     if (age(due) > 600_000) {
       try { save(due, {}) } catch { return } // a run folder that cannot be written would start it at every event
-      spawn(process.execPath, [process.argv[1], 'usage'], { detached: true, stdio: 'ignore', env: { ...process.env } }).unref()
+      spawn(process.execPath, [process.argv[1], 'usage'], { detached: true, stdio: 'ignore', env: { ...process.env }, windowsHide: true }).unref()
     }
   }
 }

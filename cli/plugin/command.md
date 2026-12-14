@@ -1,6 +1,6 @@
 ---
 description: Your Shoal brief: what waits on {{site}}, and what to take next
-allowed-tools: Bash(shoal brief:*), Bash(shoal status:*)
+allowed-tools: {{tools}}
 disable-model-invocation: true
 ---
 
