@@ -410,6 +410,9 @@ function SendSheet({
   // run on Windows (only in WSL2): there the sheet says so instead of offering it
   const noSandboxHere = agent.app === "claude" && isWindows();
   const canSandbox = agent.app === "claude" && !noSandboxHere;
+  // the workbench trusts a task's folder for Claude Code, Codex and Gemini CLI, but not for Copilot CLI, whose trusted
+  // folders are its own state (`config.json`), whose entries its documentation does not describe: it asks, and waits
+  const asksTrust = agent.app === "copilot";
   const window = spare?.app === agent.app ? spare : null;
   // the folder as the backend will name it (jobs::next_job_id), not a copy of its rule here
   const { data: folder } = useQuery({
@@ -599,6 +602,11 @@ function SendSheet({
           {noSandboxHere && (
             <p className="text-caption text-fg-3">
               {t("shoal.send.sandboxWindows")}
+            </p>
+          )}
+          {asksTrust && (
+            <p className="text-caption text-fg-3">
+              {t("shoal.send.copilotTrust")}
             </p>
           )}
         </div>

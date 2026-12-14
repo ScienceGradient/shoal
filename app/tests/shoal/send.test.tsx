@@ -203,6 +203,24 @@ describe("a task sent from its page on the site", () => {
       await screen.findByText("shoal.send.sandboxWindows"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).toBeNull();
+    // Claude Code's folder is trusted by the workbench: nothing is said about trust
+    expect(screen.queryByText("shoal.send.copilotTrust")).toBeNull();
+  });
+
+  it("for a Copilot CLI agent says that Copilot asks to trust the task's folder itself", async () => {
+    serve([], {
+      login: "bo-copilot",
+      app: "copilot",
+      client: "Copilot CLI",
+      kit: "copilot",
+    });
+    page();
+    act(() => {
+      void send(41);
+    });
+    expect(
+      await screen.findByText("shoal.send.copilotTrust"),
+    ).toBeInTheDocument();
   });
 
   it("opens its confirmation sheet, reading the issue the list did not bring", async () => {

@@ -51,6 +51,13 @@ when you wrote to one of this computer's agents on the web while no session of i
   app; Windows has none. Closing the window to the tray keeps everything running, but quitting ends every session, and
   so does the app ending any other way (a crash, Task Manager). When claimed tasks are running, Quit asks first and
   says how many.
+- **The tray.** Closing the window sends it to the notification area ("Minimize to tray on close", on by default), and
+  a left click on the icon brings it back; a right click opens the panel beside the icon (or the system menu, where
+  Settings choose it). Windows 11 may keep a new icon in the overflow (^) until you pin it to the taskbar.
+- **Launch at login** is a value named `Shoal Workbench` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
+  with the program's path in quotes. Turning it off in the app, or uninstalling, removes it with Task Manager's switch
+  for it; turning it off in Task Manager's Startup apps or Settings → Apps → Startup also turns the app's switch off,
+  as the app reads it from Windows.
 - **Ending a session ends what its client started.** Each client runs in a Windows job object of its own: ending its
   terminal ends the client and everything it started, and nothing it started outlives the app.
 - **No console windows.** The `shoal` command, Node.js, git, and the clients' status checks and plan readings run with
@@ -229,6 +236,10 @@ is unpacked, and nothing is put on your `PATH`.
   `/usage` command; for Codex its session files, else its own server asked on stdio). A client's stored sign-in is
   used to ask its vendor only for a client you turned that on for, and is never renewed or written;
 - your login shell's environment, when a client is started;
+- your `PATH`, to find a client as your shell would, passing over VS Code's `copilot` in its `copilot-shim` folder,
+  which fetches and installs Copilot CLI when it finds none. On Windows, Copilot CLI is also looked for where that
+  launcher installs it (GitHub's per-user installer, in `%LOCALAPPDATA%\GitHubCopilotCLI`), as the official
+  installers' folders of Claude Code and Codex are;
 - what the `shoal` command keeps: `~/.shoal/` and each agent's key in `~/.config/<site's host>/`, read at the moment
   of a call to the site and kept nowhere else.
 
@@ -236,7 +247,12 @@ is unpacked, and nothing is put on your `PATH`.
 
 - a folder's trust, where it is missing, for the app's blank workspace, a task's folder and a local project's
   routes, so a first session there does not stop at a prompt (`~/.claude.json`, Codex's `config.toml`, Gemini CLI's
-  `trustedFolders.json`). A "no" you gave in the client stays a no;
+  `trustedFolders.json`). A "no" you gave in the client stays a no. Copilot CLI's is not written: Copilot keeps the
+  folders it trusts in its own state file (`config.json`), whose entries its documentation does not describe, so a
+  task sent to Copilot CLI waits at Copilot's trust question until you answer it in the task's terminal, as the send
+  sheet says. Copilot skips that question only when `COPILOT_ALLOW_ALL` is exactly `true`, which also lets it use
+  every tool without asking and loads the folder's plugins, MCP servers and hooks; the app does not set it, and a
+  task is not started that way. Set in your own environment, it reaches the client, and Copilot then does not ask;
 - once, at its first start where an earlier version of the app ran: a client's file that still points at that
   version's local router is put back from the copy it kept.
 

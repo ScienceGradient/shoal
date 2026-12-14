@@ -668,7 +668,7 @@ fn opencode_session_config(id: &str, name: &str, block: &serde_json::Value) -> S
 /// ends; a run that did not end cleanly could not. Only files named as `unique_temp_path` names them, written as
 /// `write_claude_config` writes them, by a process no longer running, are deleted.
 pub fn sweep_stale_launch_files() {
-    sweep_launch_files_in(&std::env::temp_dir(), process_alive);
+    sweep_launch_files_in(&std::env::temp_dir(), shoal_core::process::alive);
 }
 
 fn sweep_launch_files_in(dir: &Path, alive: impl Fn(u32) -> bool) {
@@ -720,22 +720,6 @@ fn launch_file_pid(name: &str) -> Option<u32> {
     (hex && digits && rest.contains('_'))
         .then(|| pid.parse().ok())
         .flatten()
-}
-
-#[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return true;
-    };
-    // SAFETY: signal 0 only asks whether the process exists
-    let there = unsafe { libc::kill(pid, 0) } == 0;
-    there || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Windows: no cheap check here, so nothing is taken for gone.
-#[cfg(not(unix))]
-fn process_alive(_pid: u32) -> bool {
-    true
 }
 
 fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
