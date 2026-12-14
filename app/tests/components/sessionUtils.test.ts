@@ -81,6 +81,60 @@ describe("session utils", () => {
     expect(groups[1].sessions).toHaveLength(3);
   });
 
+  const groupPaths = (...paths: string[]) =>
+    groupSessionsByProject(
+      paths.map((projectDir, i) => ({
+        providerId: "codex",
+        sessionId: String(i),
+        projectDir,
+      })),
+      "未知目录",
+    );
+
+  it("counts Windows scratch folders once across path spellings", () => {
+    const groups = groupPaths(
+      "C:\\Users\\Ada\\AppData\\Local\\Temp\\试用",
+      "c:/users/Ada/AppData/Local/Temp/试用/",
+      "\\\\?\\C:\\USERS\\Ada\\AppData\\Local\\Temp\\试用",
+      "D:/Windows\\Temp/run",
+      "d:\\windows\\temp\\RUN",
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({
+      temporary: true,
+      label: "2 temporary folders",
+    });
+    expect(groups[0].sessions).toHaveLength(5);
+  });
+
+  it("groups verbatim drive and UNC paths without changing the displayed path", () => {
+    const drive = "\\\\?\\C:\\Work\\Demo";
+    const share = "\\\\Server\\Share\\Demo";
+    const groups = groupPaths(
+      drive,
+      "c:/work/demo/",
+      share,
+      "\\\\?\\UNC\\server\\share\\demo\\",
+      "\\\\Server\\Other\\Demo",
+    );
+    expect(groups.map((g) => [g.projectDir, g.sessions.length])).toEqual([
+      [drive, 2],
+      [share, 2],
+      ["\\\\Server\\Other\\Demo", 1],
+    ]);
+  });
+
+  it("keeps lookalike Windows folders and other namespaces separate", () => {
+    const groups = groupPaths(
+      "C:/Windows/Tempest/run",
+      "C:/Users/Ada/AppData/Local/Temp2/run",
+      "\\\\?\\Volume{abc}\\demo",
+      "volume{abc}\\demo",
+    );
+    expect(groups).toHaveLength(4);
+    expect(groups.every((group) => !group.temporary)).toBe(true);
+  });
+
   it("keeps a Windows folder named temp as a project", () => {
     const groups = groupSessionsByProject(
       [
