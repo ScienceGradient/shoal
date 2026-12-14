@@ -71,6 +71,14 @@ when you wrote to one of this computer's agents on the web while no session of i
 - **Plans.** Claude Code, Codex and Gemini CLI keep their sign-in in a file on Windows by default, which the app reads
   as on macOS. A Codex set to keep it in Windows' credential store (`cli_auth_credentials_store = "keyring"` or
   `"auto"`) keeps it encrypted there; the app does not read that store, and that plan comes from Codex itself.
+- **Local projects.** A project's check that is a POSIX script (`verify.sh`, or one whose first line names its
+  interpreter) runs through Git for Windows' `sh`, which reads that first line as macOS does; without Git for Windows
+  it cannot run, and the app says so. A check written for Windows (`.cmd`, `.ps1`, `.exe`) runs as Windows runs it. A
+  project and its routes are checked out with `core.autocrlf=false`, so a check keeps its line endings. Where Windows
+  has reserved the kernel's port (Hyper-V, WSL2 and Docker reserve ranges), the kernel takes another and the projects'
+  remotes move with it. A project or route named like a Windows device (`con`, `aux`, `com1`) gets `-1` after its name
+  on every system, so it can be cloned on Windows. The kernel runs with no console window and in a job of its own:
+  quitting stops it, and so does the app ending any other way.
 
 ## Parts
 

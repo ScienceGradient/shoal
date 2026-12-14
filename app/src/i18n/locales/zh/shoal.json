@@ -418,6 +418,7 @@
       "sandboxSettings": "要求了沙箱，但这次启动带了自己的 --settings，工作台不改它。什么都没有启动。",
       "sandboxWindows": "要求了沙箱，但 Claude Code 的沙箱在 Windows 上不能用（只能在 WSL2 里用）。什么都没有启动。",
       "kitNoCopy": "这个 Shoal 工作台的构建没有带 shoal 命令，而在 Windows 上工作台不会自己运行站点的安装脚本。请照命令的 README 装好它，或者用站点的 PowerShell 那一行装好，再接入一次。",
+      "noShForCheck": "检验脚本 {{path}} 是给 POSIX shell 的，Windows 要装了 Git for Windows 才能运行它。请按默认选项安装 Git for Windows，或者给课题换一个 Windows 自己能运行的检验（.cmd 或 .ps1）。",
       "jobTerms": "读不到或存不下这件工作派出时的设置：{{error}}。什么都没有启动。",
       "pairedAlready": "已经接入了：先断开，再换站点",
       "noAgent": "这里没有这个 agent",
