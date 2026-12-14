@@ -266,6 +266,8 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // the test that keeps a file's permissions through the repair is POSIX's
+    #[cfg(unix)]
     use crate::live::ensure_first_write_backup;
     use crate::testing::TestHome;
     use serial_test::serial;

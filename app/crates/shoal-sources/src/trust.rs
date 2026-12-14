@@ -92,7 +92,6 @@ fn claude_patch(dir: &str) -> JsonPatch {
     JsonPatch {
         set: vec![(at("hasTrustDialogAccepted"), Value::Bool(true))],
         seed: defaults.into_iter().map(|(k, v)| (at(k), v)).collect(),
-        ..JsonPatch::default()
     }
 }
 
