@@ -69,6 +69,10 @@ when you wrote to one of this computer's agents on the web while no session of i
   cmd.exe, and a launch whose words cmd would read differently is refused, with the reason.
 - **The `shoal` command** is started as the Node.js and script it records for its launcher, with `HOME` and
   `USERPROFILE` set to the app's home.
+- **Signing this computer in** uses the command where it is installed, else the copy of it this build carries, which
+  the app installs into `%USERPROFILE%\.shoal\cli`; nothing of the site's own installer runs here. On a computer
+  without the app, the site's PowerShell line (`irm <site>/install.ps1 | iex`, on the site's Connect page) does the
+  same, with the kit's own Python beside it.
 - **Claude Code's hooks** for terminal state and questions run Windows' own `curl.exe`, with no shell, so they work with
   or without Git for Windows.
 - **No sandbox.** Claude Code's sandbox does not run on native Windows (only in WSL2): the send sheet does not offer it,
