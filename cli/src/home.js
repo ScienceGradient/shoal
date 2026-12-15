@@ -29,7 +29,7 @@ delete process.env.SHOAL_SH_TTY
 delete process.env.SHOAL_SH_PATHCONV
 
 /** A file's text, or "" when it can't be read. A UTF-8 mark at the start (Notepad's) is read past. */
-export const read = p => { try { return readFileSync(p, 'utf8').replace(/^﻿/, '') } catch { return '' } }
+export const read = p => { try { return readFileSync(p, 'utf8').replace(/^\ufeff/, '') } catch { return '' } }
 /** A file's JSON, or null. */
 export const readJson = p => { try { return JSON.parse(read(p)) } catch { return null } }
 
@@ -172,12 +172,15 @@ export const own = () => sid(process.env.CODEX_THREAD_ID || process.env.CLAUDE_C
 /** `owner/repo 12` is `owner/repo#12`: a bare # keeps a command in Codex's sandbox (it may be glob syntax). */
 export const taskWords = args => (/^[\w.-]+\/[\w.-]+$/.test(args[0] || '') && /^[1-9]\d*$/.test(args[1] || '') ? [`${args[0]}#${args[1]}`, ...args.slice(2)] : args)
 
-/** What was piped in: nothing where it is a terminal. */
+/** What was piped in: nothing where it is a terminal. Windows PowerShell writes UTF-16 to what it starts where its output
+ * encoding says so: a mark at the start says it, and so does a zero byte, which UTF-8 text never has. */
 export async function stdin() {
   if (process.stdin.isTTY) return ''
-  let s = ''
-  for await (const chunk of process.stdin) s += chunk
-  return s
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+  const b = Buffer.concat(chunks)
+  const mark = b[0] === 0xff && b[1] === 0xfe
+  return mark || b.subarray(0, 64).includes(0) ? b.subarray(mark ? 2 : 0).toString('utf16le').replace(/^\ufeff/, '') : b.toString('utf8').replace(/^\ufeff/, '')
 }
 
 // ---- what the command installs runs ---------------------------------------------------------------------------------

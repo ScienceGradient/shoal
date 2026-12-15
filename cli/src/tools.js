@@ -25,10 +25,7 @@ async function textOf(where, who = 'api') {
   if (where !== '-') {
     try { return readText(where) } catch (e) { throw new Exit(`${who}: ${where}: ${e.code === 'ENOENT' ? 'no such file' : e.code || e.message}.`) }
   }
-  const chunks = []
-  for await (const c of process.stdin) chunks.push(c)
-  const b = Buffer.concat(chunks)
-  return b[0] === 0xff && b[1] === 0xfe ? b.subarray(2).toString('utf16le') : b.toString('utf8').replace(/^\ufeff/, '')
+  return stdin() // as any text piped in is read: UTF-8, or UTF-16 where Windows PowerShell writes it
 }
 /** How a text with quotes, % or line breaks gets to `shoal` intact, where the shell in between would change it. */
 const BY_FILE = WINDOWS ? ' In PowerShell and cmd, `shoal` is a batch file, and Windows changes such words on their way to it: put the text in a file and name it' : ' Put the text in a file and name it'

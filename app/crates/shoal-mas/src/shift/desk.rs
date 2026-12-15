@@ -69,11 +69,14 @@ pub fn make(desk: &Path, source: &Source, vars: &[(&str, &str)]) -> Result<(), S
         Source::Own { .. } => (ROLE_OWN, SKILLS_OWN),
         Source::Shoal { .. } => (ROLE_SHOAL, SKILLS_SHOAL),
     };
-    let role = fill(role, vars);
+    // These are prompts, and they read the same on every system: the text is written LF, however this build's checkout
+    // ended its lines (a Windows checkout with git's own default would carry them CRLF into the compiled-in copy).
+    let lf = |t: &str| fill(t, vars).replace("\r\n", "\n");
+    let role = lf(role);
     std::fs::write(desk.join("CLAUDE.md"), &role).map_err(say)?;
     std::fs::write(desk.join("AGENTS.md"), &role).map_err(say)?;
     for (name, text) in skills {
-        std::fs::write(desk.join("skills").join(name), fill(text, vars)).map_err(say)?;
+        std::fs::write(desk.join("skills").join(name), lf(text)).map_err(say)?;
     }
     let notes = desk.join("notes.md");
     if !notes.exists() {

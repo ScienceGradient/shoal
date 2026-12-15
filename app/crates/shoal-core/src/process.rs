@@ -274,10 +274,10 @@ mod tests {
             .job
             .as_ref()
             .expect("the child is in a job of its own");
-        // cmd starts ping, which is in the job with it
+        // cmd starts ping, which is in the job with it: two at the least where a console host of its own is not counted
         let deadline = Instant::now() + Duration::from_secs(30);
-        while job.running() != Some(2) {
-            assert!(Instant::now() < deadline, "ping never started");
+        while job.running().unwrap_or(0) < 2 {
+            assert!(Instant::now() < deadline, "ping never started ({:?})", job.running());
             std::thread::sleep(Duration::from_millis(100));
         }
         owned.stop();

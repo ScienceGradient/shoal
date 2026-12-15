@@ -738,6 +738,11 @@ test('run hands over a pull request to review and a project to propose an issue 
     return [200, { words: `${q.get('say') ? `“${q.get('say')}”\n\n` : ''}The site’s words to ${q.get('kind')} ${q.get('issue') ?? 'in the project'}.` }]
   }, repos)
   const pc = computer(site, { 'claude-code': 'ada-claude' })
+  // how files land is this person's own setting, and the command passes it on: here it is LF, whatever the computer's default
+  writeFileSync(join(pc.home, '.gitconfig'), '[core]\n\tautocrlf = false\n')
+  // and this person reads English, where the computer's own locale (Windows') would otherwise decide: the `lang` of the
+  // lines it asks for is a test of its own below
+  pc.env.LANG = 'en_US.UTF-8'
   pc.stub('claude', RECORDS)
   const gitExe = lend(pc, 'git')
   // the project on the site: ada/x, and a branch one commit ahead of main, which pull request #7 is from

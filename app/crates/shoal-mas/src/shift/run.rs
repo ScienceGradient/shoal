@@ -758,9 +758,11 @@ fn launch(
 /// A path as Claude Code's permission rules name it and all under it: from the home folder (`~/…`) or the root
 /// (`//…`).
 fn rule_path(path: &Path) -> String {
+    // A rule is a pattern Claude Code reads, and its separators are alone: a Windows path's backslashes are letters to it
+    let slashed = |p: &Path| p.display().to_string().replace('\\', "/");
     match path.strip_prefix(home()) {
-        Ok(rest) => format!("~/{}/**", rest.display()),
-        Err(_) => format!("/{}/**", path.display()),
+        Ok(rest) => format!("~/{}/**", slashed(rest)),
+        Err(_) => format!("/{}/**", slashed(path)),
     }
 }
 

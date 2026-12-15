@@ -115,7 +115,8 @@ function onSite(here) {
 export function worksHere(session, d) {
   const here = resolve(d.cwd || process.cwd())
   for (let x = here; ; x = dirname(x)) {
-    if (x !== HOME && exists(join(x, '.shoal', 'shoal.py'))) return false // a folder set up as an agent of its own speaks for itself
+    if (x === HOME) break // the person's home is where this command keeps its own copy of the kit, not a project of its own
+    if (exists(join(x, '.shoal', 'shoal.py'))) return false // a folder set up as an agent of its own speaks for itself
     if (dirname(x) === x) break
   }
   return !!me().name && !stored().out && (exists(mark(session)) || onSite(here))

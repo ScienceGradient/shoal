@@ -36,7 +36,9 @@ export function npmShim(file) {
   try { text = readFileSync(file, 'utf8') } catch { return null }
   const m = /"%~?dp0%?\\([^"%]+)"\s+%\*/.exec(text)
   if (!m) return null
-  const target = join(dirname(file), m[1])
+  // npm writes the path with Windows' separators whatever system reads the file, so each part is taken as a part: a
+  // backslash is a letter in a name to `join` elsewhere, and the launcher's own folder is where the parts start.
+  const target = join(dirname(file), ...m[1].split(/[\\/]+/).filter(Boolean))
   if (/\.exe$/i.test(target)) return { file: target, args: [] }
   if (!/\bnode(\.exe)?\b/i.test(text) || !/\.[cm]?js$/i.test(target)) return null
   const beside = join(dirname(file), 'node.exe')
