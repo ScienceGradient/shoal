@@ -2,9 +2,9 @@
 // parent declares the link in its own tree: a link on a route is a proposal, the same link on the default branch is
 // adopted, and the pinned commit is the version the parent relies on. Every move of a branch re-indexes its links;
 // pushes are refused when a link would make the tree a cycle or pins a commit the sub-problem does not have.
-import { all, run, upsert } from './db.ts'
+import { all, one, run, upsert } from './db.ts'
 import * as g from './git.ts'
-import { branchRow, combinedStatuses, combinedStatusesFor, counted, defaultBranch, event, headingOf, readable, repoById, repoByName, repoCountsFor, reposByIds, type Repo, type User } from './core.ts'
+import { branchRow, canRead, combinedStatuses, combinedStatusesFor, counted, defaultBranch, event, headingOf, readable, repoById, repoByName, repoCountsFor, reposByIds, type Repo, type User } from './core.ts'
 
 export type Link = { repo_id: number; branch: string; path: string; url: string; child_id: number | null; sha: string; adopted: number; created_at: number }
 export const linksOf = async (repo: Repo, branch: string) => await all<Link>('SELECT * FROM links WHERE repo_id = ? AND branch = ? ORDER BY path', repo.id, branch)
@@ -45,13 +45,16 @@ export async function submodulesAt(repo: Repo, sha: string) {
 }
 
 // Why the links in a pushed commit cannot stand, if they cannot. A link to a repository here must name one that
-// exists, pin a commit it has, and not lead back to this project through the sub-problems' default branches.
-export async function linkDenials(repo: Repo, sha: string) {
+// exists, pin a commit it has, and not lead back to this project through the sub-problems' default branches. A
+// private project the pusher cannot read is not there for them, here as anywhere, so a refusal says nothing of it; a
+// link to one that this project already records (its tree shows that to everyone) stands as it is.
+export async function linkDenials(repo: Repo, sha: string, u: User | null | undefined) {
   const out: string[] = []
   for (const s of await submodulesAt(repo, sha)) {
     const t = await linkTarget(repo, s.url)
     if (!t) continue
-    if (!t.repo) {
+    if (t.repo && !(await canRead(u, t.repo)) && await one('SELECT 1 FROM links WHERE repo_id = ? AND child_id = ? AND path = ? AND sha = ?', repo.id, t.repo.id, s.path, s.sha)) continue
+    if (!t.repo || !(await canRead(u, t.repo))) {
       out.push(`${s.path} points to ${t.full}, which does not exist here. Create it (POST /api/user/repos), push its first commit, then link it.`)
       continue
     }

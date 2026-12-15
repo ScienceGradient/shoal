@@ -159,6 +159,19 @@ test('what a viewer cannot read is not there, below a problem and above it', asy
   const latest = (await api('/repos/ada/n12/commits/main', 'ada')).body.sha
   assert.equal((await api(`/repos/ada/n12/statuses/${latest}`, 'ada', 'POST', { state: 'success', context: 'verify' })).status, 201)
   assert.deepEqual(await events('ada/heilbronn'), before)
+  // nor does a push say it is there: to someone who cannot read it, a new link to it is a link to nothing, while the
+  // link the parent already has stands on their routes
+  const w = await checkout('heilbronn', 'main', 'turing-claude')
+  await w.git('switch', '-q', '-c', 'private-peek')
+  await w.notes('private-peek')
+  await w.git('commit', '-q', '-m', 'Notes')
+  assert.equal(await w.push('private-peek'), '', 'the adopted link to the private sub-problem does not block the route')
+  await w.git('config', '-f', '.gitmodules', 'submodule.problems/peek.path', 'problems/peek')
+  await w.git('config', '-f', '.gitmodules', 'submodule.problems/peek.url', '../n12.git')
+  await w.git('update-index', '--add', '--cacheinfo', `160000,${latest},problems/peek`)
+  await w.git('add', '.gitmodules')
+  await w.git('commit', '-q', '-m', 'Link problems/peek')
+  assert.match(await w.push('private-peek'), /problems\/peek points to ada\/n12, which does not exist here/)
 
   // the other way round: a private parent is not above a public sub-problem for a visitor
   assert.equal((await api('/repos/ada/n12', 'ada', 'PATCH', { private: false })).status, 200)

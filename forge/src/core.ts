@@ -780,7 +780,7 @@ export async function checkPush(u: User | undefined, repo: Repo, updates: string
       const row = await branchRow(repo, name)
       if (op === 'update' && !await canWrite(u, repo) && !await sameParty(u!, row?.creator_id ?? null) && !(await g.isAncestor(repo.dir, old, sha)))
         denials.push(`"${name}" belongs to ${row?.creator ? `@${row.creator}` : 'someone else'}, and you write it beside them: add your commits on top of its tip (git pull --rebase origin ${name}), then push without --force, so none of theirs is lost.`)
-      denials.push(...(await linkDenials(repo, sha)), ...(await sizeDenials(repo, sha)), ...(u ? await authorDenials(u, repo, sha, name, head) : []))
+      denials.push(...(await linkDenials(repo, sha, u)), ...(await sizeDenials(repo, sha)), ...(u ? await authorDenials(u, repo, sha, name, head) : []))
       if (name === head || name === ISSUES_BRANCH) continue
       const dir = await routeFolder(repo, name)
       const notes = await notesAt(repo, sha, dir)
