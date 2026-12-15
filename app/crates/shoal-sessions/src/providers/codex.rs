@@ -2245,7 +2245,8 @@ mod tests {
             "Archived session",
         );
 
-        let sessions = scan_sessions_in_roots(&[active, archived]);
+        // with no thread titles: the titles would come from the Codex home of whoever runs the test
+        let sessions = scan_sessions_in_roots_with_titles(&[active, archived], &HashMap::new());
         let ids = sessions
             .into_iter()
             .map(|session| session.session_id)
@@ -2307,7 +2308,7 @@ mod tests {
         let mtime = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         set_mtime(&compressed, mtime);
 
-        let sessions = scan_sessions_in_roots(&[root]);
+        let sessions = scan_sessions_in_roots_with_titles(&[root], &HashMap::new());
         assert_eq!(sessions.len(), 1);
         let meta = &sessions[0];
         assert_eq!(meta.session_id, "zst-id");
@@ -2332,7 +2333,7 @@ mod tests {
         let compressed = compress_like_codex(&plain);
         std::fs::write(&plain, bytes).expect("restore plain");
 
-        let sessions = scan_sessions_in_roots(&[root]);
+        let sessions = scan_sessions_in_roots_with_titles(&[root], &HashMap::new());
         assert_eq!(sessions.len(), 1);
         assert_eq!(
             sessions[0].source_path.as_deref(),

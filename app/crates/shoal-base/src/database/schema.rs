@@ -482,7 +482,9 @@ impl Database {
                         Self::set_user_version(conn, 2)?;
                     }
                     2 => {
-                        log::info!("Migrating the database from v2 to v3 (skills managed in one place)");
+                        log::info!(
+                            "Migrating the database from v2 to v3 (skills managed in one place)"
+                        );
                         Self::migrate_v2_to_v3(conn)?;
                         Self::set_user_version(conn, 3)?;
                     }
@@ -537,17 +539,23 @@ impl Database {
                         Self::set_user_version(conn, 13)?;
                     }
                     13 => {
-                        log::info!("Migrating the database from v13 to v14 (Grok Build proxy config)");
+                        log::info!(
+                            "Migrating the database from v13 to v14 (Grok Build proxy config)"
+                        );
                         Self::migrate_v13_to_v14(conn)?;
                         Self::set_user_version(conn, 14)?;
                     }
                     14 => {
-                        log::info!("Migrating the database from v14 to v15 (Grok Build in skills and MCP)");
+                        log::info!(
+                            "Migrating the database from v14 to v15 (Grok Build in skills and MCP)"
+                        );
                         Self::migrate_v14_to_v15(conn)?;
                         Self::set_user_version(conn, 15)?;
                     }
                     15 => {
-                        log::info!("Migrating the database from v15 to v16 (Codex session usage rebuilt)");
+                        log::info!(
+                            "Migrating the database from v15 to v16 (Codex session usage rebuilt)"
+                        );
                         Self::migrate_v15_to_v16(conn)?;
                         Self::set_user_version(conn, 16)?;
                     }
@@ -557,7 +565,9 @@ impl Database {
                         Self::set_user_version(conn, 17)?;
                     }
                     17 => {
-                        log::info!("Migrating the database from v17 to v18 (byte cursor for session logs)");
+                        log::info!(
+                            "Migrating the database from v17 to v18 (byte cursor for session logs)"
+                        );
                         Self::migrate_v17_to_v18(conn)?;
                         Self::set_user_version(conn, 18)?;
                     }
@@ -1026,7 +1036,9 @@ impl Database {
         if Self::has_column(conn, "skills", "enabled_claude")?
             || Self::has_column(conn, "skills", "id")?
         {
-            log::info!("The skills table already has the v3 structure; the v1 -> v2 step is skipped");
+            log::info!(
+                "The skills table already has the v3 structure; the v1 -> v2 step is skipped"
+            );
             return Ok(());
         }
 
@@ -1378,7 +1390,9 @@ impl Database {
             }
         }
 
-        log::info!("v7 -> v8 done: data_source column, session_log_sync table, 13 model prices corrected");
+        log::info!(
+            "v7 -> v8 done: data_source column, session_log_sync table, 13 model prices corrected"
+        );
         Ok(())
     }
 
@@ -1475,9 +1489,7 @@ impl Database {
             AppError::Database(format!("v10 -> v11 重建 usage_daily_rollups 失败: {e}"))
         })?;
 
-        log::info!(
-            "v10 -> v11 done: usage_daily_rollups keeps request_model and pricing_model"
-        );
+        log::info!("v10 -> v11 done: usage_daily_rollups keeps request_model and pricing_model");
         Ok(())
     }
 
@@ -3797,7 +3809,6 @@ impl Database {
         Self::repair_current_model_pricing(conn)
     }
 
-
     pub fn get_user_version(conn: &Connection) -> Result<i32, AppError> {
         conn.query_row("PRAGMA user_version;", [], |row| row.get(0))
             .map_err(|e| AppError::Database(format!("读取 user_version 失败: {e}")))
@@ -3893,11 +3904,7 @@ impl Database {
         Ok(false)
     }
 
-    pub fn has_column(
-        conn: &Connection,
-        table: &str,
-        column: &str,
-    ) -> Result<bool, AppError> {
+    pub fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, AppError> {
         Self::validate_identifier(table, "表名")?;
         Self::validate_identifier(column, "列名")?;
 
@@ -4296,8 +4303,14 @@ mod tests {
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        assert_eq!(byte_offset, None, "an existing row's byte cursor must be NULL");
-        assert_eq!(fingerprint, None, "an existing row's tail fingerprint must be NULL");
+        assert_eq!(
+            byte_offset, None,
+            "an existing row's byte cursor must be NULL"
+        );
+        assert_eq!(
+            fingerprint, None,
+            "an existing row's tail fingerprint must be NULL"
+        );
         Ok(())
     }
 }
