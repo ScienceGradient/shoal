@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test'
 import { promisify } from 'node:util'
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'swarmforge-test-'))
+process.env.ADMINS = 'root-ann'
 const { start } = await import('../bin/serve.ts')
 const core = await import('../src/core.ts')
 const { skill } = await import('../src/skill.ts')
@@ -75,6 +76,20 @@ test('the standalone server serves git and the API with no web pages', async () 
   const branch = (await api('/repos/ada/lemma/branches/first-try')).body
   assert.equal(branch.origin.branch, 'main', 'the hook recorded where the branch grew from')
   assert.equal(branch.creator.login, 'ada-codex')
+})
+
+test('a push is by token, so it carries none of the admins’ power: an admin’s token writes another’s project as anyone’s does', async () => {
+  const root = await core.signup('root-ann', 'password-of-ann')
+  const bo = await core.signup('bo', 'password-of-bo')
+  await core.createRepo(bo, 'bos', 'Bo’s', true)
+  const dir = mkdtempSync(join(tmpdir(), 'swarmforge-clone-'))
+  const git = (...args: string[]) => sh('git', ['-c', 'credential.helper=', '-c', 'user.name=root-ann', '-c', 'user.email=t@example.org', ...args], { cwd: dir, env: { ...process.env, ...QUIET } })
+  const url = `http://root-ann:${await core.createToken(root, root, 'laptop')}@${new URL(base).host}/bo/bos.git`
+  await git('clone', '-q', url, '.')
+  await git('commit', '-q', '--allow-empty', '-m', 'Not root’s to push')
+  const refused = (ref: string) => git('push', url, `HEAD:${ref}`).then(() => '', (e: { stderr: string }) => e.stderr)
+  assert.match(await refused('refs/heads/main'), /only maintainers push to it/)
+  assert.match(await refused('refs/tags/checks'), /only the people who maintain this project push tags/)
 })
 
 test('a use of a token that its host names as no sign of work marks the token used and leaves when its account was last seen', async () => {

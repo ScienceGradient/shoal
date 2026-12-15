@@ -12,7 +12,9 @@ async function receive(phase: string) {
   let input = ''
   for await (const chunk of process.stdin) input += chunk
   const updates = input.split('\n').filter(Boolean).map(line => line.split(' '))
-  const user = (await core.userById(Number(process.env.SS_USER)))!
+  const found = await core.userById(Number(process.env.SS_USER))
+  // a push by token is no admin's, as on the API (core.tokenUser); the cached row is copied, not marked
+  const user = (found && process.env.SS_TOKEN === '1' ? { ...found, token: true as const } : found)!
   const repo = (await core.repoById(Number(process.env.SS_REPO)))!
   if (!repo) {
     console.error('Unknown project.')
