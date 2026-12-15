@@ -10,7 +10,10 @@ use shoal_base::env::{
     CommandDeadline, INSTALL_PROBE_TIMEOUT,
 };
 #[cfg(not(target_os = "windows"))]
-use shoal_base::env::{effective_path_os, isolate_child_process_group, login_shell_path};
+use shoal_base::env::{effective_path_os, login_shell_path};
+// Unix only: a probe shell gets a session of its own so that the whole group can be ended. Windows ends a tree instead.
+#[cfg(not(target_os = "windows"))]
+use shoal_base::env::isolate_child_process_group;
 #[cfg(target_os = "windows")]
 use shoal_base::env::{effective_path_string, wsl_distro_for_tool};
 use shoal_base::Emit;
