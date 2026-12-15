@@ -11,7 +11,10 @@ import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const WIN = process.platform === 'win32'
-const home = mkdtempSync(join(tmpdir(), 'shoal-unit-'))
+// by the path Windows itself gives it: under a short 8.3 name (RUNNER~1, say) git names the long one, and every path a
+// command prints is one git or Node resolved
+const tempHome = prefix => realpathSync.native(mkdtempSync(join(tmpdir(), prefix)))
+const home = tempHome('shoal-unit-')
 // Nothing of the session these tests may run in (a client's own variables, a SHOAL_HOME, CLAUDE_CONFIG_DIR) reaches
 // the command: its home is this test's, on Windows too, where Node reads USERPROFILE for it, and the clients' folders
 // are in it.
@@ -438,7 +441,7 @@ test('shoal guide prints the page under a note short enough that both fit what a
 // These homes go when the tests end.
 const CLI = own('../bin/shoal.js')
 const homes = []
-const ownHome = () => homes[homes.push(mkdtempSync(join(tmpdir(), 'shoal-unit-pc-'))) - 1]
+const ownHome = () => homes[homes.push(tempHome('shoal-unit-pc-')) - 1]
 after(() => { for (const h of [home, ...homes]) rmSync(h, { recursive: true, force: true, maxRetries: 10 }) })
 function computer(site, agents) {
   const h = ownHome(), host = slugOf(new URL(site).host), bin = join(h, 'bin')
