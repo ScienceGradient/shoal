@@ -589,6 +589,10 @@ function AgentRow({
                 {` · ${t("shoal.agents.notAgent")}`}
               </span>
             )}
+            {waits && place && (
+              // 等你的那个会话在哪：批准要在它那里做，卡片上至少说清楚是哪个任务/文件夹
+              <span className="truncate text-fg-3">{` · ${place}`}</span>
+            )}
             {lastSeen && !waits && (
               <span className="truncate text-fg-3">{` · ${lastSeen}`}</span>
             )}

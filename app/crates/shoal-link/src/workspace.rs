@@ -66,6 +66,9 @@ pub struct Mark {
     pub state: Option<String>,
     pub reason: Option<String>,
     pub at: Option<f64>,
+    /// The client this session runs in, as the hook that wrote the mark saw it: a wait whose process is gone is a wait
+    /// nobody can answer (a time budget ends its terminal, and no hook runs to say so). Absent on an older mark.
+    pub pid: Option<u32>,
 }
 
 pub const WORKING_FOR_SECS: f64 = 15.0 * 60.0;
@@ -115,6 +118,7 @@ pub fn marks(run: &Path, within: u64) -> Vec<Mark> {
             state,
             reason: text("reason"),
             at: said.get("at").and_then(|v| v.as_f64()),
+            pid: said.get("pid").and_then(|v| v.as_u64()).map(|p| p as u32),
         });
     }
     out
@@ -145,7 +149,9 @@ pub fn now_of<'a>(
         last = Some(last.map_or(at, |l: f64| l.max(at)));
         match mark.state.as_deref() {
             Some("waiting")
-                if now - at < WAITING_FOR_SECS && waiting.as_ref().is_none_or(|(w, _)| at > *w) =>
+                if now - at < WAITING_FOR_SECS
+                    && mark.pid.is_none_or(shoal_core::process::alive)
+                    && waiting.as_ref().is_none_or(|(w, _)| at > *w) =>
             {
                 waiting = Some((at, mark.reason.clone()));
             }
@@ -158,8 +164,7 @@ pub fn now_of<'a>(
     match (waiting, working) {
         // A wait of more than a quarter of an hour with another session at work since is more likely a terminal closed
         // on its question than a question still open: the work shows. A session's mark holds only its latest state,
-        // so that work is another session's. ponytail: no check that the waiting client still runs; the command
-        // could record its process for that
+        // so that work is another session's. A wait whose client is gone is no wait at all, above.
         (Some((asked, _)), Some(worked)) if worked > asked && now - asked >= WORKING_FOR_SECS => {
             ("working", None, Some(worked))
         }
@@ -783,6 +788,23 @@ mod tests {
                 Some(NOW - 3.0 * MINUTE)
             )
         );
+    }
+
+    #[test]
+    fn a_wait_whose_client_is_gone_is_no_wait() {
+        let mark = |pid: Option<u32>| Mark {
+            session: Some("s".into()),
+            state: Some("waiting".into()),
+            reason: Some("permission".into()),
+            at: Some(NOW - MINUTE),
+            pid,
+            ..Default::default()
+        };
+        // a pid no process has (0 is never one): a budget ended that terminal, and no Stop hook ran to say so
+        assert_eq!(now_of([&mark(Some(0))], NOW).0, "idle");
+        assert_eq!(now_of([&mark(Some(std::process::id()))], NOW).0, "waiting");
+        // an older mark names no process: read as before
+        assert_eq!(now_of([&mark(None)], NOW).0, "waiting");
     }
 
     #[test]

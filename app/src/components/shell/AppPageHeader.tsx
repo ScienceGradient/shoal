@@ -98,7 +98,9 @@ export function AppPageHeader({
       {!truncateTitle && <div {...dragRegionAttr} className="flex-1" />}
       {actions && (
         <div
-          className="flex min-w-0 shrink items-center justify-end gap-2"
+          // 按钮不压缩：这里一压缩，`justify-end` 就让它们向左溢出，压在标题和副标题上。
+          // 让标题那边先让位（页头和标题各有 min-w-0）
+          className="flex shrink-0 items-center justify-end gap-2"
           style={NO_DRAG}
         >
           {actions}

@@ -115,6 +115,8 @@ export function AgentPage({ onOpenSpare }: { onOpenSpare: () => void }) {
   return (
     <>
       <AppPageHeader
+        // 名字和设备名可能很长：让标题截断，右侧三个按钮保持原位，而不是压到标题上
+        truncateTitle
         icon={<AppGlyph app={app} size={20} />}
         title={agent.login}
         subtitle={`${agent.client} · ${t("shoal.agent.on", { device: link?.device ?? "" })}`}

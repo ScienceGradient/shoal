@@ -61,7 +61,9 @@ export async function reportState(session, state, reason = null, model = null, a
   // This computer's own record comes first, whether the site hears it or not: the app reads it. "at" is when the state
   // began, and for work when the session last showed it. Written where it can be (a sandbox keeps a home read-only).
   const same = last.state === state && last.reason === reason
-  const m = { ...named(session, cwd || last.cwd), state, reason, at: same && state !== 'working' ? last.at ?? now : now, told: last.told ?? null, ...kept(last) }
+  // `pid` is the client this session runs in (a hook is started by it, so its parent): a wait whose client is gone is a
+  // wait nobody can answer. A budget that ends a terminal kills it, and no Stop or SessionEnd hook runs to say so.
+  const m = { ...named(session, cwd || last.cwd), state, reason, pid: process.ppid || null, at: same && state !== 'working' ? last.at ?? now : now, told: last.told ?? null, ...kept(last) }
   keepRun(mark(session), 'tried' in last ? { ...m, tried: last.tried } : m)
   const target = binding(session), told = m.told || {}
   // only a change is news to the site; a session at work says so again after five minutes, so it knows it still is

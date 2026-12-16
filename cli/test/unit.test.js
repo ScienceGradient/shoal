@@ -525,14 +525,14 @@ test('a session’s mark says whose it is: the session, its client and agent, th
   assert.deepEqual(mark('s-1'), who)
   await pc.shoal(['state', 'working'], { env: claude, cwd: a })
   const at = mark('s-1').at
-  assert.deepEqual(mark('s-1'), { ...who, state: 'working', reason: null, at, told: { state: 'working', reason: null, at, target: {} } })
+  assert.deepEqual(mark('s-1'), { ...who, state: 'working', reason: null, pid: process.pid, at, told: { state: 'working', reason: null, at, target: {} } })
   // bound to a task, the mark names it and its state stays; what the site heard is forgotten, so the next state is told
   assert.equal((await pc.shoal(['task', 'ada/x', '3', 'fix-it'], { env: claude, cwd: a })).code, 0)
-  assert.deepEqual(mark('s-1'), { ...who, task: 'ada/x#3', route: 'fix-it', state: 'working', reason: null, at })
+  assert.deepEqual(mark('s-1'), { ...who, task: 'ada/x#3', route: 'fix-it', state: 'working', reason: null, pid: process.pid, at })
   // a hook: the folder is the one its client names, and the state is since now
   await pc.shoal(['hook', 'Notification', 'claude-code'], { input: JSON.stringify({ session_id: 's-1', cwd: b, notification_type: 'permission_prompt' }) })
   const waiting = mark('s-1')
-  assert.deepEqual({ ...waiting, at: 0, told: 0 }, { ...who, cwd: b, task: 'ada/x#3', route: 'fix-it', state: 'waiting', reason: 'permission', at: 0, told: 0 })
+  assert.deepEqual({ ...waiting, at: 0, told: 0 }, { ...who, cwd: b, task: 'ada/x#3', route: 'fix-it', state: 'waiting', reason: 'permission', pid: process.pid, at: 0, told: 0 })
   assert.ok(waiting.at >= at && waiting.told.state === 'waiting')
   // a session `shoal run` started is on its task from its first command (SHOAL_TASK), as its own client's agent
   await pc.shoal(['get', 'user'], { env: { CODEX_THREAD_ID: 's-2', SHOAL_TASK: 'ada/y#9' }, cwd: b })
@@ -546,7 +546,7 @@ test('a session’s mark says whose it is: the session, its client and agent, th
   const r = await pc.shoal(['hook', 'UserPromptSubmit', 'claude-code'], { input: JSON.stringify({ session_id: 's-1', cwd: a }) })
   assert.equal(r.code, 0)
   assert.match(r.err, /did not answer/)
-  assert.deepEqual({ ...mark('s-1'), at: 0, told: 0, tried: 0 }, { ...who, cwd: a, task: 'ada/x#3', route: 'fix-it', state: 'working', reason: null, at: 0, told: 0, tried: 0 })
+  assert.deepEqual({ ...mark('s-1'), at: 0, told: 0, tried: 0 }, { ...who, cwd: a, task: 'ada/x#3', route: 'fix-it', state: 'working', reason: null, pid: process.pid, at: 0, told: 0, tried: 0 })
 })
 
 test('news between tools: the site is asked at most every five seconds unless it has more, a failed read keeps the place, and only Claude Code and Codex hear it', async t => {
