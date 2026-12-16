@@ -1347,6 +1347,10 @@ test('another program is started with no shell reading its words: an npm launche
   writeFileSync(join(dir, 'claude.cmd'), '@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n) ELSE (\r\n  @SETLOCAL\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n)')
   writeFileSync(join(dir, 'node.exe'), '') // npm's own Node.js, beside its launchers
   writeFileSync(join(dir, 'other.cmd'), '@echo off\r\nsomething.exe %*\r\n')
+  // a launcher that names a program outside its own folder is not npm's, whatever it looks like: what it starts would be
+  // anywhere on the drive, so it goes through cmd.exe like any other batch file
+  writeFileSync(join(dir, 'outside.cmd'), '@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\n"%_prog%"  "%dp0%\\..\\..\\evil.js" %*\r\n')
+  assert.equal(npmShim(join(dir, 'outside.cmd')), null)
   assert.deepEqual(npmShim(join(dir, 'codex.cmd')), { file: join(dir, 'node.exe'), args: [join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] })
   assert.deepEqual(npmShim(join(dir, 'claude.cmd')), { file: join(dir, 'node.exe'), args: [join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js')] })
   assert.equal(npmShim(join(dir, 'other.cmd')), null)

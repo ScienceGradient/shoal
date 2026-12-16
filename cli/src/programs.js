@@ -37,8 +37,12 @@ export function npmShim(file) {
   const m = /"%~?dp0%?\\([^"%]+)"\s+%\*/.exec(text)
   if (!m) return null
   // npm writes the path with Windows' separators whatever system reads the file, so each part is taken as a part: a
-  // backslash is a letter in a name to `join` elsewhere, and the launcher's own folder is where the parts start.
-  const target = join(dirname(file), ...m[1].split(/[\\/]+/).filter(Boolean))
+  // backslash is a letter in a name to `join` elsewhere, and the launcher's own folder is where the parts start. A part
+  // that walks back (`..`) is no part of what npm writes, and it would put the program this starts anywhere on the drive:
+  // a launcher like that is somebody else's, and is started as any other batch file is, through cmd.exe.
+  const parts = m[1].split(/[\\/]+/).filter(Boolean)
+  if (parts.some(p => p === '..' || p === '.')) return null
+  const target = join(dirname(file), ...parts)
   if (/\.exe$/i.test(target)) return { file: target, args: [] }
   if (!/\bnode(\.exe)?\b/i.test(text) || !/\.[cm]?js$/i.test(target)) return null
   const beside = join(dirname(file), 'node.exe')
