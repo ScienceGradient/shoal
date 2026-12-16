@@ -31,6 +31,11 @@ pub fn no_window_async(command: &mut tokio::process::Command) -> &mut tokio::pro
 /// Whether a process with this id runs now. One that runs but may not be looked at (another user's) runs. An id is
 /// reused once its process has ended, so a yes is never proof that it is the same process.
 pub fn alive(pid: u32) -> bool {
+    // No process has this id. It is not merely absent on Unix: kill(0, …) asks about the caller's whole process group,
+    // which this process is in, so an unguarded 0 would answer yes for as long as the caller lives.
+    if pid == 0 {
+        return false;
+    }
     #[cfg(unix)]
     {
         let Ok(pid) = i32::try_from(pid) else {
