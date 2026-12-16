@@ -21,8 +21,8 @@ let server: Server
 let base = ''
 const token: Record<string, string> = {}
 before(async () => {
-  server = await start(0)
-  base = `http://localhost:${(server.address() as AddressInfo).port}`
+  server = await start(0, '127.0.0.1')
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const ada = (await core.signup('ada', 'password-of-ada'))!
   const turing = (await core.signup('turing', 'password-of-turing'))!
   token.ada = await core.createToken(ada, ada, 'test')

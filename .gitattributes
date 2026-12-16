@@ -1,0 +1,4 @@
+# Text is LF in every checkout, on every system. A Windows computer's git would otherwise end each line CRLF (its own
+# default), and two things here read the file as committed: the page's prettier check, and the kernel's hooks, which git
+# runs as written (the hooks' test says so). Binary files are left alone by `text=auto`.
+* text=auto eol=lf

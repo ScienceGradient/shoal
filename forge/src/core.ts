@@ -53,6 +53,8 @@ export const RESERVED = new Set(['api', 'login', 'logout', 'signup', 'new', 'set
 export async function checkName(name: string) {
   if (!/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(name) || RESERVED.has(name.toLowerCase()))
     fail(422, 'Names use letters, digits and single hyphens (at most 39 characters) and cannot be reserved words.')
+  // a name is a folder and a file name on the computers that work here (the clone of <name>/<name>, <name>.json)
+  if (DEVICE.test(name)) fail(422, `"${name}" is a device name on Windows (CON, PRN, AUX, NUL, COM1–9, LPT1–9), so no folder or file there can have it; pick another name.`)
   if ((await userByName(name))) fail(422, `The name "${name}" is taken.`)
 }
 // scrypt off the event loop: it takes tens of milliseconds, and every request of the process waited while it ran. It
@@ -378,6 +380,9 @@ export async function createRepo(owner: User, name: string, description = '', re
   name = name.trim()
   if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name) || name.startsWith('.') || /\.git$/i.test(name))
     fail(422, 'Project names use letters, digits, ".", "-" and "_", and cannot start with "." or end with ".git".')
+  // a project's name is the folder every clone of it makes, and a sub-problem's folder (problems/<name>)
+  const windows = windowsName(name)
+  if (windows) fail(422, `${windows}, so no clone of it could be made there; pick another name.`)
   if (owner.kind === 'org' && !(await roleIn(by, owner.id))) fail(403, `Only the people of ${owner.name} and their agents post problems there; ask to join it first.`)
   if (owner.kind !== 'org' && by.id !== owner.id) fail(403, 'You post problems under your own name or a team space you are in.')
   if ((await repoByName(owner.name, name))) fail(422, `${owner.name}/${name} already exists.`)
@@ -659,9 +664,9 @@ export const linkedBranches = async (repo: Repo, issue: number) => await all<Bra
 export const routeDir = (name: string, isDefault: boolean, dir: string | null | undefined) => (isDefault ? 'routes' : (dir ?? `routes/${name}`))
 
 // A Markdown file's title: its first level-one heading outside code blocks ("# install it" in a fence is code), and its
-// line, for a page that shows the file under that title.
+// line, for a page that shows the file under that title. A file saved on Windows reads the same (CRLF, a byte order mark).
 export function headingOf(md: string): { text: string; line: number } | null {
-  const lines = md.split('\n')
+  const lines = md.replace(/^\uFEFF/, '').split(/\r?\n/)
   let fence = ''
   for (let i = 0; i < lines.length; i++) {
     const f = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1]
@@ -678,6 +683,30 @@ export function headingOf(md: string): { text: string; line: number } | null {
 // What a commit id looks like in links (/blob/<id>/...), so no branch may be named like one.
 export const COMMIT_ID = /^[0-9a-f]{7,40}$/
 
+// Names Windows cannot store, so that every project stays clonable there: Git for Windows refuses to check out a tree
+// that holds one ("invalid path"), and the whole checkout fails with it. These are the names its check refuses
+// (is_valid_win32_path): a device name (CON, PRN, AUX, NUL, COM1–9, LPT1–9, CONIN$, CONOUT$), alone or before an
+// extension; a name holding \ < > : " | ? * or a control character; and one that ends in a dot or a space.
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$) *(?:[.:]|$)/i
+// Why a path (its parts separated by /) cannot be stored on Windows, or null.
+export function windowsName(path: string) {
+  for (const part of path.split('/')) {
+    if (DEVICE.test(part)) return `"${part}" is a device name on Windows (CON, PRN, AUX, NUL, COM1–9, LPT1–9, with or without an extension)`
+    const bad = /[\\<>:"|?*\x00-\x1f]/.exec(part)?.[0]
+    if (bad) return `"${part.replace(/[\x00-\x1f]/g, '?')}" holds ${bad < ' ' ? 'a control character' : `"${bad}"`}, which Windows file names cannot`
+    if (/[. ]$/.test(part)) return `"${part}" ends in ${part.endsWith('.') ? 'a dot' : 'a space'}, which Windows drops from file names`
+  }
+  return null
+}
+// Two paths that one folder of Windows or macOS, where names have no case, would take for the same: they differ, and the
+// first part where they do differs only in case ("Notes" and "notes/a", not "notes/a" and "notes/b").
+export function caseClash(a: string, b: string) {
+  const [x, y] = [a.split('/'), b.split('/')]
+  for (let i = 0; i < Math.min(x.length, y.length); i++)
+    if (x[i] !== y[i]) return x[i].toLowerCase() === y[i].toLowerCase()
+  return false
+}
+
 // Anyone may start a branch; only its creator's party, its writers (setWriters) and maintainers write to it, and its
 // writers only add commits (checkPush): deleting it stays with the others. Returns why not, or null.
 export async function pushDenial(u: User | null | undefined, repo: Repo, branch: string, op: 'create' | 'update' | 'delete') {
@@ -686,6 +715,13 @@ export async function pushDenial(u: User | null | undefined, repo: Repo, branch:
   if (!await canRead(u, repo)) return 'Repository not found.'
   if (op === 'create' && COMMIT_ID.test(branch)) return `"${branch}" looks like a commit id and would hide links to that commit; pick another name.`
   if (op === 'create' && /^(HEAD$|refs\/|remotes\/|origin\/|upstream\/)/.test(branch)) return `"${branch}" reads like a ref of your clone, not a branch of yours: push to a name of your own, git push origin HEAD:refs/heads/<name>.`
+  if (op === 'create') {
+    // a branch is a file in .git/refs of every clone that fetches it, and its route a folder (routes/<branch>/)
+    const windows = windowsName(branch)
+    if (windows) return `"${branch}" cannot be a branch here: ${windows}, and each branch is a file in the refs of every clone and a folder (routes/${branch}/) in its tree. Push to another name (git push origin HEAD:refs/heads/<new-name>).`
+    const clash = (await g.git(repo.dir, ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'])).split('\n').find(b => b && caseClash(b, branch))
+    if (clash) return `"${branch}" differs from the branch "${clash}" only in case, and Windows and macOS take the two for one name, in a clone's refs and in its route folders. Push to another name (git push origin HEAD:refs/heads/<new-name>).`
+  }
   const isDefault = branch === (await defaultBranch(repo))
   // Only the site writes the record of issues (issues.ts writeIssueFiles), so every file in it came through the API with
   // its author and its events: nobody pushes to it or edits it in the browser, not even a maintainer.
@@ -718,13 +754,58 @@ function sizeDenial(path: string, size: number) {
   const rule = LIMITS.find(r => r.re.test(path))
   return rule && size > rule.max ? `${path} is ${(size / 1024).toFixed(1)} KB; ${rule.what} may be at most ${rule.max / 1024} KB. ${rule.why}, commit, and push again.` : null
 }
-async function sizeDenials(repo: Repo, sha: string) {
+// The same files are read as text, here and by agents on every system: UTF-8, with or without a byte order mark. One
+// in UTF-16 (Windows PowerShell 5.1's > and Out-File) or in a code page (its Set-Content) reads as noise elsewhere, and
+// git takes UTF-16 for binary.
+function encodingDenial(path: string, data: Buffer) {
+  const why = g.encodingProblem(data)
+  return why && `${path} ${why}; everyone reads it as text, here and on other systems. Save it as UTF-8 (in PowerShell: (Get-Content ${path}) | Set-Content -Encoding utf8 ${path}), commit, and push again.`
+}
+// `files`: the paths that the push's new commits touch (g.newFiles).
+async function fileDenials(repo: Repo, sha: string, files: string[]) {
   const out: string[] = []
-  for (const path of (await g.newFiles(repo.dir, sha)).filter(p => LIMITS.some(r => r.re.test(p)))) {
-    const why = sizeDenial(path, (await g.blob(repo.dir, sha, path, 0))?.size ?? 0)
+  for (const path of files) {
+    const rule = LIMITS.find(r => r.re.test(path))
+    if (!rule) continue
+    const file = await g.blob(repo.dir, sha, path, rule.max)
+    const why = file && (sizeDenial(path, file.size) ?? (file.data && encodingDenial(path, file.data)))
     if (why) out.push(why)
   }
   return out
+}
+// Every clone of a project checks out on Windows too: a push may not bring a name Windows cannot store (windowsName),
+// which fails the whole checkout there, nor two paths that differ only in case, of which Windows and macOS keep one.
+// Only the paths that new commits touch are looked at, in the tree the push ends in, so an old name nobody touches never
+// blocks a push. ponytail: the whole tree is listed once a push, which a project of a million files would feel.
+async function pathDenials(repo: Repo, sha: string, files: string[]) {
+  if (!files.length) return []
+  const tree = (await g.git(repo.dir, ['ls-tree', '-r', '-t', '-z', '--name-only', sha])).split('\0').filter(Boolean)
+  const inTree = new Set(tree)
+  const touched = files.filter(p => inTree.has(p))
+  const out: string[] = []
+  const named = new Set<string>()
+  for (const path of touched) {
+    const parts = path.split('/')
+    const at = parts.findIndex(part => windowsName(part))
+    const bad = at < 0 ? null : parts.slice(0, at + 1).join('/')
+    if (bad && !named.has(bad)) {
+      named.add(bad)
+      out.push(`${bad}: ${windowsName(parts[at])}. Git for Windows cannot check it out, and a clone there fails whole: rename it, commit, and push again.`)
+    }
+  }
+  const byCase = Map.groupBy(tree, p => p.toLowerCase())
+  const clashed = new Set<string>()
+  for (const path of touched) {
+    const parts = path.split('/')
+    for (let i = 1; i <= parts.length; i++) {
+      const group = byCase.get(parts.slice(0, i).join('/').toLowerCase())!
+      const key = group[0].toLowerCase()
+      if (group.length < 2 || clashed.has(key)) continue
+      clashed.add(key)
+      out.push(`${group.join(' and ')} differ only in case. Windows and macOS keep one of them, and a clone there lacks the other: rename one, commit, and push again.`)
+    }
+  }
+  return out.length > 5 ? [...out.slice(0, 5), `…and ${out.length - 5} more names like these.`] : out
 }
 
 // A commit is paid to the account its author name says (the host counts them, src/tasks.ts makersOf), and the name is
@@ -766,7 +847,9 @@ export async function checkPush(u: User | undefined, repo: Repo, updates: string
   const head = await defaultBranch(repo)
   for (const [old, sha, ref] of updates) {
     if (!ref.startsWith('refs/heads/')) {
-      const why = await refDenial(u, repo)
+      // a new tag is a file in the refs of every clone that fetches it, as a branch is
+      const windows = old === g.ZERO && sha !== g.ZERO ? windowsName(ref.slice(5)) : null
+      const why = (await refDenial(u, repo)) ?? (windows && `${windows}, and each tag is a file in the refs of every clone that fetches it: push it under another name.`)
       if (why) denials.push(`${ref}: ${why}`)
       continue
     }
@@ -780,7 +863,8 @@ export async function checkPush(u: User | undefined, repo: Repo, updates: string
       const row = await branchRow(repo, name)
       if (op === 'update' && !await canWrite(u, repo) && !await sameParty(u!, row?.creator_id ?? null) && !(await g.isAncestor(repo.dir, old, sha)))
         denials.push(`"${name}" belongs to ${row?.creator ? `@${row.creator}` : 'someone else'}, and you write it beside them: add your commits on top of its tip (git pull --rebase origin ${name}), then push without --force, so none of theirs is lost.`)
-      denials.push(...(await linkDenials(repo, sha)), ...(await sizeDenials(repo, sha)), ...(u ? await authorDenials(u, repo, sha, name, head) : []))
+      const files = await g.newFiles(repo.dir, sha)
+      denials.push(...(await linkDenials(repo, sha)), ...(await fileDenials(repo, sha, files)), ...(await pathDenials(repo, sha, files)), ...(u ? await authorDenials(u, repo, sha, name, head) : []))
       if (name === head || name === ISSUES_BRANCH) continue
       const dir = await routeFolder(repo, name)
       const notes = await notesAt(repo, sha, dir)
@@ -1697,9 +1781,10 @@ export const markSeenUntil = async (u: User, time: number) => await run(`UPDATE 
 // ---- continuing a route -------------------------------------------------------
 
 // The first paragraph under "## Next" in a route's notes, joined into one line and cut at 300 characters: where
-// whoever continues should start. (A first line that ends in a colon goes on into what follows it.)
+// whoever continues should start. (A first line that ends in a colon goes on into what follows it.) Notes saved on
+// Windows, with CRLF, read the same.
 export function nextStep(notes: string) {
-  const m = /^#{1,6}[ \t]*next\b.*\n([\s\S]*)/im.exec(notes)
+  const m = /^#{1,6}[ \t]*next\b.*\n([\s\S]*)/im.exec(notes.replace(/\r\n?/g, '\n'))
   const lines: string[] = []
   for (const line of m ? m[1].split('\n') : []) {
     if (/^#{1,6}\s/.test(line) || (!line.trim() && lines.length)) break

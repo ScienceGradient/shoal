@@ -3,12 +3,12 @@
 // built into it (its fonts among them) and the other third-party material it holds, grouped by license, each with its
 // version, where its source is published, and the copyright lines from its own license files.
 //
-//   node scripts/notices.mjs [output file]
+//   node scripts/notices.mjs [output file]       (or, in app/: pnpm notices)
 //
 // It needs cargo, pnpm and the page's node_modules (pnpm install in app/). A package's own license and notice files
 // are used; a package that ships no text for its license gets the standard text from scripts/licences/<SPDX id>.txt,
 // and a license with neither stops the script.
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,7 +16,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP = path.join(ROOT, "app");
 const TEXTS = path.join(ROOT, "scripts", "licences");
-const TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+// The targets a release builds the app for (.github/workflows/release.yml)
+const TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"];
 const RULE = "=".repeat(80);
 const LINE = "-".repeat(80);
 
@@ -180,7 +181,8 @@ function standardText(id) {
   return fs.existsSync(file) ? read(file) : null;
 }
 
-// The third-party crates the app's binary links on each macOS target: the normal dependencies of the workspace
+// The third-party crates the app's binary links on each target a release builds: the normal dependencies of the
+// workspace
 function crates() {
   const found = new Map();
   for (const target of TARGETS) {
@@ -215,11 +217,21 @@ function crates() {
   return [...found.values()];
 }
 
+// `pnpm licenses list --prod --json`. Run from a pnpm script (`pnpm notices`) it is that pnpm, started by its own
+// program; else `pnpm` as the shell finds it: on Windows its launcher is a batch file (pnpm.cmd), which Node starts
+// only through a shell. The words are fixed, so nothing of anyone's reaches that shell.
+function pnpmLicenses() {
+  const args = ["licenses", "list", "--prod", "--json"];
+  const options = { cwd: APP, maxBuffer: 1 << 28 };
+  const own = process.env.npm_execpath;
+  return own && /pnpm\.c?js$/.test(own)
+    ? execFileSync(process.execPath, [own, ...args], options)
+    : execSync(`pnpm ${args.join(" ")}`, options);
+}
+
 // The page's production packages, the fonts among them
 function pagePackages() {
-  const list = JSON.parse(
-    execFileSync("pnpm", ["licenses", "list", "--prod", "--json"], { cwd: APP, maxBuffer: 1 << 28 }),
-  );
+  const list = JSON.parse(pnpmLicenses());
   return Object.values(list).flatMap((entries) =>
     entries.flatMap((e) =>
       e.paths.map((dir) => {
@@ -254,6 +266,16 @@ function others() {
       license: "Apache-2.0",
       url: "https://github.com/openai/codex",
       dir: path.join(APP, "crates", "shoal-sources", "src", "resources"),
+    },
+    // webview2-com-sys links Microsoft's WebView2 loader into the Windows build (WebView2LoaderStatic.lib, from the
+    // Microsoft.Web.WebView2 package). Its license is BSD-3-Clause in form, its third condition naming Microsoft
+    // Corporation; the crate ships no copy of it.
+    {
+      name: "Microsoft WebView2 loader (Windows build)",
+      version: "",
+      license: "BSD-3-Clause",
+      url: "https://www.nuget.org/packages/Microsoft.Web.WebView2",
+      copyright: ["Copyright (C) Microsoft Corporation. All rights reserved."],
     },
   ];
 }

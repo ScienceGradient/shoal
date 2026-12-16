@@ -8,7 +8,16 @@ export async function runHook(phase: string) {
   try { await receive(phase) } finally { await closeDatabase() }
 }
 
-async function receive(phase: string) {
+async function receive(given: string) {
+  // An sh that keeps the CR at line ends hands a hook script with CRLF endings over as "pre-receive\r", which is taken
+  // as pre-receive (requireGit refuses to start where git runs such scripts that way; Git for Windows' sh drops the CR).
+  // Any other phase refuses the push.
+  const phase = given?.trim()
+  if (phase !== 'pre-receive' && phase !== 'post-receive') {
+    console.error(`✗ Push refused: the server's hook entry was started as ${JSON.stringify(given)}, not as pre-receive or post-receive. Its hooks/ scripts are damaged; the server's operator reinstalls them.`)
+    process.exitCode = 1
+    return
+  }
   let input = ''
   for await (const chunk of process.stdin) input += chunk
   const updates = input.split('\n').filter(Boolean).map(line => line.split(' '))
@@ -32,7 +41,7 @@ async function receive(phase: string) {
       process.exitCode = 1
       return
     }
-  } else if (user) {
+  } else if (phase === 'post-receive' && user) {
     const api = `${process.env.SS_URL}/api/repos/${repo.owner}/${repo.name}`
     const { created, linked, claims, head } = await core.afterPush(user, repo, updates)
     // SS_NUDGES=off: no guidance on how to work a new branch (its folder, notes, description, pull request); refusals stay

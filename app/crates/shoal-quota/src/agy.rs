@@ -118,7 +118,12 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
         // Ask about the sign-in only: a key left in the app's own environment would switch agy to key mode.
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_GEMINI_BASE_URL");
-    let output = match tokio::time::timeout(TIMEOUT, command.output()).await {
+    let Ok(child) = command.stdout(std::process::Stdio::piped()).spawn() else {
+        return Ok(SubscriptionQuota::not_found(TOOL));
+    };
+    // a reading that ends, or runs out of time, leaves nothing of agy's behind (on Windows, what it started too)
+    let _tree = shoal_core::process::Tree::of(&child);
+    let output = match tokio::time::timeout(TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(_)) => return Ok(SubscriptionQuota::not_found(TOOL)),
         Err(_) => return Err("Antigravity quota query timed out".to_string()),

@@ -184,15 +184,22 @@ fn commit_as_person(dir: &Path, message: &str) -> Result<String, String> {
 }
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(args)
-        .current_dir(dir)
+    let mut command = Command::new(program);
+    command.args(args).current_dir(dir);
+    let out = shoal_core::process::no_window(&mut command)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// A project's files are checked out as they are committed, in its own folder and in its routes' worktrees (which
+/// share its config): with Git for Windows' default `core.autocrlf=true` a check script would get CRLF, and `sh`
+/// reads `\r` as part of each line. Set before each checkout, so projects made before it get it too.
+fn as_committed(dir: &Path) -> Result<(), String> {
+    run(dir, "git", &["config", "core.autocrlf", "false"]).map(|_| ())
 }
 
 /// 课题放在 `<home>/Shoal/projects/<id>`，和 agent 的工作区、空白工作区并排。
@@ -218,9 +225,23 @@ pub fn slug(title: &str) -> String {
     }
     if name.is_empty() {
         "project".to_string()
+    } else if windows_device(&name) {
+        // Windows keeps no folder or file of a device's name (`con`, `aux`, `com1`…): a project or a person named so
+        // could not be cloned there, so the name is another on every system
+        format!("{name}-1")
     } else {
         name
     }
+}
+
+/// Whether a name is one of Windows' device names, which no file or folder may have: `con`, `prn`, `aux`, `nul`,
+/// `com0`–`com9` and `lpt0`–`lpt9`, in any case.
+fn windows_device(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), "con" | "prn" | "aux" | "nul")
+        || ((name.starts_with("com") || name.starts_with("lpt"))
+            && name.len() == 4
+            && name.as_bytes()[3].is_ascii_digit())
 }
 
 /// `README.md`：和站上发任务时写的那份同形（What I need / Example / Done when），agent 读到的就是它。
@@ -305,6 +326,7 @@ fn make(
         let _ = std::fs::set_permissions(&check, std::fs::Permissions::from_mode(0o755));
     }
     run(dir, "git", &["init", "-q", "-b", "main"])?;
+    as_committed(dir)?;
     run(dir, "git", &["add", "-A"])?;
     commit_as_person(dir, "the problem")?;
     // The workbench's own record and the routes' worktrees sit in this folder but are no part of the problem
@@ -377,10 +399,11 @@ fn make(
 
 /// git with the forge's credentials in its environment (`forge::git_env`)
 fn run_env(dir: &Path, env: &[(String, String)], args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .args(args)
+    let mut git = Command::new("git");
+    git.args(args)
         .current_dir(dir)
-        .envs(env.iter().map(|(k, v)| (k, v)))
+        .envs(env.iter().map(|(k, v)| (k, v)));
+    let out = shoal_core::process::no_window(&mut git)
         .output()
         .map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
@@ -542,6 +565,29 @@ pub fn list(root: &Path) -> Vec<Project> {
     out
 }
 
+/// Moves the projects under `<root>` from one address of the forge to another, after the forge had to take another
+/// port (`forge::ensure`): an `origin` that starts with `from` starts with `to` from then on, so existing projects and
+/// their routes (worktrees, which share the project's remotes) push and fetch as before. A remote that names something
+/// else stays as it is.
+pub fn repoint(root: &Path, from: &str, to: &str) {
+    for project in list(root) {
+        let Ok(url) = run(&project.dir, "git", &["remote", "get-url", "origin"]) else {
+            continue;
+        };
+        if let Some(rest) = url.strip_prefix(from) {
+            let moved = format!("{to}{rest}");
+            match run(
+                &project.dir,
+                "git",
+                &["remote", "set-url", "origin", &moved],
+            ) {
+                Ok(_) => log::info!("{}: origin is {moved} now", project.id),
+                Err(e) => log::warn!("{}: origin could not move to {moved}: {e}", project.id),
+            }
+        }
+    }
+}
+
 /// 删掉一条路线：工作树拿走、分支删掉（forge 上连同它的分支一起），记录里留着这一条，标记成删过，
 /// 于是树上不再画它，但它做过什么、删的时候分数是多少还查得到。正在跑的会话要先停掉。
 pub fn drop_route(project: &mut Project, name: &str) -> Result<(), String> {
@@ -620,6 +666,7 @@ pub fn add_route_on(
     if let Some(repo) = project.forge.clone() {
         return add_forge_route(project, &repo, &name, role, &base, issue, note);
     }
+    as_committed(&project.dir)?;
     run(
         &project.dir,
         "git",
@@ -682,6 +729,7 @@ fn add_forge_route(
     let env = forge.own_git_env();
     run_env(&project.dir, &env, &["fetch", "-q", "origin"])?;
     let dir = project.dir.join(".worktrees").join(name);
+    as_committed(&project.dir)?;
     run(
         &project.dir,
         "git",
@@ -915,8 +963,9 @@ pub fn judge(project: &Project, name: &str) -> Result<Verdict, String> {
             ],
         ));
     }
-    let out = Command::new(&script)
-        .current_dir(&route.dir)
+    let mut checking = check_command(&script)?;
+    checking.current_dir(&route.dir);
+    let out = shoal_core::process::no_window(&mut checking)
         .output()
         .map_err(|e| format!("{}: {e}", script.display()))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -942,6 +991,100 @@ pub fn judge(project: &Project, name: &str) -> Result<Verdict, String> {
         said,
         at: now(),
     })
+}
+
+/// How a check script is run: as it is, naming its own interpreter on its first line (`#!/bin/sh`,
+/// `#!/usr/bin/env python3`). Windows runs no such file (os error 193): there Git for Windows' `sh` runs it, a script
+/// whose first line names another interpreter through `exec`, which starts that one as macOS would; and a check made
+/// for Windows (`.exe`, `.cmd`, `.bat`, `.ps1`) runs as Windows runs it. Without Git for Windows, a POSIX check cannot
+/// run and says so.
+fn check_command(script: &Path) -> Result<Command, String> {
+    #[cfg(windows)]
+    {
+        let ext = script
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        match ext.as_deref() {
+            Some("exe" | "cmd" | "bat") => return Ok(Command::new(script)),
+            Some("ps1") => {
+                let mut ps = Command::new("powershell.exe");
+                ps.args([
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(script);
+                return Ok(ps);
+            }
+            _ => {}
+        }
+        let path = std::env::var_os("PATH");
+        let sh = git_sh(path.as_deref())
+            .ok_or_else(|| shoal_core::say("noShForCheck", &[("path", &script.display())]))?;
+        let first = std::fs::read(script)
+            .ok()
+            .and_then(|text| {
+                let line = text.split(|b| *b == b'\n').next()?;
+                Some(String::from_utf8_lossy(line).trim().to_string())
+            })
+            .unwrap_or_default();
+        let mut run = Command::new(sh);
+        if first.starts_with("#!") && !runs_in_sh(&first) {
+            // sh's `exec` reads the script's first line, as a POSIX system starts it
+            run.args(["-c", "exec \"$0\""]).arg(script);
+        } else {
+            run.arg(script);
+        }
+        Ok(run)
+    }
+    #[cfg(not(windows))]
+    Ok(Command::new(script))
+}
+
+/// Whether a script's first line names a shell Git for Windows' `sh` stands in for (its `sh` is bash).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn runs_in_sh(first_line: &str) -> bool {
+    let words: Vec<&str> = first_line
+        .trim_start_matches("#!")
+        .split_whitespace()
+        .collect();
+    let program = match words.as_slice() {
+        [env, program, ..] if env.ends_with("/env") => *program,
+        [program, ..] => program.rsplit('/').next().unwrap_or(program),
+        [] => return true,
+    };
+    matches!(program, "sh" | "bash" | "dash")
+}
+
+/// Git for Windows' `sh`, beside the `git` on this PATH (`…\Git\cmd\git.exe` has `…\Git\bin\sh.exe`), else where its
+/// installer puts it. It runs git's own hooks too, so the kernel needs it as well.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn git_sh(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let git = shoal_core::terminal::find_program("git", path);
+    let roots = git
+        .iter()
+        .filter_map(|git| git.parent()?.parent().map(Path::to_path_buf))
+        .chain(
+            ["ProgramW6432", "ProgramFiles", "LOCALAPPDATA"]
+                .iter()
+                .filter_map(std::env::var_os)
+                .flat_map(|base| {
+                    let base = PathBuf::from(base);
+                    [base.join("Git"), base.join("Programs").join("Git")]
+                }),
+        );
+    roots
+        .flat_map(|root| {
+            [
+                root.join("bin").join("sh.exe"),
+                root.join("usr").join("bin").join("sh.exe"),
+            ]
+        })
+        .find(|sh| sh.is_file())
 }
 
 /// A part of the problem as an issue of its own under #1 (a split), returning its number. A project not on the
@@ -1270,6 +1413,45 @@ mod tests {
         assert_eq!(slug("Heilbronn 11 点"), "heilbronn-11");
         assert_eq!(slug("  TSP · heuristics  "), "tsp-heuristics");
         assert_eq!(slug("!!!"), "project");
+        // a name Windows keeps for a device is no folder there, on any system
+        assert_eq!(slug("Con"), "con-1");
+        assert_eq!(slug("AUX"), "aux-1");
+        assert_eq!(slug("LPT1"), "lpt1-1");
+        assert_eq!(slug("com10"), "com10");
+        assert_eq!(slug("console"), "console");
+    }
+
+    #[test]
+    fn a_check_names_its_interpreter_and_sh_stands_in_for_the_shells() {
+        assert!(runs_in_sh("#!/bin/sh"));
+        assert!(runs_in_sh("#!/usr/bin/env bash"));
+        assert!(runs_in_sh("#!/bin/bash -e"));
+        assert!(!runs_in_sh("#!/usr/bin/env python3"));
+        assert!(!runs_in_sh("#!/usr/bin/python3"));
+    }
+
+    /// The check of a project made on macOS, run on Windows through Git for Windows' sh: its score comes back.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_posix_check_runs_through_git_s_sh() {
+        let path = std::env::var_os("PATH");
+        if git_sh(path.as_deref()).is_none() {
+            eprintln!("skipped: no Git for Windows here (its sh runs POSIX checks)");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("verify.sh");
+        std::fs::write(&script, "#!/bin/sh\necho checking\necho 0.75\n").unwrap();
+        let out = check_command(&script)
+            .unwrap()
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).lines().last(),
+            Some("0.75")
+        );
     }
 
     #[test]

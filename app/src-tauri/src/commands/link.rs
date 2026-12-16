@@ -113,10 +113,11 @@ fn copy_among(bundled: Option<PathBuf>, checkout: Option<PathBuf>) -> Option<Pat
         .into_iter()
         .flatten()
         .find(|dir| dir.join("bin").join("shoal.js").is_file())?;
-    // the folder is written down for `shoal update`: without the climbs a development path has
+    // the folder is written down for `shoal update`: without the climbs a development path has, and on Windows
+    // without the `\\?\` of a resolved path, which Node.js would carry into every path the command writes
     // ponytail: an app run from its disk image, or translocated, names a folder that goes away; `shoal update` then
     // needs SHOAL_CLI_SOURCE or the site's line
-    Some(std::fs::canonicalize(&found).unwrap_or(found))
+    Some(shoal_core::real_path(&found))
 }
 
 #[tauri::command]
@@ -419,7 +420,8 @@ mod tests {
             let at = dir.path().join(name).join("cli");
             std::fs::create_dir_all(at.join("bin")).unwrap();
             std::fs::write(at.join("bin").join("shoal.js"), "").unwrap();
-            std::fs::canonicalize(at).unwrap()
+            // as the app names it: its real path, without the `\\?\` Windows puts before a resolved one
+            shoal_core::real_path(&at)
         };
         let (bundled, checkout) = (copy("Resources"), copy("checkout"));
         let empty = dir.path().join("empty");

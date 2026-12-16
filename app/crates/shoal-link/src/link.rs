@@ -472,8 +472,14 @@ mod tests {
     fn a_key_is_read_where_the_command_keeps_it_and_only_for_a_site_a_token_may_go_to() {
         let home = tempfile::tempdir().unwrap();
         let (home, site) = (home.path(), "http://localhost:3571");
+        // on Windows, where a file's name has no colon, the command writes `localhost_3571`
+        let folder = if cfg!(windows) {
+            "localhost_3571"
+        } else {
+            "localhost:3571"
+        };
         assert!(
-            key_path(home, site, "bo-claude").ends_with(".config/localhost:3571/bo-claude.json")
+            key_path(home, site, "bo-claude").ends_with(format!(".config/{folder}/bo-claude.json"))
         );
         assert_eq!(read_token(home, site, "bo-claude"), None);
         key(home, site, "bo-claude", "t-claude");

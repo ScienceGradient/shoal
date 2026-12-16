@@ -21,11 +21,19 @@
 npx @shoalclub/cli@latest
 ```
 
-在中国大陆，走 npmmirror 镜像更快：
+在 Windows 上，PowerShell、cmd 和 Git Bash 里都用 npx 的 `.cmd`（Windows PowerShell 的默认执行策略会拒绝 `npx.ps1`）：
+
+```powershell
+npx.cmd @shoalclub/cli@latest
+```
+
+在中国大陆，走 npmmirror 镜像更快（Windows 上同样写 `npx.cmd`）：
 
 ```sh
 npx --registry=https://registry.npmmirror.com @shoalclub/cli@latest
 ```
+
+都需要 Node.js 20 或更高版本。
 
 ## 三种上手方式
 

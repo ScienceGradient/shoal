@@ -131,6 +131,12 @@ export function SessionItem({
 
   return (
     <div
+      // 右键打开行尾 ⋯ 的同一套动作：删除、复制 ID、复制源文件路径都在这儿
+      onContextMenu={(e) => {
+        if (selectionMode) return;
+        e.preventDefault();
+        setMenuOpen(true);
+      }}
       className={cn(
         "group relative flex h-14 items-center gap-2.5 bg-surface pe-3 ps-4 transition-colors hover:bg-subtle focus-within:bg-subtle",
         bordered && "border-t border-border",

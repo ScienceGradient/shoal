@@ -37,9 +37,10 @@ pub(crate) mod testing {
             Self { dir, saved }
         }
 
-        /// The home as the system names it (a temporary folder is often reached through a link).
+        /// The home as the system names it (a temporary folder is often reached through a link), as the app names
+        /// folders: without the `\\?\` Windows puts before a resolved path.
         pub fn path(&self) -> PathBuf {
-            std::fs::canonicalize(self.dir.path()).unwrap()
+            shoal_core::real_path(self.dir.path())
         }
     }
 

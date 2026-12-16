@@ -25,6 +25,7 @@ class FakeTerminal {
   open() {}
   focus() {}
   dispose() {}
+  attachCustomKeyEventHandler() {}
   onData(_typed?: (data: string) => void) {
     return { dispose() {} };
   }
@@ -59,8 +60,62 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
 }));
 vi.mock("@/lib/api/shoal", () => ({ shoalApi: api }));
+const copied: string[] = [];
+vi.mock("@/lib/clipboard", () => ({
+  copyText: vi.fn(async (text: string) => {
+    copied.push(text);
+  }),
+}));
 
-const { ACK_EVERY, TerminalView } = await import("@/shoal/TerminalView");
+const { ACK_EVERY, TerminalView, terminalKey } = await import(
+  "@/shoal/TerminalView"
+);
+
+describe("a terminal's keys off macOS, as in Windows Terminal", () => {
+  const key = (
+    k: string,
+    mods: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean } = {},
+  ) => ({
+    type: "keydown",
+    key: k,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    preventDefault: vi.fn(),
+    ...mods,
+  });
+  const term = (selection: string) => ({
+    hasSelection: () => selection !== "",
+    getSelection: () => selection,
+    clearSelection: vi.fn(),
+  });
+
+  it("copies what is selected with Ctrl+C, and lets Ctrl+C through to the client without a selection", () => {
+    copied.length = 0;
+    const selected = term("npm test");
+    expect(terminalKey(selected, key("c", { ctrlKey: true }))).toBe(false);
+    expect(copied).toEqual(["npm test"]);
+    expect(selected.clearSelection).toHaveBeenCalled();
+    expect(terminalKey(term(""), key("c", { ctrlKey: true }))).toBe(true);
+    // Ctrl+Shift+C is always the page's
+    expect(
+      terminalKey(term(""), key("C", { ctrlKey: true, shiftKey: true })),
+    ).toBe(false);
+  });
+
+  it("leaves a paste to the browser, and every other key to the client", () => {
+    expect(terminalKey(term(""), key("v", { ctrlKey: true }))).toBe(false);
+    expect(
+      terminalKey(term(""), key("V", { ctrlKey: true, shiftKey: true })),
+    ).toBe(false);
+    expect(terminalKey(term(""), key("d", { ctrlKey: true }))).toBe(true);
+    expect(terminalKey(term("x"), key("c"))).toBe(true);
+    expect(
+      terminalKey(term("x"), key("c", { ctrlKey: true, altKey: true })),
+    ).toBe(true);
+  });
+});
 
 const hide = (hidden: boolean) => {
   Object.defineProperty(document, "hidden", {

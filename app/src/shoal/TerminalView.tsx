@@ -5,11 +5,43 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { shoalApi, type TerminalEvent } from "@/lib/api/shoal";
+import { copyText } from "@/lib/clipboard";
+import { isMac, isWindows } from "@/lib/platform";
 import { errorText } from "./errors";
 import { decodeOutput, rememberSize, showFront, shownFront } from "./terminal";
 
 const FONT =
   '"Google Sans Code", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
+
+/**
+ * What a key does in a terminal off macOS, as in Windows Terminal: false when the page takes it (a copy; or a paste,
+ * which the browser then carries out and the terminal hands to the client), true when it goes on to the client.
+ */
+export function terminalKey(
+  term: Pick<Terminal, "hasSelection" | "getSelection" | "clearSelection">,
+  e: Pick<
+    KeyboardEvent,
+    | "type"
+    | "key"
+    | "ctrlKey"
+    | "shiftKey"
+    | "altKey"
+    | "metaKey"
+    | "preventDefault"
+  >,
+): boolean {
+  if (!e.ctrlKey || e.altKey || e.metaKey) return true;
+  const key = e.key.toLowerCase();
+  if (key === "c" && (e.shiftKey || term.hasSelection())) {
+    if (e.type === "keydown" && term.hasSelection()) {
+      void copyText(term.getSelection());
+      term.clearSelection();
+    }
+    e.preventDefault();
+    return false;
+  }
+  return key !== "v";
+}
 
 // On a white page xterm's own colours (made for black) leave yellow and white unreadable; these are GitHub's light
 // ones, with the brand's lagoon for blue and cyan and its sand for yellow
@@ -100,10 +132,17 @@ export function TerminalView({
       scrollback: peek ? 0 : 10_000,
       macOptionIsMeta: true,
       theme: theme(),
+      // the terminal behind it is ConPTY on Windows, which redraws lines itself on a resize
+      windowsPty: isWindows() ? { backend: "conpty" } : undefined,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(box);
+    // Off macOS, the keys Windows Terminal has: Ctrl+C copies what is selected (and without a selection reaches the
+    // client, which stops what it does), Ctrl+Shift+C always copies, Ctrl+V and Ctrl+Shift+V paste. On macOS ⌘C and
+    // ⌘V do this, and Ctrl+C always reaches the client.
+    if (!isMac() && !peek)
+      term.attachCustomKeyEventHandler((e) => terminalKey(term, e));
 
     // A client asks its terminal what its background and foreground are before it picks a palette (OSC 11 and 10);
     // Claude Code draws its logo and its input line in blocks of that colour, so a terminal that says nothing gets

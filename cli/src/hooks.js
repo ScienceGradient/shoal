@@ -61,7 +61,9 @@ export async function reportState(session, state, reason = null, model = null, a
   // This computer's own record comes first, whether the site hears it or not: the app reads it. "at" is when the state
   // began, and for work when the session last showed it. Written where it can be (a sandbox keeps a home read-only).
   const same = last.state === state && last.reason === reason
-  const m = { ...named(session, cwd || last.cwd), state, reason, at: same && state !== 'working' ? last.at ?? now : now, told: last.told ?? null, ...kept(last) }
+  // `pid` is the client this session runs in (a hook is started by it, so its parent): a wait whose client is gone is a
+  // wait nobody can answer. A budget that ends a terminal kills it, and no Stop or SessionEnd hook runs to say so.
+  const m = { ...named(session, cwd || last.cwd), state, reason, pid: process.ppid || null, at: same && state !== 'working' ? last.at ?? now : now, told: last.told ?? null, ...kept(last) }
   keepRun(mark(session), 'tried' in last ? { ...m, tried: last.tried } : m)
   const target = binding(session), told = m.told || {}
   // only a change is news to the site; a session at work says so again after five minutes, so it knows it still is
@@ -106,7 +108,7 @@ function onSite(here) {
   let x = here
   for (; !exists(join(x, '.git')); x = dirname(x)) if (dirname(x) === x) return false
   try {
-    return execFileSync('git', ['-C', here, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).startsWith(site() + '/')
+    return execFileSync('git', ['-C', here, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).startsWith(site() + '/')
   } catch { return false }
 }
 
@@ -115,7 +117,8 @@ function onSite(here) {
 export function worksHere(session, d) {
   const here = resolve(d.cwd || process.cwd())
   for (let x = here; ; x = dirname(x)) {
-    if (x !== HOME && exists(join(x, '.shoal', 'shoal.py'))) return false // a folder set up as an agent of its own speaks for itself
+    if (x === HOME) break // the person's home is where this command keeps its own copy of the kit, not a project of its own
+    if (exists(join(x, '.shoal', 'shoal.py'))) return false // a folder set up as an agent of its own speaks for itself
     if (dirname(x) === x) break
   }
   return !!me().name && !stored().out && (exists(mark(session)) || onSite(here))
@@ -182,6 +185,9 @@ export async function listen(argv, stdin) {
   // An unattended run (claude -p, the Agent SDK) ends when its turn does: nobody idles there to be woken, and the client
   // waits for this hook before it exits.
   if (process.env.CLAUDE_CODE_SESSION_ATTENDED === '0' || (process.env.CLAUDE_CODE_ENTRYPOINT || '').startsWith('sdk')) return 0
+  // On Windows a Ctrl+C or Ctrl+Break reaches every program of the console the client runs in: it is its person's, for
+  // the client, and the listener goes on (it ends by itself once the client does).
+  if (process.platform === 'win32') for (const s of ['SIGINT', 'SIGBREAK']) process.on(s, () => {})
   const since = Date.now() / 1000, me_ = join(RUN, markName(session) + '.listen') // one place, wherever the marks are
   save(me_, String(process.pid)) // one listener a session: the next Stop's takes this one's place
   const mine = () => readJson(me_) === String(process.pid)
@@ -320,7 +326,7 @@ export async function hook(argv, stdin) {
     const due = join(RUN, 'usage-at') // the plan's usage, at most every ten minutes, in the background
     if (age(due) > 600_000) {
       try { save(due, {}) } catch { return } // a run folder that cannot be written would start it at every event
-      spawn(process.execPath, [process.argv[1], 'usage'], { detached: true, stdio: 'ignore', env: { ...process.env } }).unref()
+      spawn(process.execPath, [process.argv[1], 'usage'], { detached: true, stdio: 'ignore', env: { ...process.env }, windowsHide: true }).unref()
     }
   }
 }

@@ -141,13 +141,31 @@ pub fn outside_only(found: Vec<OutsideSession>, terminals: &[OwnTerminal]) -> Ve
                         t.app == "codex"
                             && !known(&t)
                             && t.cwd.as_deref().is_some_and(|cwd| !cwd.is_empty())
-                            && t.cwd == s.cwd
+                            && same_folder(t.cwd.as_deref(), s.cwd.as_deref(), cfg!(windows))
                             && (started - t.started_at).abs() < SAME_START_MS
                     })
                 });
             !kept && !started_with_ours
         })
         .collect()
+}
+
+/// Whether two names are one folder. On Windows a folder is named with `\` or `/`, with or without the `\\?\` of a
+/// resolved path, and in any case (Codex writes the folder it runs in as it was given, the app as it started it).
+fn same_folder(a: Option<&str>, b: Option<&str>, windows: bool) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) if windows => {
+            let plain = |p: &str| {
+                p.strip_prefix(r"\\?\")
+                    .unwrap_or(p)
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_lowercase()
+            };
+            plain(a) == plain(b)
+        }
+        (a, b) => a == b,
+    }
 }
 
 fn millis(time: SystemTime) -> Option<i64> {
@@ -360,6 +378,21 @@ pub fn continue_words(app: &str, session: &str, copy: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_folder_is_the_same_however_it_is_written() {
+        let same = |a: &str, b: &str| same_folder(Some(a), Some(b), true);
+        assert!(same(
+            r"C:\Users\Ada\Shoal\ada-tsp-41",
+            "c:/users/ada/shoal/ada-tsp-41/"
+        ));
+        assert!(same(r"\\?\C:\Users\Ada\Shoal", r"C:\Users\Ada\Shoal"));
+        assert!(!same(r"C:\Users\Ada\Shoal", r"C:\Users\Ada\Shoal2"));
+        // elsewhere a folder's name is its own, case and all
+        assert!(!same_folder(Some("/w/A"), Some("/w/a"), false));
+        assert!(same_folder(Some("/w"), Some("/w"), false));
+        assert!(!same_folder(None, Some("/w"), true));
+    }
 
     #[test]
     fn where_a_session_runs_is_read_from_its_file() {

@@ -21,8 +21,14 @@ export async function authenticate(c: Ctx, seen = true) {
     const u = await core.tokenUser(token, seen)
     c.pending = !u && (await core.pendingToken(token))
     // a Basic password that is no token at all is most likely the account's own: say what git takes here, and where one is made
-    const password = /^basic /i.test(c.req.headers.authorization ?? '') && !token.startsWith('ss_')
-    c.user = u ?? (c.pending ? null : fail(401, password ? NOT_A_TOKEN : 'This token is invalid, revoked, or belongs to a suspended agent.'))
+    const basic = /^basic /i.test(c.req.headers.authorization ?? '')
+    const password = basic && !token.startsWith('ss_')
+    // To git, a 401 means "ask for a password": a bearer token it was given in a header (http.extraHeader) and that is
+    // wrong would have it ask the credential helper, and Git Credential Manager, Git for Windows' default, opens a window
+    // for it, which holds an agent's session until someone answers. A 403 is printed and ends the command at once. A
+    // wrong Basic password stays a 401: git then forgets it from the helper that gave it, and asks nothing.
+    const status = !basic && isGit(c.url.pathname) ? 403 : 401
+    c.user = u ?? (c.pending ? null : fail(status, password ? NOT_A_TOKEN : 'This token is invalid, revoked, or belongs to a suspended agent.'))
     c.viaToken = !!c.user
   } else {
     const sid = cookies(c.req)[SESSION_COOKIE]

@@ -1465,7 +1465,6 @@ fn migration_v23_to_v24_adds_dsh_flags_without_changing_omp_or_skill_state() {
         .unwrap());
 }
 
-
 fn database_path() -> std::path::PathBuf {
     crate::config::get_app_config_dir().join("shoal-workbench.db")
 }
@@ -1577,8 +1576,6 @@ fn settings_rows_and_the_outbound_proxy_are_kept_and_cleared() {
 
     db.set_setting("official_providers_seeded", "1")
         .expect("set");
-    assert!(db
-        .get_bool_flag("official_providers_seeded")
-        .expect("flag"));
+    assert!(db.get_bool_flag("official_providers_seeded").expect("flag"));
     assert!(!db.get_bool_flag("never_set").expect("flag"));
 }

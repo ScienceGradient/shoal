@@ -49,6 +49,10 @@ pub fn window_state_flags() -> StateFlags {
 /// The app's own quit ends the process with `std::process::exit`, which the window-state plugin's exit hook never
 /// sees: the window's place and size are written down here first. Not in full screen (see `window_fit`).
 pub fn save_window_state_before_exit(app: &AppHandle) {
+    // a home of the app's own keeps no window state (`own_home`)
+    if crate::own_home::active() {
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         if !window_fit::may_save(&window) {
             log::info!("the main window is in full screen: its size is not saved");
@@ -81,6 +85,76 @@ fn cleanup_before_system_exit(app: &AppHandle) {
             "the clean-up did not finish in {} s; quitting without it",
             SYSTEM_EXIT_CLEANUP_TIMEOUT.as_secs()
         );
+    }
+}
+
+/// The app's own quit: the tray's Quit, and the window's close where it does not go to the tray. On macOS and Linux
+/// the terminals live in the session host and go on without the app. Windows has no session host: the terminals live
+/// in the app, so a claimed task whose client still runs ends with it (and with an app that ends any other way). The
+/// person is told so first, and the app quits only on their yes.
+pub fn quit(app: &AppHandle) {
+    let running = if cfg!(windows) {
+        claimed_running(app)
+    } else {
+        0
+    };
+    if running == 0 {
+        app.exit(0);
+        return;
+    }
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (title, text, quit, stay) = quit_words(shoal_base::settings::in_chinese(), running);
+    let handle = app.clone();
+    app.dialog()
+        .message(text)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            quit.to_string(),
+            stay.to_string(),
+        ))
+        .show(move |yes| {
+            if yes {
+                handle.exit(0);
+            }
+        });
+}
+
+/// How many claimed tasks' clients run in the app's terminals now.
+fn claimed_running(app: &AppHandle) -> usize {
+    use shoal_core::terminal::{Terminals, Tier};
+    app.try_state::<Terminals>()
+        .map(|terminals| {
+            terminals
+                .list()
+                .iter()
+                .filter(|t| t.tier == Tier::Claimed && t.ended_at.is_none())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// What is asked before a quit would end claimed tasks: the title, the text, and the two buttons (quit, stay).
+fn quit_words(chinese: bool, running: usize) -> (&'static str, String, &'static str, &'static str) {
+    if chinese {
+        (
+            "退出 Shoal 工作台？",
+            format!("还有 {running} 个领取的任务在运行。在 Windows 上，任务会随工作台一起结束，工作台意外退出时也一样。"),
+            "退出，结束任务",
+            "不退出",
+        )
+    } else {
+        let (tasks, they) = if running == 1 {
+            ("claimed task is", "it ends")
+        } else {
+            ("claimed tasks are", "they end")
+        };
+        (
+            "Quit Shoal Workbench?",
+            format!("{running} {tasks} still running. On Windows {they} with Shoal Workbench, also when it ends unexpectedly."),
+            "Quit and end them",
+            "Don't quit",
+        )
     }
 }
 
@@ -137,7 +211,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         log::info!("the main window went to the tray");
     } else {
         log::info!("the main window closed: the app quits");
-        window.app_handle().exit(0);
+        quit(window.app_handle());
     }
 }
 
@@ -176,10 +250,8 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
         },
         // ⌘Q, the Dock's Quit, logging out: the system ends the app without an `ExitRequested`, and the process ends
         // when this returns. A restart comes here too, and is left to Tauri (see above).
-        RunEvent::Exit => {
-            if !RESTART_REQUESTED.load(Ordering::SeqCst) {
-                cleanup_before_system_exit(app);
-            }
+        RunEvent::Exit if !RESTART_REQUESTED.load(Ordering::SeqCst) => {
+            cleanup_before_system_exit(app);
         }
         // The Dock icon was clicked, or the app opened again while it runs. (A `shoal://` link that opens the app
         // comes as `RunEvent::Opened`, which the deep-link plugin turns into its `on_open_url`.)
@@ -204,6 +276,20 @@ mod tests {
             classify_exit_request(Some(tauri::RESTART_EXIT_CODE)),
             ExitRequestAction::DeferToTauriRestart
         );
+    }
+
+    #[test]
+    fn a_quit_that_ends_claimed_tasks_says_how_many_in_both_languages() {
+        let (_, one, quit, stay) = super::quit_words(false, 1);
+        assert_eq!(
+            one,
+            "1 claimed task is still running. On Windows it ends with Shoal Workbench, also when it ends unexpectedly."
+        );
+        assert_eq!((quit, stay), ("Quit and end them", "Don't quit"));
+        assert!(super::quit_words(false, 3)
+            .1
+            .starts_with("3 claimed tasks are"));
+        assert!(super::quit_words(true, 2).1.contains("2 个领取的任务"));
     }
 
     #[test]

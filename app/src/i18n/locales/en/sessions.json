@@ -215,7 +215,9 @@
       },
       "path": {
         "copy": "Copy path",
-        "reveal": "Show in Finder"
+        "reveal": "Show in Finder",
+        "revealExplorer": "Show in File Explorer",
+        "revealFiles": "Show in file manager"
       },
       "merged": {
         "explored": "Read {{files}} files, searched {{searches}} times",

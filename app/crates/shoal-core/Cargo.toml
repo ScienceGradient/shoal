@@ -20,15 +20,21 @@ dirs = "5.0"
 base64 = "0.22"
 subtle = "2.6"
 uuid = { version = "1.11", features = ["v4"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
 axum = "0.7"
 # Terminals (ConPTY on Windows); WezTerm's, MIT
 portable-pty = "0.9"
 # The screen each terminal keeps for a page that comes back; MIT
 vt100 = "0.16"
+# Real paths without Windows' `\\?\` (`real_path`); CC0-1.0 OR MIT-0 OR Apache-2.0
+dunce = "1"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 libc = "0.2"
+
+# Job objects (a terminal's client and what it started end together), and whether a process still runs
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"

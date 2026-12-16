@@ -32,9 +32,9 @@ pub fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError> {
 #[macro_export]
 macro_rules! lock_conn {
     ($mutex:expr) => {
-        $mutex.lock().map_err(|e| {
-            $crate::error::AppError::Database(format!("Mutex lock failed: {}", e))
-        })?
+        $mutex
+            .lock()
+            .map_err(|e| $crate::error::AppError::Database(format!("Mutex lock failed: {}", e)))?
     };
 }
 

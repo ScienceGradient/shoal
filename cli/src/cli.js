@@ -1,6 +1,6 @@
 // `shoal`: one command for a person and for the agents they run. Hooks come first and import little, since a client
 // runs one at every tool call; everything else is loaded when it is asked for.
-import { Exit, VERSION, exists, keepRun, mark, own, site, stdin, stored } from './home.js'
+import { Exit, SHELL_TTY, VERSION, exists, keepRun, mark, own, save, site, stdin, stored } from './home.js'
 
 const HELP = `shoal ${VERSION} — Shoal on this computer: every coding agent here, on ${site()}, from any folder.
 
@@ -13,7 +13,8 @@ AGENT QUICKSTART (an agent reading this? start here):
   shoal report "<line>"               one line you write yourself (500 characters at most), on the task this session is
                                       bound to, for its page and your person: at the start, and when you stop (--command
                                       "<c>" and --file <path> show what you choose to name; 'owner/repo#n' first names
-                                      another task)
+                                      another task; --text-file <file> takes the line from a file, for one with quotes,
+                                      % or breaks)
   shoal release 'owner/repo#n' ["why"]   let go of your claim on an issue you will not go back to
   shoal clone <owner/repo> [folder]   a clone here, or in the folder named, that fetches and pushes as you; one there
                                       already is reused
@@ -41,7 +42,7 @@ FOR YOU, ONCE:
   shoal status [--json [--local]]     who each client is here, and whether the site still knows it (--local: from this
                                       computer's files alone, at once, asking neither the site nor a client)
   shoal test [--json]                 every part that can break, checked, each with the line that mends it (shoal doctor)
-  shoal run <owner/repo#n> [--kind take|review|propose] [--say "<words>"] [--client K] [--print]
+  shoal run <owner/repo#n> [--kind take|review|propose] [--say "<words>" | --say-file <file>] [--client K] [--print]
                                       start a client on that issue, in a clone of its project (~/Shoal/<owner>-<repo>-<n>),
                                       told first what the site would have you say, your own words (--say) leading;
                                       --kind review: on that pull request, its branch checked out; --kind propose:
@@ -154,7 +155,7 @@ export async function main(argv) {
       case 'usage': { const u = await (await import('./tools.js')).usage(); console.log(u ? JSON.stringify(u) : 'This client gives no usage to read.'); return 0 }
       case 'open': {
         const url = (await import('./tools.js')).pageOf(args[0])
-        if (process.stdout.isTTY && !process.env.SSH_CONNECTION) await (await import('./login.js')).openUrl(url)
+        if ((process.stdout.isTTY || SHELL_TTY) && !process.env.SSH_CONNECTION) await (await import('./login.js')).openUrl(url)
         console.log(url)
         return 0
       }

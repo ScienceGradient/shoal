@@ -61,6 +61,11 @@ pub fn sqlite_unsupported_in_temp_dir() -> bool {
     unsupported
 }
 
+/// The home of the app's own named in `SHOAL_WORKBENCH_TEST_HOME`, when one is set (the shell's `own_home`).
+pub fn test_home() -> Option<PathBuf> {
+    test_home_override()
+}
+
 /// The home named in `SHOAL_WORKBENCH_TEST_HOME`. When it is set, no fallback that looks for an existing database
 /// may step in, or a test would be led to the person's real data.
 ///
@@ -380,10 +385,7 @@ pub fn get_hermes_dir() -> PathBuf {
 
 #[cfg(target_os = "windows")]
 fn default_hermes_dir() -> PathBuf {
-    windows_local_hermes_dir(
-        std::env::var_os("LOCALAPPDATA").as_deref(),
-        &get_home_dir(),
-    )
+    windows_local_hermes_dir(std::env::var_os("LOCALAPPDATA").as_deref(), &get_home_dir())
 }
 
 #[cfg(not(target_os = "windows"))]

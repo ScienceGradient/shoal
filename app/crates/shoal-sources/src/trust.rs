@@ -27,11 +27,24 @@ use crate::live::{self, JsonPatch, KeyPath, LiveFile, TomlPatch};
 
 /// Records that `dir` is trusted for `app`'s client, where it is not yet. Returns whether it wrote.
 pub fn workspace(app: &str, dir: &str) -> Result<bool, AppError> {
+    let dir = shoal_core::plain_path(Path::new(dir)).to_string_lossy();
     match app {
-        "claude" => claude(dir),
-        "codex" => codex(dir),
-        "gemini" => gemini(dir),
+        "claude" => claude(&claude_key(&dir, cfg!(windows))),
+        "codex" => codex(&dir),
+        "gemini" => gemini(&dir),
         _ => Ok(false),
+    }
+}
+
+/// The name Claude Code keeps a folder's trust under in `projects`: on Windows with `/` between the parts
+/// (`C:/Users/Ada/Shoal`), as Claude Code writes it there itself (2.1.333, seen 2026-12-01). Codex and Gemini CLI
+/// name a folder as Windows does, `C:\Users\Ada\Shoal`; all three as the folder the client starts in, without the
+/// `\\?\` of a resolved path, which none of them takes for the same folder.
+fn claude_key(dir: &str, windows: bool) -> String {
+    if windows {
+        dir.replace('\\', "/")
+    } else {
+        dir.to_string()
     }
 }
 
@@ -44,8 +57,7 @@ pub fn workspace(app: &str, dir: &str) -> Result<bool, AppError> {
 /// the session's own is recorded as well. A "no" given in a client stays a no ([`workspace`]), and what cannot be
 /// recorded is logged and stops nothing: the client then asks.
 pub fn session(app: &str, tasks: &Path, dir: &Path) {
-    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let (tasks, dir) = (real(tasks), real(dir));
+    let (tasks, dir) = (shoal_core::real_path(tasks), shoal_core::real_path(dir));
     let own = (dir != tasks).then_some(&dir);
     for folder in std::iter::once(&tasks).chain(own) {
         if let Err(e) = workspace(app, &folder.to_string_lossy()) {
@@ -92,7 +104,6 @@ fn claude_patch(dir: &str) -> JsonPatch {
     JsonPatch {
         set: vec![(at("hasTrustDialogAccepted"), Value::Bool(true))],
         seed: defaults.into_iter().map(|(k, v)| (at(k), v)).collect(),
-        ..JsonPatch::default()
     }
 }
 
@@ -311,6 +322,46 @@ mod tests {
                 name(&refused): "DO_NOT_TRUST", name(&tasks): "TRUST_FOLDER", name(&job): "TRUST_FOLDER",
             })
         );
+    }
+
+    #[test]
+    fn claude_code_names_a_windows_folder_with_slashes_and_the_others_as_windows_does() {
+        assert_eq!(
+            claude_key(r"C:\Users\Ada\Shoal\ada-tsp-41", true),
+            "C:/Users/Ada/Shoal/ada-tsp-41"
+        );
+        assert_eq!(claude_key("/Users/ada/Shoal", false), "/Users/ada/Shoal");
+    }
+
+    /// A session's start on Windows: each client finds its folder trusted under the name it looks it up by, and
+    /// none under a `\\?\` name.
+    #[cfg(windows)]
+    #[test]
+    #[serial_test::serial]
+    fn on_windows_each_client_finds_its_folder_trusted_under_the_name_it_looks_for() {
+        let home = crate::testing::TestHome::new();
+        let tasks = home.path().join("Shoal");
+        let job = tasks.join("ada-tsp-41");
+        std::fs::create_dir_all(&job).unwrap();
+        for app in ["claude", "codex", "gemini"] {
+            session(app, &tasks, &job);
+        }
+        let real = shoal_core::real_path(&job).to_string_lossy().into_owned();
+        assert!(!real.starts_with(r"\\?\"), "{real}");
+        let claude: Value =
+            serde_json::from_str(&std::fs::read_to_string(get_claude_mcp_path()).unwrap()).unwrap();
+        assert!(claude_trusts(&claude, &real.replace('\\', "/")), "{claude}");
+        let codex = std::fs::read_to_string(get_codex_config_path()).unwrap();
+        assert!(codex_has_level(&codex, &real), "{codex}");
+        let gemini: Value =
+            serde_json::from_str(&std::fs::read_to_string(gemini_trusted_folders_path()).unwrap())
+                .unwrap();
+        assert_eq!(gemini[real.as_str()], "TRUST_FOLDER");
+        // a name given with `\\?\` is written without it
+        workspace("codex", &format!(r"\\?\{real}\sub")).unwrap();
+        let codex = std::fs::read_to_string(get_codex_config_path()).unwrap();
+        assert!(codex_has_level(&codex, &format!(r"{real}\sub")), "{codex}");
+        assert!(!codex.contains('?'), "{codex}");
     }
 
     #[test]
