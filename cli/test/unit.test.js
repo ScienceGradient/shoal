@@ -951,6 +951,22 @@ test('what the command installs runs with the Node.js the command ran with, by i
   assert.equal(ran(launcher, ['--version']), version + '\n')
 })
 
+test('a copy of this command is written again when its bytes differ, whatever version both name', async () => {
+  const { sameTree } = await import('../src/install.js')
+  const a = mkdtempSync(join(tmpdir(), 'shoal-tree-a-')), b = mkdtempSync(join(tmpdir(), 'shoal-tree-b-'))
+  for (const d of [a, b]) { mkdirSync(join(d, 'src')); writeFileSync(join(d, 'src', 'hooks.js'), 'pid: 1\n') }
+  assert.ok(sameTree(a, b), 'the same files and bytes are the same command')
+  writeFileSync(join(b, 'src', 'hooks.js'), 'pid: 2\n')
+  assert.ok(!sameTree(a, b), 'a build of the same version with a fix in it is another command')
+  writeFileSync(join(b, 'src', 'hooks.js'), 'pid: 1\n')
+  // what the copy leaves out says nothing either way; a file it keeps and the other has not, does
+  mkdirSync(join(a, 'test')); writeFileSync(join(a, 'test', 'x.js'), 'x')
+  assert.ok(sameTree(a, b))
+  writeFileSync(join(b, 'src', 'other.js'), '')
+  assert.ok(!sameTree(a, b))
+  rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true })
+})
+
 test('on Windows what the command installs starts this Node.js through no batch file where a client starts it: shoal.cmd from cmd and from PowerShell under its default policy, the launcher for Git Bash with every word as given, a hook as Claude Code and as Codex start it, git’s credential helper through git’s sh, and an update', { skip: !WIN && 'Windows alone' }, async t => {
   const { base: site } = await tinySite(t, () => [200, {}])
   const pc = computer(site, { 'claude-code': 'ada-claude', codex: 'ada-codex' }) // its PATH is one folder, with no node in it

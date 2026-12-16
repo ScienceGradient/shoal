@@ -7,7 +7,7 @@
 // shoal.cmd for PowerShell and cmd, and shoal for Git Bash, and that folder goes on the user's PATH. Hooks there start
 // node.exe with the script themselves (clients.js), so no batch file stands between a client and a hook.
 import { execFileSync } from 'node:child_process'
-import { accessSync, constants, cpSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync } from 'node:fs'
+import { readFileSync, accessSync, constants, cpSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIR, HOME, SCRIPT, VERSION, WINDOWS, exists, near, nodePath, ownHome, patiently, read, remove, save, write } from './home.js'
@@ -22,11 +22,32 @@ const writable = d => { try { accessSync(d, constants.W_OK); return true } catch
 
 /** Copy this package to ~/.shoal/cli/<version> (unless it runs from there, or SHOAL_CLI_LINK says to run it in place,
  * as from a checkout), point the launcher at it, and keep only this version and the one before. */
+/** Whether a copy already holds exactly what this package would put there: the same files, the same bytes. A build of
+ * the same version lands on the same folder (0.3.0 twice), so the version alone cannot say the copy is this build: an
+ * app that carries a newer command under the same number would leave the old one running. */
+export function sameTree(a, b) {
+  const skip = /[\\/](node_modules|test|\.git)([\\/]|$)/ // what the copy leaves out, as below
+  const list = (dir, base) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+      const p = join(dir, e.name), rel = p.slice(base.length)
+      if (skip.test(rel)) return []
+      return e.isDirectory() ? list(p, base) : [[rel, p]]
+    })
+  let left, right
+  try { left = list(a, a).sort((x, y) => (x[0] < y[0] ? -1 : 1)); right = list(b, b).sort((x, y) => (x[0] < y[0] ? -1 : 1)) } catch { return false }
+  if (left.length !== right.length) return false
+  return left.every(([rel, file], i) => {
+    const other = right[i]
+    if (rel !== other[0]) return false
+    try { return readFileSync(file).equals(readFileSync(other[1])) } catch { return false }
+  })
+}
+
 export function installSelf() {
   // The same folder can be written two ways (/tmp is /private/tmp on a Mac, a home may be a link): only its real path
   // says whether this runs from the copy already, and the copy that runs is never the one taken away.
   const real = p => { try { return realpathSync(p) } catch { return resolve(p) } }
-  if (!process.env.SHOAL_CLI_LINK && !same(real(PKG), real(HERE))) {
+  if (!process.env.SHOAL_CLI_LINK && !same(real(PKG), real(HERE)) && !sameTree(PKG, HERE)) {
     const next = `${HERE}.${process.pid}.new`
     remove(next)
     cpSync(PKG, next, { recursive: true, filter: s => !/[\\/](node_modules|test|\.git)([\\/]|$)/.test(s.slice(PKG.length)) })
