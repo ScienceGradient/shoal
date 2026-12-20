@@ -16,7 +16,7 @@ function terminal(t) {
   const bin = join(root, 'client bins & tools')
   mkdirSync(bin)
   const home = join(root, 'shoal-home')
-  const env = { ...process.env, HOME: root, USERPROFILE: root, PATH: bin, PATHEXT: '.EXE;.CMD;.BAT', SHOAL_HOME: home }
+  const env = { ...process.env, HOME: root, USERPROFILE: root, PATH: bin, PATHEXT: '.EXE;.CMD;.BAT', SHOAL_HOME: home, SHOAL_APP_DIRS: '' }
   const stub = (name, status = 0) => {
     const contents = windows
       ? `@echo off\r\necho client:${name} %*\r\n>&2 echo native cwd:"%CD%"\r\nexit /b ${status}\r\n`

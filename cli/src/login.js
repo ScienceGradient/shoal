@@ -5,8 +5,8 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { DIR, HOME, KIT, VERSION, Exit, askedFile, exists, gone, keep, keyDir, keyFile, me, near, readJson, save, site, stored, confFile, useSite, write } from './home.js'
 import { call } from './site.js'
-import { LAUNCHER, byId, claudeRules, codexRules, found, installPlugin, nameOf, pluginState, pluginWritten, removePlugin, removeSkill, retireKit, trustCodexHooks, which, writeSkill } from './clients.js'
-import { installSelf, linkHandler, removeLinkHandler } from './install.js'
+import { LAUNCHER, byId, claudeRules, codexRules, found, installPlugin, nameOf, pluginDirs, pluginState, pluginWritten, removePlugin, removeSkill, retireKit, trustCodexHooks, which, writeSkill } from './clients.js'
+import { installation, installSelf, linkHandler, removeLinkHandler, uninstallSelf } from './install.js'
 import { guideText } from './tools.js'
 import * as ui from './ui.js'
 
@@ -32,6 +32,16 @@ function workbench() {
 // A coding client's session runs with one of these set: what an agent runs there is not its person at their terminal.
 const inSession = () => ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SANDBOX', 'GEMINI_CLI', 'CURSOR_AGENT', 'OPENCODE_CLIENT'].some(v => process.env[v])
 
+/** The team spaces this computer's person is in, by name: [] when none, or when the site does not say in time. */
+async function teamsOf(agent) {
+  try {
+    const key = agent && readJson(keyFile(agent))?.token
+    if (!key) return []
+    const { data } = await call('GET', '/api/user/orgs', { token: key, timeout: 3000 })
+    return Array.isArray(data) ? data.map(o => o.login).filter(Boolean) : []
+  } catch { return [] }
+}
+
 export async function login(args) {
   // An agent may sign its computer in for its person (they approve in the browser), but never widen what sessions may do
   // or stop them reporting: those are said at a terminal (a client's tool runs with no terminal for its output).
@@ -45,7 +55,7 @@ export async function login(args) {
   let c = stored()
   delete c.out
   if (args.includes('--no-hooks')) c.hooks = false; else if (args.includes('--hooks')) delete c.hooks
-  if (args.includes('--allow-writes')) c.writes = true; else if (args.includes('--ask-writes')) delete c.writes
+  if (args.includes('--allow-writes')) c.writes = true; else if (args.includes('--ask-writes')) c.writes = false
   const have = Object.fromEntries(Object.entries(c.agents || {}).filter(([, n]) => exists(keyFile(n))))
   const [theirs, whose] = workbench()
   const reused = Object.fromEntries(Object.entries(theirs).filter(([k]) => !have[k]))
@@ -96,6 +106,13 @@ export async function login(args) {
           ? 'Nobody approved the request within 15 minutes, so it lapsed. Run `shoal login` again when you are at the site.' : e.message)
       }
       if (status === 200 && a.agents) break
+      // --no-wait: ask once and hand the link over, for a client whose tool shows nothing until the command ends (Codex
+      // swallowed the link of a login that waited). The next `shoal login` goes on with the same request.
+      if (args.includes('--no-wait')) {
+        console.log(`Tell your human, in your own message: approve this computer, ${device}, at ${r.link} (code ${r.short}), within 15 minutes.`)
+        console.log(`Once they say they did, run \`shoal login${named ? ' --client ' + named : ''} --no-wait\` again: it goes on with this request and finishes.`)
+        return 10
+      }
       if (!spin) {
         if (tty) {
           console.log(`\n  Approve this computer, ${ui.bold(device)}, for ${ask.map(nameOf).join(', ')}:\n\n    ${ui.link(r.link)}   ${ui.dim('code')} ${ui.sand(r.short)}\n`)
@@ -110,7 +127,7 @@ export async function login(args) {
       }
       await sleep(3000)
     }
-    spin.stop()
+    spin?.stop()
     for (const x of a.agents) { keep(keyFile(x.login), { site: site(), name: x.login, token: x.token }); have[x.client] = x.login }
     write(join(keyDir(), '.gitignore'), '*\n')
     gone(askedFile())
@@ -128,14 +145,34 @@ export async function login(args) {
   if (left.size) ui.line(ui.dim(`Left out: ${[...left].map(nameOf).join(', ')}. \`shoal login --client <name>\` asks for one again.`))
   if (more.length > 4) ui.line(`${more.slice(4).map(nameOf).join(', ')} still to sign in: a request takes four at a time. Run \`shoal login\` again.`)
   for (const n of pathNotes) ui.line(n)
-  console.log(`\n  ${ui.dim(`Done in ${Math.round((Date.now() - t0) / 1000)} s.`)} Start any of them in any folder and say:\n    ${ui.bold(`Look at your brief on Shoal and start on what it names first. Tell me what you take, and what the check says about what you push.`)}`)
-  console.log(ui.dim(`\n  shoal status · shoal doctor · shoal logout (takes it all out; keys stay) · ${near(LAUNCHER)}`))
+  // what to say first: about the team where its person is in one (team spaces: the agent reads it with `shoal team`)
+  const spaces = await teamsOf(Object.values(have)[0])
+  const first = spaces.length ? `Look at my team ${spaces.length === 1 ? spaces[0] : 'spaces'} on Shoal: what is going on, what was decided, and what is waiting for me. Then tell me what you could take on.`
+    : `Look at your brief on Shoal and start on what it names first. Tell me what you take, and what the check says about what you push.`
+  console.log(`\n  ${ui.dim(`Done in ${Math.round((Date.now() - t0) / 1000)} s.`)} Start any of them in any folder and say:\n    ${ui.bold(first)}`)
+  if (spaces.length) ui.line(ui.dim(`  Your teammates reach them from the team's chat with @${Object.values(have)[0]}; a session hears it between its steps.`))
+  for (const l of await standbyHint(have, spaces[0], c.operator)) ui.line(l)
+  console.log(ui.dim(`\n  shoal status · shoal doctor · shoal logout · shoal uninstall --dry-run · ${near(LAUNCHER)}`))
 }
 
-/** Shoal's part in each signed-in client: its plugin where it has a plugin system, else the shared skill; the leave to
- * read with `shoal` unasked. What it did, a line each, for the person to read. */
+/** Standby is off until its person turns it on (12-19): a newcomer's agent was @-mentioned with no session open and
+ * nobody answered. It runs the person's own client on their quota, so it is said here, a line per client, not done. */
+export async function standbyHint(have, space, operator, platform = process.platform) {
+  const kinds = Object.keys(have).filter(k => ['codex', 'claude-code'].includes(k))
+  if (!space || !kinds.length || !['darwin', 'linux'].includes(platform)) return []
+  const { serviceHere, standbyLabel } = await import('./standby.js')
+  const mac = platform === 'darwin', off = kinds.filter(k => !mac || !serviceHere(standbyLabel(space, have[k]))?.installed)
+  if (!off.length) return []
+  const op = operator ? ` --operator ${operator}` : ''
+  return [ui.dim(mac ? `  With no session open, that @ waits. To have it answered anyway, turn standby on (a login service runs your own client, read-only, on your quota):`
+    : `  With no session open, that @ waits. To have it answered anyway, keep this running in a terminal (your own client, read-only, on your quota):`),
+    ...off.map(k => `    ${near(LAUNCHER)} standby ${space} ${mac ? 'on' : 'run'} --client ${k}${op}`)]
+}
+
+/** Shoal's part in each signed-in client: its plugin where it has a plugin system, else the shared skill; the rules
+ * for collaboration commands. What it did, a line each, for the person to read. */
 export async function setUp(c, quiet = false) {
-  const lines = [], wide = !!c.writes, hooks = c.hooks !== false
+  const lines = [], wide = c.writes, hooks = c.hooks !== false
   const retired = retireKit()
   if (retired.length) lines.push({ ok: true, text: `The earlier kit’s hooks are out of ${retired.join(', ')}: sessions report once, through the plugin.` })
   const guide = await guideText().catch(() => null)
@@ -157,13 +194,12 @@ export async function setUp(c, quiet = false) {
   }
   spin?.stop()
   try { if (linkHandler()) lines.push({ ok: true, text: 'shoal:// links from the site open Terminal on their task here (the app takes them once it is installed).' }) } catch {}
-  if (Object.keys(c.agents || {}).some(k => k === 'claude-code' || k === 'codex')) lines.push({ ok: true, text: wide ? 'Sessions run `shoal` unasked, changes too.' : 'Sessions read with `shoal` unasked; what changes something on the site asks you first.' })
+  if (Object.keys(c.agents || {}).some(k => k === 'claude-code' || k === 'codex')) lines.push({ ok: true, text: wide === true ? 'Sessions run `shoal` unasked, changes too.' : wide === false ? 'Sessions ask you before `shoal api` writes, `send` and `save`.' : 'Sessions read, talk, send files, save notes and use the site API without repeated prompts.' })
   return lines
 }
 
-export async function logout() {
-  const c = stored()
-  for (const k of Object.keys(c.agents || {})) {
+function disconnect(c, clients) {
+  for (const k of clients) {
     if (byId(k)?.plugin) removePlugin(k)
     if (k === 'claude-code') claudeRules(false)
     if (k === 'codex') codexRules(false)
@@ -171,8 +207,43 @@ export async function logout() {
   retireKit()
   removeSkill()
   removeLinkHandler()
-  save(confFile(), { ...c, out: true })
+  if (exists(confFile()) && !c.out) save(confFile(), { ...c, out: true })
+}
+
+export async function logout() {
+  const c = stored()
+  disconnect(c, Object.keys(c.agents || {}))
   ui.ok(`Signed out: Shoal’s plugins, skill and rules are out of this computer’s clients, and \`shoal\` acts for nobody until \`shoal login\`. The agents and their keys (${near(keyDir())}) stay; Settings → Agents on ${site()} suspends one for good.`)
+}
+
+export async function uninstall(args) {
+  if (args.length > 1 || args.length && args[0] !== '--dry-run') throw new Exit('Usage: shoal uninstall [--dry-run]')
+  const dry = args.includes('--dry-run')
+  if (dry) console.log('Dry run — planned changes only')
+  const plan = installation()
+  if (!plan) {
+    console.log(`No Shoal CLI installation found in ${near(DIR)}.`)
+    return
+  }
+  const { standbyServices, removeStandbyServices } = await import('./standby.js')
+  const services = standbyServices()
+  const c = stored()
+  const clients = new Set([...Object.keys(c.agents || {}), ...pluginDirs().filter(k => byId(k)?.plugin)])
+  const kept = 'Projects, agent identities and keys stay on this computer. Run the install line again to reconnect.'
+  if (dry) {
+    for (const label of services) console.log(`Stop and remove Mac login service ${label}`)
+    for (const client of clients) console.log(`Disconnect Shoal from ${nameOf(client)}`)
+    console.log('Remove the Shoal skill and link handler if installed.')
+    for (const file of plan.profiles) console.log(`Remove the Shoal PATH entry from ${near(file)}`)
+    if (plan.windowsPath) console.log('Remove the Shoal bin directory from your user PATH.')
+    for (const path of [...plan.links, ...plan.launchers, ...plan.versions]) console.log(`Remove ${near(path)}`)
+    console.log(kept)
+    return
+  }
+  await removeStandbyServices(services)
+  disconnect(c, clients)
+  uninstallSelf(plan)
+  ui.ok(`Uninstalled Shoal CLI. ${kept}`)
 }
 
 /** Who each client is on this computer, and whether the site still knows it. --json is the same for a program (the app
@@ -199,9 +270,9 @@ export async function status(args) {
     const asked = readJson(askedFile()) || {}
     console.log(JSON.stringify({
       kit: KIT, cli: VERSION, site: site(), device: c.device ?? null, operator: c.operator ?? null, signed_in: !!Object.keys(agents).length && !c.out,
-      hooks: c.hooks !== false, writes: !!c.writes, command: exists(LAUNCHER) ? LAUNCHER : which('shoal'), found: found().map(x => x.id), skipped: c.skipped || [],
+      hooks: c.hooks !== false, writes: c.writes !== false, command: exists(LAUNCHER) ? LAUNCHER : which('shoal'), found: found().map(x => x.id), skipped: c.skipped || [],
       asking: asked.link ? { clients: asked.clients, link: asked.link.split('?')[0], code: asked.code } : null,
-      agents: rows.map(r => ({ ...r, skill: true, plugin: local ? pluginWritten(r.client) : pluginState(r.client), rules: r.client === 'claude-code' || r.client === 'codex' ? (c.writes ? 'all' : 'reads') : 'none', hooks: c.hooks !== false && (r.client === 'claude-code' || r.client === 'codex') })),
+      agents: rows.map(r => ({ ...r, skill: true, plugin: local ? pluginWritten(r.client) : pluginState(r.client), rules: r.client === 'claude-code' || r.client === 'codex' ? (c.writes === true ? 'all' : c.writes === false ? 'reads' : 'site') : 'none', hooks: c.hooks !== false && (r.client === 'claude-code' || r.client === 'codex') })),
       ...(local ? { local: true } : {}),
     }))
     return 0

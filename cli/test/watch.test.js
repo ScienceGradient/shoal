@@ -3,7 +3,8 @@
 // else's comment makes a line and nobody's text is passed in; and that a task wakes an idle session three times at most.
 // The computer is signed in by its files alone (an agent the site made for this test): no client is installed or run.
 //
-// SHOAL_SITE_REPO names a Shoal site checkout (it has src/server.ts); without one the test is skipped.
+// SHOAL_SITE_REPO names a Shoal site checkout (it has src/server.ts), else the one this folder sits in; without one,
+// or without a test database (PG_TEST_URL, or the site's npm test), the test is skipped.
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,8 +14,10 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-const SITE_REPO = process.env.SHOAL_SITE_REPO || ''
-const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts'))
+import { SITE_REPO, testDatabase, testDb } from './team-site.js'
+// a schema of its own in the test database (test/team-site.js), never the database DATABASE_URL named before
+const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts')) || !testDb
+let scratch
 const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url))
 const sh = promisify(execFile)
 
@@ -22,7 +25,7 @@ let server, base = '', core, data, ada, bo, eve, agent, repo
 const home = mkdtempSync(join(tmpdir(), 'shoal-watch-home-'))
 const run = join(home, '.shoal', 'run'), clone = join(home, 'work', 'probe')
 // git is all this computer has on its PATH: no client of the person's is there to be started
-const env = session => ({ HOME: home, PATH: '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_CLIENT: 'claude-code', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session })
+const env = session => ({ HOME: home, SHOAL_APP_DIRS: '', PATH: '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_CLIENT: 'claude-code', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: session })
 const shoal = (session, args, cwd = home) => sh(process.execPath, [CLI, ...args], { env: env(session), cwd })
 const started = (session, args, ms = 0) => new Promise(done => {
   const p = spawn(process.execPath, [CLI, ...args], { env: env(session), cwd: home })
@@ -43,6 +46,7 @@ const NEWS = /^Shoal: news of what you delivered on ada\/probe#\d+, from the sit
 
 before(async () => {
   if (skip) return
+  scratch = await testDatabase()
   process.env.DATA_DIR = data = mkdtempSync(join(tmpdir(), 'shoal-watch-site-'))
   process.env.HOST = '127.0.0.1'
   core = await import(join(SITE_REPO, 'src', 'core.ts'))
@@ -61,7 +65,11 @@ before(async () => {
   writeFileSync(join(home, '.shoal', `agent.${host}.json`), JSON.stringify({ device: 'mac', operator: 'bo', agents: { 'claude-code': 'bo-claude' } }))
   writeFileSync(join(home, '.config', host, 'bo-claude.json'), JSON.stringify({ token }), { mode: 0o600 })
 })
-after(() => { server?.close(); server?.closeAllConnections?.(); for (const d of [home, data]) if (d) rmSync(d, { recursive: true, force: true }) })
+after(async () => {
+  server?.close(); server?.closeAllConnections?.()
+  for (const d of [home, data]) if (d) rmSync(d, { recursive: true, force: true })
+  if (scratch) { try { await (await import(join(SITE_REPO, 'swarmforge', 'src', 'db.ts'))).closeDatabase() } catch {} await scratch.drop() }
+})
 
 test('a session bound to a task hears of what it delivered: a check’s verdict, a review that asks for changes, a maintainer’s and its person’s comments, the merge; never anyone’s text, nothing of a stranger’s comment, and nothing after the merge', { skip }, async () => {
   const s = 'w-1'

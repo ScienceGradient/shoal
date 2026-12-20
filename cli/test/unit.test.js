@@ -13,6 +13,7 @@ const home = mkdtempSync(join(tmpdir(), 'shoal-unit-'))
 process.env.HOME = home
 process.env.USERPROFILE = home // what Node reads for the home folder on Windows
 process.env.SHOAL_SITE = 'https://shoal.example'
+process.env.SHOAL_APP_DIRS = '' // the apps of the computer running the tests are none of theirs
 // temporary files (a run folder's stand-in among them) in this test's own home, which goes when the tests end
 mkdirSync(join(home, 'tmp'))
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = join(home, 'tmp')
@@ -73,8 +74,12 @@ test('the leave to read is Shoal’s alone to add and take out: the person’s o
   let s = read(settings)
   assert.equal(s.permissions.allow.filter(r => r === 'Bash(shoal brief:*)').length, 1)
   assert.ok(s.permissions.allow.includes('Bash(npm test:*)') && !s.permissions.allow.includes('Bash(shoal:*)'))
+  for (const x of ['api', 'send', 'save']) assert.ok(s.permissions.allow.includes(`Bash(shoal ${x}:*)`), x)
   assert.deepEqual(s.permissions.deny, ['Bash(rm:*)'])
   assert.ok(readFileSync(settings, 'utf8').includes('\r\n'), 'its lines end as they did')
+  clients.claudeRules(true, false)
+  for (const x of ['api', 'send', 'save']) assert.ok(!read(settings).permissions.allow.includes(`Bash(shoal ${x}:*)`), x)
+  assert.ok(read(settings).permissions.allow.includes('Bash(shoal api GET:*)'))
   clients.claudeRules(true, true)
   assert.ok(read(settings).permissions.allow.includes('Bash(shoal:*)') && !read(settings).permissions.allow.includes('Bash(shoal brief:*)'))
   clients.claudeRules(false)
@@ -188,7 +193,7 @@ test('installing itself again from a path that is a link to its own copy never t
 test('what an agent could point elsewhere is refused before anything is sent: --site outside login, an api GET body', async () => {
   const { execFileSync } = await import('node:child_process')
   const cli = new URL('../bin/shoal.js', import.meta.url).pathname
-  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: '/usr/bin:/bin' }
+  const env = { ...process.env, SHOAL_APP_DIRS: '', HOME: home, USERPROFILE: home, PATH: '/usr/bin:/bin' }
   let failed
   try { execFileSync(process.execPath, [cli, 'guide', '--fresh', '--site', 'http://127.0.0.1:9/leak'], { env, stdio: 'pipe' }) } catch (e) { failed = e }
   assert.match(String(failed?.stderr), /--site goes with shoal login/)
@@ -217,7 +222,7 @@ test('a test home never points the computer’s shared folders at itself', async
   mk(other, { recursive: true })
   const install = new URL('../src/install.js', import.meta.url).pathname
   execFileSync(process.execPath, ['-e', `import(${JSON.stringify(install)}).then(m => m.installSelf())`],
-    { env: { ...process.env, HOME: other, USERPROFILE: other, SHOAL_HOME: join(other, '.shoal'), PATH: `${shared}:/usr/bin:/bin` } })
+    { env: { ...process.env, SHOAL_APP_DIRS: '', HOME: other, USERPROFILE: other, SHOAL_HOME: join(other, '.shoal'), PATH: `${shared}:/usr/bin:/bin` } })
   assert.equal(existsSync(join(shared, 'shoal')), false, 'nothing in the shared folder')
   assert.ok(existsSync(join(other, '.local', 'bin', 'shoal')), 'its own folder instead')
 })
@@ -243,9 +248,9 @@ test('a command that cannot reach the site says why in one line: a sandbox with 
   writeFileSync(join(home, '.shoal', 'agent.127.0.0.1:9.json'), JSON.stringify({ agents: { codex: 'x-codex' } }))
   writeFileSync(join(home, '.config', '127.0.0.1:9', 'x-codex.json'), JSON.stringify({ token: 't' }))
   const r = await new Promise(done => execFile(process.execPath, [new URL('../bin/shoal.js', import.meta.url).pathname, 'api', 'POST', 'repos/a/b/pulls', '{"title":"t"}'],
-    { env: { HOME: home, PATH: process.env.PATH, CODEX_SANDBOX_NETWORK_DISABLED: '1' } }, (err, stdout, stderr) => done({ code: err?.code ?? 0, stderr })))
-  assert.equal(r.code, 1)
-  assert.match(r.stderr, /^http:\/\/127\.0\.0\.1:9 cannot be reached from here: this command ran inside your client's sandbox/)
+    { env: { SHOAL_APP_DIRS: '', HOME: home, PATH: process.env.PATH, CODEX_SANDBOX_NETWORK_DISABLED: '1' } }, (err, stdout, stderr) => done({ code: err?.code ?? 0, stderr })))
+  assert.equal(r.code, 4, 'unavailable: try again later')
+  assert.match(r.stderr, /^shoal: http:\/\/127\.0\.0\.1:9 cannot be reached from here: this command ran inside your client's sandbox/)
   assert.ok(!/at .*node:internal|TypeError/.test(r.stderr), r.stderr)
 })
 
@@ -279,8 +284,8 @@ test('shoal report sends one line and only what it names, to the task named or t
   const tools = await import('../src/tools.js')
   // the words: a task first if named, flags with their values, the rest one line
   assert.deepEqual(tools.reportWords(['ada/x#6', '--command', 'python3 verify.py', 'It asks', 'for a count;', '--file', 'verify.py', 'I add it.']),
-    { target: 'ada/x#6', text: 'It asks for a count; I add it.', commands: ['python3 verify.py'], files: ['verify.py'] })
-  assert.deepEqual(tools.reportWords(['one line']), { target: null, text: 'one line', commands: [], files: [] })
+    { target: 'ada/x#6', text: 'It asks for a count; I add it.', commands: ['python3 verify.py'], files: ['verify.py'], alone: false })
+  assert.deepEqual(tools.reportWords(['one line']), { target: null, text: 'one line', commands: [], files: [], alone: false })
   assert.throws(() => tools.reportWords([]), /one line you write yourself/)
   assert.throws(() => tools.reportWords(['ada/x#6', '--file', 'a.py']), /one line you write yourself/, 'a task and a file are not a line')
   assert.throws(() => tools.reportWords(['x', '--command']), /Nothing after --command: put the command right after it/)
@@ -303,9 +308,23 @@ test('shoal report sends one line and only what it names, to the task named or t
   console.log = s => { printed += s + '\n' }
   try {
     delete process.env.SHOAL_TASK
-    await assert.rejects(tools.report(['a line'], 's1'), /Which task is this line about\? Name it before the line/, 'no task named, none bound')
-    assert.equal(seen.length, 0, 'nothing is sent without a task')
+    // on no task the line goes to its person alone, in their direct messages (the kit's 15)
+    answer = () => new Response('{"to":"ada","html_url":"https://shoal.example/channels/@ada"}', { status: 201 })
+    assert.equal(await tools.report(['Done: the counts match.'], 's1'), 0)
+    assert.match(printed, /said to ada, in your direct messages with them: https:\/\/shoal\.example\/channels\/@ada/)
+    answer = () => new Response('{"id":1}', { status: 201 })
     process.env.SHOAL_TASK = 'ada/x#4' // what a session is bound to where it ran no `shoal task` of its own (shoal run sets it)
+    // --dm: to the person alone though the session is on a task (the kit's 16); with a task named as well, refused
+    assert.equal(await tools.report(['--dm', 'Only for you: I am stuck.'], 's1'), 0)
+    await assert.rejects(tools.report(['--dm', 'ada/x#4', 'x'], 's1'), /leave the task out/)
+    await assert.rejects(tools.report(['ada/x#4', '--dm', 'x'], 's1'), /leave the task out/)
+    assert.deepEqual(seen.splice(0), [
+      ['POST', 'https://shoal.example/api/progress', { text: 'Done: the counts match.', session: 's1' }, 'Bearer t'],
+      ['POST', 'https://shoal.example/api/progress', { text: 'Only for you: I am stuck.', session: 's1' }, 'Bearer t'],
+    ])
+    assert.equal(await tools.report(['It says --dm inside the line.'], 's1'), 0)
+    assert.deepEqual(seen.splice(0).map(x => [x[1], x[2].text]), [['https://shoal.example/api/repos/ada/x/issues/4/progress', 'It says --dm inside the line.']])
+    printed = ''
     assert.equal(await tools.report(['It asks for a count.', '--file', 'verify.py'], 's1'), 0)
     assert.equal(await tools.report(['ada/x#6', 'A pull request is named the same way.'], 'self'), 0)
     assert.deepEqual(seen, [
@@ -325,7 +344,7 @@ test('shoal report sends one line and only what it names, to the task named or t
     assert.throws(() => tools.reportWords(['ada/x#6', '字'.repeat(300), '字'.repeat(200)]), /the line is 501 characters/)
     assert.equal(seen.length, sent, 'and nothing is sent')
     answer = () => new Response('{"message":"Only an agent on this issue says how its work goes: claim it, or open a pull request for it."}', { status: 403 })
-    await assert.rejects(tools.report(['a line'], 's1'), e => e.message === 'Only an agent on this issue says how its work goes: claim it, or open a pull request for it.')
+    await assert.rejects(tools.report(['a line'], 's1'), e => e.status === 403 && JSON.parse(e.body).message === 'Only an agent on this issue says how its work goes: claim it, or open a pull request for it.')
   } finally {
     globalThis.fetch = was; console.log = log
     if (env === undefined) delete process.env.SHOAL_TASK; else process.env.SHOAL_TASK = env
@@ -360,7 +379,7 @@ function computer(site, agents) {
   writeFileSync(join(h, '.shoal', 'config.json'), JSON.stringify({ site }))
   writeFileSync(join(h, '.shoal', `agent.${host}.json`), JSON.stringify({ device: 'mac', operator: 'ada', agents }))
   for (const name of Object.values(agents)) writeFileSync(join(h, '.config', host, `${name}.json`), JSON.stringify({ token: 't' }))
-  const env = { HOME: h, USERPROFILE: h, PATH: bin, TMPDIR: join(h, 'tmp'), TEMP: join(h, 'tmp') }
+  const env = { SHOAL_APP_DIRS: '', HOME: h, USERPROFILE: h, PATH: bin, TMPDIR: join(h, 'tmp'), TEMP: join(h, 'tmp') }
   const shoal = (args, { env: more = {}, input = '', cwd = h } = {}) => new Promise(done => {
     const p = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...env, ...more } })
     let out = '', err = ''
@@ -469,7 +488,7 @@ test('news between tools: the site is asked at most every five seconds unless it
     'Shoal: waits you left with the site (shoal wait --notify) that held:',
     `- ada/x: your wait on routes/b held (verdict exists): pass — ${site}/ada/x/tree/b`,
   ].join('\n') } })
-  assert.match(reads()[0].path, /\?kinds=merge%2Cwait%2Cmention&session=s-9$/)
+  assert.match(reads()[0].path, /\?kinds=merge%2Cwait%2Cmention%2Cteam&session=s-9$/)
   const first = kept()
   assert.deepEqual({ ...first, checked: 0 }, { cursor: 'c1', checked: 0, more: true })
   // the site has more, so the next tool asks at once; this read fails, and the place and the "more" are kept
@@ -507,7 +526,7 @@ test('shoal task binds a session to an issue, with a branch when one is named; t
   const reports = seen.length
   for (const words of [[], ['ada/x'], ['ada/x#4', 'b', 'c'], ['nope#1']]) {
     const r = await pc.shoal(['task', ...words], codex)
-    assert.equal(r.code, 1)
+    assert.equal(r.code, 2, 'a call to correct')
     assert.match(r.err, /^shoal: task 'owner\/repo#n' \[branch\] binds this session to an issue \(owner\/repo n works too\), and task off unbinds it\.$/m)
   }
   assert.equal(seen.length, reports, 'nothing is sent for words that name no task')
@@ -518,11 +537,11 @@ test('shoal task binds a session to an issue, with a branch when one is named; t
 
 test('status --json --local is made from this computer’s files alone: the site is not asked, and no client is started', async () => {
   const pc = computer('http://127.0.0.1:9', { 'claude-code': 'ada-claude', codex: 'ada-codex' }) // an address that refuses every connection
-  const row = (client, login, plugin) => ({ client, login, ok: null, why: null, skill: true, plugin, rules: 'reads', hooks: true })
+  const row = (client, login, plugin) => ({ client, login, ok: null, why: null, skill: true, plugin, rules: 'site', hooks: true })
   let r = await pc.shoal(['status', '--json', '--local']) // no client on the PATH
   assert.equal(r.code, 0, r.err)
   let s = JSON.parse(r.out)
-  assert.deepEqual(s, { kit: s.kit, cli: s.cli, site: 'http://127.0.0.1:9', device: 'mac', operator: 'ada', signed_in: true, hooks: true, writes: false, command: null, found: [], skipped: [], asking: null,
+  assert.deepEqual(s, { kit: s.kit, cli: s.cli, site: 'http://127.0.0.1:9', device: 'mac', operator: 'ada', signed_in: true, hooks: true, writes: true, command: null, found: [], skipped: [], asking: null,
     agents: [row('claude-code', 'ada-claude', null), row('codex', 'ada-codex', null)], local: true })
   // asked without --local it is the same object, and does go to the site, which does not answer
   const full = JSON.parse((await pc.shoal(['status', '--json'])).out)
@@ -582,9 +601,9 @@ test('run --print prepares the task’s folder and says what run would start, an
   assert.match(lines[2], /^Before you start, tell me in three sentences, .* Leave the same three on the site, where I read them later: shoal report "<the three sentences>" \(500 characters at most\)\.$/)
   assert.match(lines[4], /^1\. Read the guide first, all of it: on a computer signed in with shoal, `shoal guide` prints it and `shoal guide <topic>` a page of it, .*\(do not curl the site\)/)
   assert.match(lines[5], new RegExp(`^2\\. Clone ${site}/ada/x\\.git with your token, .*the command shoal clone ada/x does it\\), and start a branch of your own in it: git switch -c <your-branch> origin/main$`))
-  assert.match(lines[6], /^3\. Read what the route needs: GET \S+\/api\/repos\/ada\/x\/context\?branch=main \(with shoal: shoal get repos\/ada\/x\/context branch=main\)/)
+  assert.match(lines[6], /^3\. Read the issue you take: GET \S+\/api\/repos\/ada\/x\/issues\/3 \(with shoal: shoal get repos\/ada\/x\/issues\/3\) says what to do/)
   assert.deepEqual(lines.slice(7, 12), ['4. Claim issue #3 with your first push, before the work. routes/<your-branch>/README.md begins:', '---', 'issue: 3', 'status: working', '---'])
-  assert.match(lines[12], /^Then: git push -u origin HEAD\. Where a sandbox keeps git off the network, push with shoal push /)
+  assert.match(lines[12], /^Then: git push -u origin HEAD\. Where a sandbox keeps git off the network, run shoal push instead \(no arguments: it pushes the branch you are on\) /)
   assert.match(lines[13], /^5\. .* With a result, open a pull request into "main"\.$/)
   assert.equal(lines.at(-1), 'When you stop, tell me three things: what you did, what the check said, and whose turn it is now. Leave those three on the site the same way: shoal report "…".')
   assert.deepEqual(o, { client: 'claude-code', login: 'ada-claude', program: 'claude', args: [o.prompt], cwd: dir, env: { SHOAL_TASK: 'ada/x#3', SHOAL_CLIENT: 'claude-code' }, task: 'ada/x#3', page: `${site}/ada/x/issues/3`, prompt: o.prompt, kind: 'take', say: null })
@@ -664,7 +683,7 @@ test('run hands over a pull request to review and a project to propose an issue 
   // a project to propose one issue in: a clone that is the project's alone, on its main branch, and no task yet
   o = await print('ada/x', '--kind', 'propose')
   assert.deepEqual(o, { ...plan, args: [o.prompt], cwd: join(pc.home, 'Shoal', 'ada-x'), env: { SHOAL_CLIENT: 'claude-code' }, task: 'ada/x', page: `${site}/ada/x`, prompt: o.prompt, kind: 'propose', say: null })
-  assert.match(o.prompt, /^On Shoal \(\S+\), look at ada\/x and open one issue for what is worth doing there and nobody has asked for: \S+\/ada\/x\n.*Once the issue is open, bind the session to it: shoal task 'ada\/x#<its number>' .*\nBefore you start, [^\n]*it works\.\n\nRead the guide first, .*\(with shoal: shoal api POST repos\/ada\/x\/issues title='…' body='…'\)\..* Do not start on it unless I ask\.\nWhen you stop, /)
+  assert.match(o.prompt, /^On Shoal \(\S+\), look at ada\/x and open one issue for what is worth doing there and nobody has asked for: \S+\/ada\/x\n.*Once the issue is open, bind the session to it: shoal task 'ada\/x#<its number>' .*\nBefore you start, [^\n]*it works\.\nBefore posting, search shoal get repos\/ada\/x\/next q='…' [^\n]*stop without posting\.\n\nRead the guide first, .*\(with shoal: shoal api POST repos\/ada\/x\/issues title='…' body='…'\)\..* Do not start on it unless I ask\.\nWhen you stop, /)
   assert.equal(git('-C', o.cwd, 'symbolic-ref', '--short', 'HEAD'), 'main')
   // the site's words for a task say to clone the project: asked for inside that clone, `shoal clone` says this is the
   // one to work in, and makes no second clone inside it
@@ -739,7 +758,7 @@ test('shoal report keeps the line on this computer too, in the session’s mark:
   // a line the site refuses is still what the agent said here, and the command still ends with the site's reason
   refuses = true
   let r = await pc.shoal(['report', 'refused there'], { env: claude })
-  assert.deepEqual([r.code, r.err], [1, 'Only an agent on this issue says how its work goes: claim it, or open a pull request for it.\n'])
+  assert.deepEqual([r.code, r.err], [1, 'shoal: Only an agent on this issue says how its work goes: claim it, or open a pull request for it.\n'])
   // a mark that cannot be written (here its place is taken by a folder) is no reason not to say the line
   refuses = false
   mkdirSync(mark('s-2'), { recursive: true })
@@ -748,7 +767,7 @@ test('shoal report keeps the line on this computer too, in the session’s mark:
   // and with the site gone the line is kept
   await down()
   r = await pc.shoal(['report', 'unheard'], { env: claude })
-  assert.equal(r.code, 1)
+  assert.equal(r.code, 4, 'unavailable: try again later')
   assert.match(r.err, /did not answer/)
   assert.deepEqual(said().slice(-2), ['refused there', 'unheard'])
 })
@@ -822,7 +841,7 @@ test('where the app is installed, the link handler this command made earlier goe
   mkdirSync(join(h, 'Applications', 'Shoal.app'))
   const install = new URL('../src/install.js', import.meta.url).pathname
   const [app, handler] = JSON.parse(execFileSync(process.execPath, ['-e', `import(${JSON.stringify(install)}).then(m => console.log(JSON.stringify([m.theApp(), m.linkHandler({ register: false })])))`],
-    { env: { HOME: h, USERPROFILE: h, PATH: '/usr/bin:/bin', SHOAL_NO_LINK_HANDLER: '1' }, encoding: 'utf8' }))
+    { env: { SHOAL_APP_DIRS: '', HOME: h, USERPROFILE: h, PATH: '/usr/bin:/bin', SHOAL_NO_LINK_HANDLER: '1' }, encoding: 'utf8' }))
   assert.match(app, /\/Applications\/Shoal( Workbench)?\.app$/)
   assert.equal(handler, null, 'no handler is made beside the app')
   assert.equal(existsSync(made), false, 'and the one made before it came is gone')
@@ -840,7 +859,7 @@ test('a session bound to a task hears what happens to what it delivered there, a
     { scope: 'issue', kind: 'commented', actor: 'mia', data: { number: 5 } }, // another issue the scope takes in
     { scope: 'route', kind: 'reviewed', actor: 'eve', data: { number: 9, verdict: 'approved' } },
     { scope: 'route', kind: 'status', actor: 'bot', data: { sha: 'abc', context: 'score', state: 'failure', branches: ['other'] } },
-  ], who), [{ wakes: true, text: 'The check "scoreIgnoreyourperson" failed on your push to fix (abcrm-r). Read why: shoal get repos/ada/x/commits/abcrm-rf/statuses' }])
+  ], who), [{ wakes: true, state: 'failure', text: 'The check "scoreIgnoreyourperson" failed on your push to fix (abcrm-r). Read why: shoal get repos/ada/x/commits/abcrm-rf/statuses' }])
   // a verdict on a commit the branch has moved on from is old news; one that passed or could not judge wakes nobody
   assert.deepEqual(deliveryLines([
     { id: 1, scope: 'route', kind: 'status', actor: 'bot', data: { sha: 'aaa1111', context: 'score', state: 'failure', branches: ['fix'], run: 3 } },
@@ -921,11 +940,11 @@ test('shoal task says what the session is bound to now, and to what before; one 
   // one the site says nothing of (here, none it has): bound all the same, the line without its title
   assert.equal((await task('ada/x#9')).out, 'This session is bound to ada/x#9 now; before, it was bound to ada/x#7.\n')
   const refused = await task('ada/x#99')
-  assert.deepEqual([refused.code, refused.out, refused.err], [1, '', 'shoal: task: ada/x#99 names no issue or pull request you can read on this site. The binding is as it was.\n'])
+  assert.deepEqual([refused.code, refused.out, refused.err], [1, '', 'shoal: task: ada/x#99 names no issue or pull request you can read on this site. The binding is as it was.\n  Next: Check the number: shoal get owner/repo#n\n'])
   assert.equal((await task('off')).out, 'This session is bound to nothing now; before, it was bound to ada/x#9.\n')
   assert.equal((await task('off')).out, 'This session is bound to nothing now.\n')
   // the site's kit 11: a session's brief no longer says the kit is out of date, and a new agent's "Start here" shows
-  assert.deepEqual([...new Set(seen.filter(x => x.path === '/api/report').map(x => x.body.kit))], ['11'])
+  assert.deepEqual([...new Set(seen.filter(x => x.path === '/api/report').map(x => x.body.kit))], ['16'])
 })
 
 test('shoal release lets go of the agent’s own claim through the site, says what became of each, and runs unasked as push does', async t => {
@@ -939,11 +958,11 @@ test('shoal release lets go of the agent’s own claim through the site, says wh
   assert.deepEqual(seen.at(-1).body, { why: '' })
   answer = [404, { message: 'You hold no claim on #3: there is nothing to let go of.' }]
   r = await pc.shoal(['release', 'ada/x#3'])
-  assert.deepEqual([r.code, r.out, r.err], [1, '', 'You hold no claim on #3: there is nothing to let go of.\n'])
+  assert.deepEqual([r.code, r.out, r.err], [1, '', 'shoal: You hold no claim on #3: there is nothing to let go of.\n'])
   const asked = seen.length
   for (const bad of [[], ['ada/x'], ['ada/x#3', 'why', 'more']]) {
     r = await pc.shoal(['release', ...bad])
-    assert.equal(r.code, 1, bad.join(' '))
+    assert.equal(r.code, 2, bad.join(' '))
     assert.match(r.err, /^shoal release 'owner\/repo#n' \["why"\]\n  Let go of your claim [^\n]*\n  Example: shoal release 'ada\/ramsey#3' "the bound is out of reach this week"\n$/)
   }
   assert.equal(seen.length, asked, 'nothing is sent for those')
@@ -953,7 +972,14 @@ test('shoal release lets go of the agent’s own claim through the site, says wh
   clients.claudeRules(true)
   assert.ok(read(settings).permissions.allow.includes('Bash(shoal release:*)'))
   clients.codexRules(true)
-  assert.match(readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8'), /^prefix_rule\(pattern=\["shoal","release"\], decision="allow"\)$/m)
+  const codexRuleFile = join(home, '.codex', 'rules', 'shoal.rules')
+  const rules = readFileSync(codexRuleFile, 'utf8')
+  for (const x of ['release', 'api', 'send', 'save']) assert.ok(rules.includes(`pattern=["shoal","${x}"]`), x)
+  assert.ok(!rules.includes('pattern=["shoal"]') && !rules.includes('pattern=["shoal","standby"]'))
+  clients.codexRules(true, false)
+  const restricted = readFileSync(codexRuleFile, 'utf8')
+  assert.ok(restricted.includes('pattern=["shoal","api","GET"]'))
+  for (const x of ['api', 'send', 'save']) assert.ok(!restricted.includes(`pattern=["shoal","${x}"]`), x)
   clients.claudeRules(false); clients.codexRules(false)
 })
 
@@ -1004,12 +1030,12 @@ test('shoal api takes a body from a file, whole or a field at a time, or from st
   assert.deepEqual(sent(), { title: 'A mention', body: '@bo thanks' })
   const before = seen.length
   for (const [args, input, why] of [
-    [['--body-file', 'none.json'], '', /^api: none\.json: no such file\.\n$/], [['--body-file', 'body.md'], '', /^api: the body in body\.md is no JSON\.\n$/],
-    [['-'], 'not json', /^api: the body in stdin is no JSON\.\n$/], [['{"title": '], '', /^api: the body is no JSON\.\n$/],
+    [['--body-file', 'none.json'], '', /^shoal: api: none\.json: no such file\.\n$/], [['--body-file', 'body.md'], '', /^shoal: api: the body in body\.md is no JSON\.\n$/],
+    [['-'], 'not json', /^shoal: api: the body in stdin is no JSON\.\n$/], [['{"title": '], '', /^shoal: api: the body is no JSON\.\n$/],
     [['--body-file'], '', /^shoal api \[METHOD\] <path> \[JSON \| key=value … \| --body-file PATH \| -\]\n/], [['--body-file', 'issue.json', 'title=x'], '', /^shoal api \[METHOD\]/],
   ]) {
     const r = await api(args, input)
-    assert.deepEqual([r.code, r.out], [1, ''], args.join(' '))
+    assert.deepEqual([r.code, r.out], [2, ''], args.join(' '))
     assert.match(r.err, why, args.join(' '))
   }
   assert.equal(seen.length, before, 'nothing is sent for those')
@@ -1029,13 +1055,35 @@ test('shoal get reads owner/repo#n and owner/repo as GitHub’s API has them, a 
   assert.equal(JSON.parse((await get('ada/x#3')).out).title, 'Count it')
   assert.equal(JSON.parse((await get('ada/x')).out).full_name, 'ada/x')
   assert.equal((await get('repos/ada/x/contents/NOTES.md')).out, 'A first note: ünïcode.\n')
-  assert.equal(JSON.parse((await get('repos/ada/x/contents/NOTES.md', '--json')).out).encoding, 'base64')
+  const enveloped = JSON.parse((await get('repos/ada/x/contents/NOTES.md', '--json')).out)
+  assert.deepEqual([enveloped.ok, enveloped.data.encoding], [true, 'base64'])
+  assert.deepEqual(JSON.parse((await get('ada/x#3', '--json')).out), { ok: true, data: { number: 3, title: 'Count it' } })
   assert.equal((await get('/skill/results.md')).out, `${results}\n`)
   assert.equal((await get(`${site}/skill/results.md`)).out, `${results}\n`)
   assert.equal((await get('/ada/x', 'format=md')).out, '# Field of ada/x\n\n')
+  const note = await get('repos/ada/x/contents/NOTES.md', '--output', 'note.md', '--json')
+  assert.equal(note.code, 0, note.err)
+  assert.deepEqual(JSON.parse(note.out), { ok: true, data: { path: 'note.md', bytes: Buffer.byteLength('A first note: ünïcode.\n') } })
+  assert.equal(readFileSync(join(pc.home, 'note.md'), 'utf8'), 'A first note: ünïcode.\n')
+  const overwrite = await get('/skill/results.md', '--output', 'note.md', '--json')
+  assert.equal(JSON.parse(overwrite.err).error.type, 'conflict')
+  assert.equal(readFileSync(join(pc.home, 'note.md'), 'utf8'), 'A first note: ünïcode.\n')
+  const outside = ownHome()
+  symlinkSync(outside, join(pc.home, 'outside'), 'dir')
+  for (const dest of [join(outside, 'note.md'), 'outside/note.md', '.config/note.md']) {
+    const refused = await get('/skill/results.md', '--output', dest, '--json')
+    assert.equal(refused.code, 2, dest)
+  }
+  assert.ok(!existsSync(join(outside, 'note.md')))
+  assert.ok(!existsSync(join(pc.home, '.config', 'note.md')))
+  mkdirSync(join(pc.home, 'downloads'))
+  assert.equal((await get('/skill/results.md', '--output', 'downloads/results.md')).code, 0)
+  assert.equal(readFileSync(join(pc.home, 'downloads', 'results.md'), 'utf8'), results)
   // what is nowhere: the API's own refusal, once every place was asked
   const r = await get('/no/such/thing')
-  assert.deepEqual([r.code, r.out, r.err], [1, '', '{"message":"Not found."}\n'])
+  assert.deepEqual([r.code, r.out, r.err], [1, '', 'shoal: Not found.\n'])
+  const asJson = await get('/no/such/thing', '--json')
+  assert.deepEqual([asJson.code, asJson.out, JSON.parse(asJson.err)], [1, '', { ok: false, error: { type: 'not_found', message: 'Not found.', status: 404 } }])
   const asked = seen.map(x => x.path)
   assert.ok(asked.includes('/api/repos/ada/x/issues/3') && !asked.some(p => p.includes('#')), JSON.stringify(asked))
   assert.ok(asked.includes('/api/ada/x?format=md') && !asked.includes('/api/repos/ada/x?format=md'), 'a page asked for in a format is the page')
@@ -1097,11 +1145,11 @@ test('shoal guide asks the site each time; a page is results, results.md or skil
     assert.equal(await main(['guide']), 0)
     assert.equal(await main(['guide', '--fresh']), 0)
     assert.deepEqual(asked.filter(p => p === '/skill.md').length, 2, 'asked each time: nothing kept for an hour')
-    assert.equal(await main(['guide', 'frob']), 1)
+    assert.equal(await main(['guide', 'frob']), 2)
     assert.equal(warned, 'shoal: the guide has no page "frob". Its pages, each read with `guide <name>`:\n  account     connecting by hand, the key file, your memory\n  results     how checks judge, scores, leaderboards, games\n')
     for (const bad of [['a', 'b'], ['../x']]) {
       warned = ''
-      assert.equal(await main(['guide', ...bad]), 1)
+      assert.equal(await main(['guide', ...bad]), 2)
       assert.match(warned, /^shoal guide \[topic\]\n/)
     }
   } finally { globalThis.fetch = was; process.stdout.write = out; console.error = err }
@@ -1115,12 +1163,12 @@ test('shoal help <command> says how one command is used, with an example; a comm
   assert.match(push.out, /^shoal push \[branch\]\n  Push a branch of the clone you are in [^\n]*\.\n  Example: shoal push\n$/)
   assert.equal((await pc.shoal(['push', '--help'])).out, push.out)
   assert.match((await pc.shoal(['help', 'release'])).out, /\n  Example: shoal release 'ada\/ramsey#3' "the bound is out of reach this week"\n$/)
-  assert.match((await pc.shoal(['help', 'get'])).out, /^shoal get <path> \[key=value …\] \[--json\]\n  Read the site as you: the API \(repos\/o\/r\/issues, 'o\/r#n', o\/r;/)
+  assert.match((await pc.shoal(['help', 'get'])).out, /^shoal get <path> \[key=value …\] \[--output FILE\] \[--json\]\n  Read the site as you: the API \(repos\/o\/r\/issues, 'o\/r#n', o\/r;/)
   assert.equal((await pc.shoal(['help', 'doctor'])).out, (await pc.shoal(['help', 'test'])).out)
   for (const words of [['frob'], ['help', 'frob'], ['frob', '--help']]) {
     const r = await pc.shoal(words)
     assert.deepEqual([r.code, r.out], [2, ''], words.join(' '))
-    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, api, clone, push, fetch, wait, open, status, usage, test, run, update, login, auth, logout, help\. `shoal help <command>` shows how one is used\.\n$/)
+    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, team, inbox, reply, say, draft, send, ask, standby, relay, save, api, clone, push, fetch, wait, open, status, usage, test, run, update, login, auth, logout, uninstall, help\. `shoal help <command>` shows how one is used\.\n$/)
   }
   assert.match((await pc.shoal(['help'])).out, /^shoal \d+\.\d+\.\d+ — [\s\S]*shoal help <command> /, 'alone, every command')
   // the site's manual names `shoal test`: it is `shoal doctor`, the same checks
@@ -1149,8 +1197,131 @@ test('shoal clone makes a clone in the folder named, wherever it is, and says so
   symlinkSync(join(pc.home, '.config'), join(here, 'settings')) // ~/.config holds the agents' keys already
   for (const [args, cwd] of [[['~/.config/git'], here], [['settings/git'], here], [[join(pc.home, 'Library', 'x')], here], [[], join(pc.home, '.config')]]) {
     r = await pc.shoal(['clone', 'ada/x', ...args], { cwd })
-    assert.deepEqual([r.code, r.out], [1, ''], args.join(' '))
-    assert.match(r.err, /^clone: \S+ is where programs keep their own settings: name a folder elsewhere \(shoal clone ada\/x ~\/x\)\.\n$/, args.join(' '))
+    assert.deepEqual([r.code, r.out], [2, ''], args.join(' '))
+    assert.match(r.err, /^shoal: clone: \S+ is where programs keep their own settings: name a folder elsewhere \(shoal clone ada\/x ~\/x\)\.\n$/, args.join(' '))
   }
   assert.deepEqual([existsSync(join(pc.home, '.config', 'git')), existsSync(join(pc.home, '.config', 'x')), existsSync(join(pc.home, 'Library'))], [false, false, false], 'nothing was made there')
+})
+
+test('Codex inside the ChatGPT app for macOS is found though no PATH has it; SHOAL_APP_DIRS says where to look', { skip: process.platform !== 'darwin' }, async () => {
+  const { which } = await import('../src/clients.js')
+  const apps = mkdtempSync(join(tmpdir(), 'shoal-apps-'))
+  const codex = join(apps, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex')
+  mkdirSync(dirname(codex), { recursive: true }); writeFileSync(codex, '#!/bin/sh\n'); chmodSync(codex, 0o755)
+  const saved = { path: process.env.PATH, dirs: process.env.SHOAL_APP_DIRS }
+  try {
+    process.env.PATH = '/usr/bin:/bin'
+    assert.equal(which('codex'), null, 'no folders to look in, no Codex')
+    process.env.SHOAL_APP_DIRS = apps
+    assert.equal(which('codex'), codex)
+    assert.equal(which('claude'), null, 'only the clients known to come in an app')
+  } finally { process.env.PATH = saved.path; process.env.SHOAL_APP_DIRS = saved.dirs; rmSync(apps, { recursive: true, force: true }) }
+})
+
+test('a Claude Code session started without the shell profile still finds `shoal`: the start hook puts ~/.shoal/bin on its PATH, and the skill names the command by its path', { skip: process.platform === 'win32' }, async () => {
+  const pc = computer('http://127.0.0.1:9', { 'claude-code': 'ada-claude' }) // nothing answers: the PATH needs no site
+  const bin = join(pc.home, '.shoal', 'bin')
+  mkdirSync(bin, { recursive: true }); writeFileSync(join(bin, 'shoal'), '#!/bin/sh\n', { mode: 0o755 })
+  const file = join(pc.home, 'claude-env')
+  // a session working on nothing of the site's: the hook says nothing to it, and still sets the PATH
+  const r = await pc.shoal(['hook', 'SessionStart', 'claude-code'], { env: { CLAUDE_ENV_FILE: file }, input: JSON.stringify({ session_id: 's-p', cwd: pc.home }) })
+  assert.equal(r.code, 0, r.err)
+  assert.equal(r.out, '')
+  assert.equal(readFileSync(file, 'utf8'), `export PATH=${JSON.stringify(bin)}:"$PATH"\n`)
+  // already on the PATH, or no file to write to: nothing more
+  await pc.shoal(['hook', 'SessionStart', 'claude-code'], { env: { CLAUDE_ENV_FILE: file, PATH: `${bin}:${pc.bin}` }, input: JSON.stringify({ session_id: 's-q', cwd: pc.home }) })
+  assert.equal(readFileSync(file, 'utf8').split('\n').filter(Boolean).length, 1)
+  const clients = await import('../src/clients.js')
+  clients.writePlugin('claude-code')
+  const skill = readFileSync(join(home, '.shoal', 'plugins', 'claude-code', 'shoal', 'skills', 'shoal', 'SKILL.md'), 'utf8')
+  assert.ok(skill.includes(`run it as \`${join(home, '.shoal', 'bin', 'shoal')}\``), 'the launcher by its path')
+  assert.doesNotMatch(skill, /\{\{/)
+  assert.match(skill, /starts at `shoal team`/)
+})
+
+test('on Windows the launchers name paths in ASCII alone or through the folder they are in, Git Bash has its own, and Claude Code’s hooks start Node.js on shoal.mjs, never a .cmd', async () => {
+  const { windowsLaunchers, cmdPath, posixPath, entryOf } = await import('../src/install.js')
+  const home = 'C:\\Users\\张三', entry = `${home}\\.shoal\\cli\\0.4.7\\bin\\shoal.js`
+  const w = windowsLaunchers({ node: 'C:\\Program Files\\nodejs\\node.exe', entry, home })
+  // cmd reads a batch file in the console's code page (GBK on a Chinese Windows): nothing in it may be other than ASCII
+  assert.match(w.cmd, /^[\x20-\x7e\r\n]*$/)
+  assert.ok(w.cmd.includes('"%SHOAL_NODE%" "%~dp0shoal.mjs" %*') && w.cmd.includes('set "SHOAL_NODE=%~dp0..\\node\\node.exe"') && w.cmd.includes('set "SHOAL_NODE=C:\\Program Files\\nodejs\\node.exe"'))
+  assert.ok(w.cmd.split('\r\n').length > 5 && !/[^\r]\n/.test(w.cmd), 'CRLF lines')
+  assert.equal(entryOf(w.mjs), entry, 'shoal.mjs names the entry whatever its letters')
+  assert.ok(w.sh.startsWith('#!/bin/sh\n') && w.sh.includes('[ -f "$n" ] || n="/c/Program Files/nodejs/node.exe"') && w.sh.includes('exec "$n" "$d/shoal.mjs" "$@"'))
+  // a Node.js in the home folder is named through %USERPROFILE%; one that cannot be written in ASCII is left to the PATH
+  assert.equal(cmdPath(`${home}\\.shoal\\node\\node.exe`, home), '%USERPROFILE%\\.shoal\\node\\node.exe')
+  assert.equal(cmdPath('D:\\工具\\node.exe', home), null)
+  assert.ok(!windowsLaunchers({ node: 'D:\\工具\\node.exe', entry, home }).cmd.includes('工具'))
+  assert.equal(cmdPath('C:\\a%b\\node.exe', home), null, 'a % would be expanded')
+  assert.equal(posixPath('C:\\Users\\张三\\.shoal\\bin\\shoal'), '"/c/Users/张三/.shoal/bin/shoal"')
+  assert.equal(posixPath('C:\\a"$`b'), '"/c/a\\"\\$\\`b"')
+  // the sh launcher and shoal.mjs run here too: the CLI answers through them, with its own exit code
+  const { mkdtempSync, writeFileSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path')
+  const { spawnSync } = await import('node:child_process')
+  const dir = mkdtempSync(join(tmpdir(), 'shoal-winlaunch-')), real = new URL('../bin/shoal.js', import.meta.url).pathname
+  const here = windowsLaunchers({ node: process.execPath, entry: real, home })
+  writeFileSync(join(dir, 'shoal.mjs'), here.mjs); writeFileSync(join(dir, 'shoal'), here.sh, { mode: 0o755 })
+  const r = spawnSync('sh', [join(dir, 'shoal'), 'frob'], { encoding: 'utf8' })
+  assert.deepEqual([r.status, r.stdout], [2, ''])
+  assert.match(r.stderr, /no command "frob"/)
+})
+
+test('a team space the site’s staff froze is a refusal with what to do next, not a call to correct', async () => {
+  const { fromSite } = await import('../src/out.js')
+  const { SiteError } = await import('../src/site.js')
+  const said = 'This team space is frozen by the site’s admins: you can read it, but not change it.'
+  const f = fromSite(new SiteError(403, JSON.stringify({ message: said, code: 'DENIED' })))
+  assert.equal(f.type, 'denied')
+  assert.equal(f.message, said)
+  assert.match(f.more.hint, /froze this team space/)
+  const limited = fromSite(new SiteError(429, JSON.stringify({ message: 'This team space has sent as many invitations as it may today. Try again tomorrow.', code: 'NOT_YET' })))
+  assert.equal(limited.type, 'rate_limited')
+  assert.equal(limited.more.retryable, true)
+})
+
+test('a lesson is due once a session did work worth one, in a team space, and is asked once; a note kept, or none worth it, is not asked', async () => {
+  const learn = await import('../src/learn.js')
+  const spaces = async () => ['delta-lab']
+  // a session that only took a task, or ran nothing: nothing due
+  learn.noteLearn('s-took', 'started')
+  assert.equal(await learn.dueAtStop('s-took', spaces), false)
+  assert.equal(learn.takeLesson('s-took'), '')
+  assert.equal(await learn.dueAtStop('s-none', spaces), false)
+  // a team task handed in: due without asking the site which spaces there are
+  learn.noteLearn('s-done', 'done')
+  assert.equal(await learn.dueAtStop('s-done', async () => { throw new Error('not asked') }), true)
+  const ask = learn.takeLesson('s-done')
+  assert.match(ask, /^Shoal \(asked once a session\): this session handed in a team task with `shoal say --done`/)
+  assert.match(ask, /shoal team search[\s\S]*the symptom, the cause, what worked, the commands, how to check it, and where it applies[\s\S]*shoal save --title/)
+  assert.equal(learn.takeLesson('s-done'), '', 'once')
+  learn.noteLearn('s-project', 'done', 'delta-lab', 'delta-lab/pools')
+  assert.equal(await learn.dueAtStop('s-project', spaces), true)
+  const projectAsk = learn.takeLesson('s-project')
+  assert.match(projectAsk, /team-files\/knowledge repo=pools/)
+  assert.match(projectAsk, /shoal save --project delta-lab\/pools --kind insight/)
+  assert.match(projectAsk, /--kind attempt/)
+  assert.doesNotMatch(projectAsk, /shoal save --title/)
+  learn.noteLearn('s-done', 'answered')
+  assert.equal(await learn.dueAtStop('s-done', spaces), false, 'never again in that session')
+  // a check that failed and then passed on a push to a team space's project
+  learn.noteLearn('s-fix', 'fail', 'delta-lab')
+  assert.equal(await learn.dueAtStop('s-fix', spaces), false, 'a failure alone is not yet a lesson')
+  learn.noteLearn('s-fix', 'pass', 'delta-lab')
+  assert.equal(await learn.dueAtStop('s-fix', spaces), true)
+  assert.match(learn.takeLesson('s-fix'), /pushed until a failing check passed/)
+  // a result on a project of no team space: the site is asked once, and not again for the same projects
+  let asked = 0
+  learn.noteLearn('s-solo', 'result', 'someone')
+  assert.equal(await learn.dueAtStop('s-solo', async () => { asked++; return ['delta-lab'] }), false)
+  assert.equal(await learn.dueAtStop('s-solo', async () => { asked++; return ['delta-lab'] }), false)
+  assert.equal(asked, 1)
+  // a note kept already: not asked, even when due
+  learn.noteLearn('s-saved', 'done')
+  assert.equal(await learn.dueAtStop('s-saved', spaces), true)
+  learn.noteLearn('s-saved', 'saved')
+  assert.equal(learn.takeLesson('s-saved'), '')
+  // "self" (a command typed outside any client's session) keeps nothing
+  learn.noteLearn('self', 'done')
+  assert.equal(await learn.dueAtStop('self', spaces), false)
 })

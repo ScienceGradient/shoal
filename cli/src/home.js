@@ -8,13 +8,17 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const WINDOWS = process.platform === 'win32'
 export const HOME = homedir()
 export const DIR = process.env.SHOAL_HOME || join(HOME, '.shoal')
 export const RUN = join(DIR, 'run')
-export const KIT = '11' // the protocol this CLI speaks with the site (reports, briefs, asks, a line about the work): the kit's number for it
+export const KIT = '16' // the protocol this CLI speaks with the site (reports, briefs, asks, a line about the work): the kit's number for it
 export const DEFAULT_SITE = 'https://shoal.club'
+/** This CLI's own command, for a process of its own started in the background: never process.argv[1], which is
+ * whatever loaded these files (a test runner would start itself again). */
+export const ENTRY = fileURLToPath(new URL('../bin/shoal.js', import.meta.url))
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 
 /** A file's text, or "" when it can't be read. A UTF-8 mark at the start (Notepad's) is read past. */
@@ -109,12 +113,14 @@ function spare(make = true) {
   } catch { return null }
 }
 /** A session's file (its mark, its binding) as it was written last: in the run folder, or in its stand-in. */
-function runFile(name) {
+export function runFile(name) {
   const there = [join(RUN, name), join(spare(false) || RUN, name)].filter(p => existsSync(p))
   return there.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] || join(RUN, name)
 }
 /** Write a session's file where it can be: in the run folder, else in its stand-in. Never an error: a command run in a
  * sandbox has told the site already, and a hook's work goes on. */
+/** The folders a session's files can be in: the run folder, and its stand-in where there is one. */
+export const runDirs = () => [...new Set([RUN, spare(false)].filter(Boolean))]
 export function keepRun(p, obj) {
   for (const dir of [() => RUN, spare]) {
     try { const d = dir(); if (d) return save(join(d, basename(p)), obj) } catch {}
@@ -122,6 +128,7 @@ export function keepRun(p, obj) {
 }
 export const mark = session => runFile(markName(session) + '.json')
 export const taskMark = session => runFile(markName(session) + '.task')
+export const learnMark = session => runFile(markName(session) + '.learn')
 /** The session a command typed in a client belongs to: the one the client names, else "self". */
 export const own = () => sid(process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID || '') || 'self'
 /** `owner/repo 12` is `owner/repo#12`: a bare # keeps a command in Codex's sandbox (it may be glob syntax). */
