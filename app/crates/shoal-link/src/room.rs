@@ -103,6 +103,22 @@ pub async fn sessions(client: &Client, store: &Store, space: &str, group: u64) -
         .map_err(|e| ended(client, store, e))
 }
 
+/// What in the person's team spaces is for them since message `after` (`GET /api/desktop/attention`): messages that
+/// mention them, a person's to everyone, answers to theirs, in rooms they read. With no `after`, only where to start
+/// from (`latest`). None while the app is not signed in as the person.
+pub async fn attention(client: &Client, store: &Store, after: Option<u64>) -> Result<Option<Value>, String> {
+    if store.read(client.site()).is_none() {
+        return Ok(None);
+    }
+    let me = as_person(client, store)?;
+    let after = after.map(|n| n.to_string());
+    let query: Vec<(&str, &str)> = after.as_deref().map(|a| vec![("after", a)]).unwrap_or_default();
+    me.get_json("/api/desktop/attention", &query)
+        .await
+        .map(Some)
+        .map_err(|e| ended(client, store, e))
+}
+
 /// Puts one of the person's sessions in the room (`on`), or takes it out.
 pub async fn map(client: &Client, store: &Store, space: &str, group: u64, session: u64, on: bool) -> Result<(), String> {
     let me = as_person(client, store)?;

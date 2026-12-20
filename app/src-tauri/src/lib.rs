@@ -19,6 +19,7 @@ mod awake;
 // mod: tray
 mod tray;
 mod tray_panel;
+mod team_attention;
 mod team_view;
 
 /// When this process was started as the terminals' session host, run as that and say how it ended.
@@ -56,6 +57,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // setup: terminals
     commands::terminals::setup(app.handle());
     commands::team::setup(app.handle());
+    team_attention::start(app.handle());
     // setup: clients
     // setup: sources
     commands::sources::setup(app.handle());
@@ -221,6 +223,8 @@ pub fn run() {
             commands::link::shoal_open_workspace,
             commands::link::shoal_tasks,
             commands::link::shoal_spaces,
+            team_attention::shoal_team_attention,
+            team_attention::shoal_team_attention_seen,
             team_view::team_view_show,
             team_view::team_view_bounds,
             team_view::team_view_hide,

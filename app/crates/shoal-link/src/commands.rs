@@ -616,6 +616,11 @@ async fn team_spaces(link: &crate::link::Link) -> report::TeamSpaces {
     team
 }
 
+/// What in the person's team spaces is for them since `after` (`room::attention`); none while not signed in.
+pub async fn shoal_team_attention(after: Option<u64>) -> Result<Option<serde_json::Value>, String> {
+    crate::room::attention(&person_client(), &person_store(), after).await
+}
+
 /// `shoal_team_prefs`: the person's switches for the team (`team_prefs`).
 pub fn shoal_team_prefs() -> crate::team_prefs::TeamPrefs {
     crate::team_prefs::read(&data())

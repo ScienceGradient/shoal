@@ -109,6 +109,17 @@ export interface TeamLink {
 }
 
 /** What the app does for the person's team spaces on its own; both on until turned off */
+/** A message in the person's team spaces that is for them (`team_attention::Item`) */
+export interface AttentionItem {
+  id: number;
+  space: string;
+  group: number;
+  room: string;
+  by: string;
+  text: string;
+  why: "mention" | "everyone" | "reply";
+}
+
 export interface TeamPrefs {
   /** report the usage of this computer's sessions in team rooms */
   usage: boolean;
@@ -118,6 +129,8 @@ export interface TeamPrefs {
 
 export const teamApi = {
   person: () => invoke<Person>("shoal_person"),
+  attention: () => invoke<AttentionItem[]>("shoal_team_attention"),
+  attentionSeen: (space?: string, group?: number) => invoke<void>("shoal_team_attention_seen", { space, group }),
   signIn: () => invoke<SignInAsked>("shoal_person_sign_in"),
   signInPoll: () => invoke<SignInAnswer>("shoal_person_sign_in_poll"),
   signOut: () => invoke<void>("shoal_person_sign_out"),

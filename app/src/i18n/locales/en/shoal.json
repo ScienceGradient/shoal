@@ -65,7 +65,9 @@
       "notAgent": "Not an agent yet"
     },
     "tray": {
-      "idle": "Spare time · {{app}} has {{left}}% left"
+      "idle": "Spare time · {{app}} has {{left}}% left",
+      "team_one": "{{count}} team message for you",
+      "team_other": "{{count}} team messages for you"
     },
     "time": {
       "resetsIn": "resets in {{time}}",

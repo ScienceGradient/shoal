@@ -113,6 +113,13 @@
       "starting": "Starting…",
       "cancel": "Cancel",
       "otherSite": "This message is on {{site}}, not on the site this app is signed in to."
+    },
+    "forYou": {
+      "label": "{{count}} messages for you",
+      "mention": "{{by}} mentioned you in #{{room}}",
+      "everyone": "{{by}} wrote to everyone in #{{room}}",
+      "reply": "{{by}} answered you in #{{room}}",
+      "allRead": "Mark all as read"
     }
   }
 }

@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navigation";
 
 /** The pages the tray opens directly (the backend's `TRAY_PAGES`) */
-export const TRAY_PAGES = ["agents", "idle"] as const;
+export const TRAY_PAGES = ["agents", "idle", "team"] as const;
 
 /** Where the tray sends the main window (the backend's `tray::TrayNavigation`). */
 export interface TrayNavigation {

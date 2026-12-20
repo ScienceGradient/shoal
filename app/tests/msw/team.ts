@@ -18,6 +18,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     agents: start.agents ?? ["ada-claude"],
     delivery: false,
     prefs: { usage: true, notify: true },
+    /** The team's messages for the person not yet read (`team_attention`) */
+    attention: [] as { id: number; space: string; group: number; room: string; by: string; text: string; why: string }[],
     /** What this computer's sessions used, by session id, as the usage records answer */
     used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
     standby: null as StandbyStatus | null,
@@ -77,6 +79,10 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     }),
     answer("shoal_team_delivery", () => backend.delivery),
     answer("shoal_set_team_delivery", ({ on }) => (backend.delivery = on)),
+    answer("shoal_team_attention", () => backend.attention),
+    answer("shoal_team_attention_seen", ({ space, group }) => {
+      backend.attention = space ? backend.attention.filter((i) => !(i.space === space && i.group === group)) : [];
+    }),
     answer("shoal_team_prefs", () => backend.prefs),
     answer("shoal_set_team_prefs", ({ prefs }) => (backend.prefs = prefs)),
     answer("get_session_usage_summary", ({ sessionId }) => {

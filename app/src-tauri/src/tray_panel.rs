@@ -977,6 +977,8 @@ mod platform {
 #[serde(rename_all = "camelCase")]
 pub struct TrayPanelState {
     pub texts: PanelTexts,
+    /// The team's messages for the person not yet read (`team_attention`)
+    pub team_unread: usize,
     #[serde(flatten)]
     pub model: crate::tray::PanelModel,
 }
@@ -985,6 +987,7 @@ pub struct TrayPanelState {
 pub fn state(cache: Option<&UsageCache>) -> TrayPanelState {
     TrayPanelState {
         texts: PanelTexts::current(),
+        team_unread: crate::tray::team_unread(),
         model: crate::tray::collect_panel_model(cache),
     }
 }

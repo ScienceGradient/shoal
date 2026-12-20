@@ -128,6 +128,10 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal_room_sessions` | `lib/api/team.ts` | `{ space, group }` | `RoomSessions`: `{ sessions, available }`, the person's own with `hash` |
 | `shoal_room_share` | `lib/api/team.ts` | `{ space, group, text, record: [name, markdown] \| null }` | `number`: the new message's id |
 | `shoal_set_team_delivery` | `lib/api/team.ts` | `{ on }` | `boolean` |
+| `shoal_team_prefs` | `lib/api/team.ts` | — | `{ usage, notify }` |
+| `shoal_set_team_prefs` | `lib/api/team.ts` | `{ prefs }` | — |
+| `shoal_team_attention` | `lib/api/team.ts` | — | `AttentionItem[]` |
+| `shoal_team_attention_seen` | `lib/api/team.ts` | `{ space?, group? }` | — |
 | `shoal_standby` | `lib/api/team.ts` | `{ space, action: "status" \| "on" \| "off", client: "codex" \| "claude-code", trust: "read-only" \| "full" \| null }` | `StandbyStatus` for `status`, the command's `data` otherwise |
 | `shoal_team_hand` | `lib/api/team.ts` | `{ login, space, group, message, say, cols, rows }` | `TerminalInfo`: the agent's client started on the message in a terminal of the app |
 | `shoal_team_delivery` | `lib/api/team.ts` | — | `boolean`: whether the app types the team's prompts into its terminals (off until the person turns it on) |

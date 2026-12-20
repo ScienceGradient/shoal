@@ -1,15 +1,17 @@
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Download, ExternalLink, House, LoaderCircle, LogOut, Monitor, PanelRight, RotateCw, UsersRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, AtSign, Download, ExternalLink, House, LoaderCircle, LogOut, Monitor, PanelRight, RotateCw, UsersRound } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { settingsApi } from "@/lib/api/settings";
-import { roomOf, teamView, VIEW_EVENT, type TeamLink, type ViewHeard } from "@/lib/api/team";
+import { roomOf, teamApi, teamView, VIEW_EVENT, type AttentionItem, type TeamLink, type ViewHeard } from "@/lib/api/team";
 import { toast } from "@/lib/toast";
+import { roomOpened, roomPath, useTeamAttention, useWantedRoom, wantRoom } from "./attention";
 import { takeTeamHand, usePendingTeamHand } from "./hand";
 import { HandSheet } from "./HandSheet";
 import { RoomPanel } from "./RoomPanel";
@@ -35,6 +37,37 @@ export function spaceOf(url: string): string | null {
 export function startOf(spaces: string[], kept: string | null): string {
   const space = kept && spaces.includes(kept) ? kept : spaces[0];
   return space ? `/spaces/${encodeURIComponent(space)}/chat` : "/spaces/new";
+}
+
+/** The team's messages for the person not yet read, newest first; one opens its room */
+function ForYou({ items }: { items: AttentionItem[] }) {
+  const { t } = useTranslation();
+  if (!items.length) return null;
+  const newest = [...items].reverse();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="mr-1 flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-accent hover:bg-subtle"
+          aria-label={t("team.forYou.label", { count: items.length })}
+        >
+          <AtSign className="h-3.5 w-3.5" />
+          {items.length}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80">
+        {newest.slice(0, 12).map((i) => (
+          <DropdownMenuItem key={i.id} className="flex flex-col items-start gap-0.5" onSelect={() => wantRoom(i.space, i.group)}>
+            <span className="text-[12px] text-fg-3">{t(`team.forYou.${i.why}`, { by: i.by, room: i.room })}</span>
+            <span className="line-clamp-2 text-[13px]">{i.text}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void teamApi.attentionSeen().catch(() => undefined)}>{t("team.forYou.allRead")}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 function Tool({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
@@ -66,6 +99,8 @@ export function TeamPage() {
   const [panel, setPanel] = useState(() => localStorage.getItem(PANEL_KEY) !== "0");
   const [hand, setHand] = useState<TeamLink | null>(null);
   const waiting = usePendingTeamHand();
+  const { data: forYou = [] } = useTeamAttention();
+  const wanted = useWantedRoom();
 
   useEffect(() => {
     const off = listen<ViewHeard>(VIEW_EVENT, ({ payload }) => {
@@ -106,6 +141,17 @@ export function TeamPage() {
     const timer = window.setInterval(read, 1500);
     return () => window.clearInterval(timer);
   }, [out, !!me]);
+  // the room open is read: its items go; and a room asked for (a notification, the list above) is opened
+  useEffect(() => {
+    if (!room) return;
+    roomOpened(room.space, room.group);
+    if (forYou.some((i) => i.space === room.space && i.group === room.group))
+      void teamApi.attentionSeen(room.space, room.group).catch(() => undefined);
+  }, [room?.space, room?.group, forYou.length]);
+  useEffect(() => {
+    if (!wanted || out || !me) return;
+    void teamView.go(roomPath(wanted.space, wanted.group)).catch(() => undefined);
+  }, [wanted, out, !!me]);
   const togglePanel = () =>
     setPanel((on) => {
       localStorage.setItem(PANEL_KEY, on ? "0" : "1");
@@ -124,7 +170,7 @@ export function TeamPage() {
     setHand(link);
   }, [waiting, me, person?.login]);
   const spaces = me?.spaces.map((s) => s.login) ?? [];
-  const start = startOf(spaces, space);
+  const start = wanted && spaces.includes(wanted.space) ? roomPath(wanted.space, wanted.group) : startOf(spaces, space);
   const header = (
     <AppPageHeader
       icon={<UsersRound className="h-4 w-4" strokeWidth={1.5} />}
@@ -135,6 +181,7 @@ export function TeamPage() {
         !out &&
         me && (
           <div className="flex items-center gap-1">
+            <ForYou items={forYou} />
             {download && (
               <button
                 type="button"
@@ -161,7 +208,7 @@ export function TeamPage() {
             <Tool label={t("team.view.reload")} onClick={() => void teamView.go("reload")}>
               <RotateCw className="h-4 w-4" />
             </Tool>
-            <Tool label={t("team.view.home")} onClick={() => void teamView.go(start)}>
+            <Tool label={t("team.view.home")} onClick={() => void teamView.go(startOf(spaces, space))}>
               <House className="h-4 w-4" />
             </Tool>
             <Tool label={panel ? t("team.room.hide") : t("team.room.show")} onClick={togglePanel} disabled={!room}>

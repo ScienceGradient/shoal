@@ -64,7 +64,8 @@
       "notAgent": "还不是 agent"
     },
     "tray": {
-      "idle": "闲时 · {{app}} 还剩 {{left}}%"
+      "idle": "闲时 · {{app}} 还剩 {{left}}%",
+      "team": "{{count}} 条团队消息找你"
     },
     "time": {
       "resetsIn": "{{time}} 后重置",

@@ -1120,8 +1120,31 @@ fn dot_change(dot: &mut bool, waiting: usize) -> Option<bool> {
     (std::mem::replace(dot, wanted) != wanted).then_some(wanted)
 }
 
-/// The number of sessions that wait for the person changed (`commands::terminals::on_waiting_changed`): the icon
-/// carries its dot while any does; the panel and the menu say which. (The Dock's badge is the terminals'.)
+/// Sessions that wait for the person, and the team's messages for them not yet read (`team_attention`): the icon
+/// carries its dot while either is more than none.
+static WAITING_SESSIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TEAM_UNREAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of sessions that wait for the person changed (`commands::terminals::on_waiting_changed`).
+fn sessions_waiting(app: &AppHandle, count: usize) {
+    WAITING_SESSIONS.store(count, Ordering::SeqCst);
+    set_waiting(app, count + TEAM_UNREAD.load(Ordering::SeqCst));
+}
+
+/// The team's unread messages for the person changed in number (`team_attention`); the panel says how many.
+pub fn set_team_unread(app: &AppHandle, count: usize) {
+    TEAM_UNREAD.store(count, Ordering::SeqCst);
+    set_waiting(app, count + WAITING_SESSIONS.load(Ordering::SeqCst));
+    crate::tray_panel::notify_changed(app);
+}
+
+/// The team's unread messages for the person, as the panel says them.
+pub fn team_unread() -> usize {
+    TEAM_UNREAD.load(Ordering::SeqCst)
+}
+
+/// What waits for the person changed: the icon carries its dot while anything does; the panel and the menu say
+/// which. (The Dock's badge is the terminals'.)
 fn set_waiting(app: &AppHandle, count: usize) {
     // not built yet: the count is read again once it is
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
@@ -1205,7 +1228,7 @@ pub struct TrayNavigation {
 }
 
 /// The pages the tray opens directly.
-const TRAY_PAGES: &[&str] = &["agents", "idle"];
+const TRAY_PAGES: &[&str] = &["agents", "idle", "team"];
 
 impl TrayNavigation {
     fn is_empty(&self) -> bool {
@@ -1365,8 +1388,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
 
-    crate::commands::terminals::on_waiting_changed(set_waiting);
-    set_waiting(app, crate::commands::terminals::waiting_count(app));
+    crate::commands::terminals::on_waiting_changed(sessions_waiting);
+    sessions_waiting(app, crate::commands::terminals::waiting_count(app));
     let handle = app.clone();
     app.listen_any("usage-cache-updated", move |_| {
         schedule_tray_refresh(&handle)

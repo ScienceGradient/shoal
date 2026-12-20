@@ -53,6 +53,7 @@ import { SessionPage } from "@/shoal/SessionPage";
 import { NewSessionPage } from "@/shoal/NewSessionPage";
 import { NowPage } from "@/shoal/NowPage";
 import { DeepLinks } from "@/shoal/DeepLinks";
+import { useOpenRoomOnReturn, useTeamRoomRequests } from "@/team/attention";
 import { TeamAutoMap, useTeamHandRequests } from "@/team/hand";
 import { sessionKey, useSessionKeys } from "@/shoal/keys";
 import { enter, zoom } from "@/shoal/motion";
@@ -202,6 +203,8 @@ function App() {
   useSendRequests(() => openPage("idle"));
   // A message handed to an agent from its team room opens the Team tab, where its sheet waits
   useTeamHandRequests(() => openPageRef.current("team"));
+  useTeamRoomRequests(() => openPageRef.current("team"));
+  useOpenRoomOnReturn();
   // A sign-in or a sign-out done in a terminal shows at once
   useLinkChanges();
 

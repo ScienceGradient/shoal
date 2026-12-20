@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { en } from "@/i18n/locales";
+import { useOpenRoomOnReturn } from "@/team/attention";
 import { mapKnown, mapWhenKnown, requestTeamHand } from "@/team/hand";
 import { recordName, shareText } from "@/team/ShareDialog";
 import { forgetView } from "@/team/SiteView";
@@ -25,11 +26,18 @@ function ThemeSwitch() {
   return null;
 }
 
+/** What App does for the tab: a notification's room opens when the window comes back */
+function OpenOnReturn() {
+  useOpenRoomOnReturn();
+  return null;
+}
+
 const page = () =>
   render(
     <ThemeProvider defaultTheme="system" storageKey="team-test-theme">
       <QueryClientProvider client={createTestQueryClient()}>
         <ThemeSwitch />
+        <OpenOnReturn />
         <TeamPage />
       </QueryClientProvider>
     </ThemeProvider>,
@@ -191,6 +199,39 @@ describe("where the pages are", () => {
     expect(startOf(["lab", "kitchen"], "kitchen")).toBe("/spaces/kitchen/chat");
     expect(startOf(["lab"], "gone")).toBe("/spaces/lab/chat");
     expect(startOf([], null)).toBe("/spaces/new");
+  });
+});
+
+describe("messages in the team for the person", () => {
+  const mention = { id: 31, space: "lab", group: 4, room: "Importer", by: "bo", text: "@ada the importer reads the file twice", why: "mention" };
+
+  it("shows how many wait in the header, opens one's room, and reading the room clears it", async () => {
+    const team = fakeTeam();
+    team.attention = [mention, { ...mention, id: 32, group: 9, room: "Ops", why: "reply", text: "done" }];
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    const forYou = await screen.findByRole("button", { name: "2 messages for you" });
+    fireEvent.keyDown(forYou, { key: "Enter" });
+    fireEvent.click(await screen.findByText("bo mentioned you in #Importer"));
+    await waitFor(() => expect(team.sent("team_view_go")).toContainEqual({ to: "/spaces/lab/chat?group=4" }));
+    // the room open: its message is read, the other stays
+    heard({ kind: "page", url: "https://shoal.example/spaces/lab/chat?group=4", loading: false });
+    await waitFor(() => expect(team.sent("shoal_team_attention_seen")).toContainEqual({ space: "lab", group: 4 }));
+    act(() => emitTauriEvent("team-attention", team.attention));
+    expect(await screen.findByRole("button", { name: "1 messages for you" })).toBeTruthy();
+  });
+
+  it("a notification heard while the window is away opens its room when the window comes back", async () => {
+    const team = fakeTeam();
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    act(() => emitTauriEvent("team-attention", [mention]));
+    focus.mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    focus.mockRestore();
+    await waitFor(() => expect(team.sent("team_view_go")).toContainEqual({ to: "/spaces/lab/chat?group=4" }));
+    heard({ kind: "page", url: "https://shoal.example/spaces/lab/chat?group=4", loading: false });
   });
 });
 

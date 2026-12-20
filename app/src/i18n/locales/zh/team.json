@@ -113,6 +113,13 @@
       "starting": "正在启动…",
       "cancel": "取消",
       "otherSite": "这条消息在 {{site}} 上，不是这个 app 登录的站点。"
+    },
+    "forYou": {
+      "label": "{{count}} 条消息找你",
+      "mention": "{{by}} 在 #{{room}} @了你",
+      "everyone": "{{by}} 在 #{{room}} @了所有人",
+      "reply": "{{by}} 在 #{{room}} 回复了你",
+      "allRead": "全部标为已读"
     }
   }
 }
