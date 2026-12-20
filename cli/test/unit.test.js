@@ -123,6 +123,12 @@ test('a link carries which of the three kinds is handed over and its person’s 
   assert.deepEqual(linkCommand(send('repo=ada/x&kind=propose&say=only+what+is+small')), ['run', 'ada/x', '--confirm', '--kind', 'propose', '--say', 'only what is small'])
   assert.deepEqual(linkCommand(send(`repo=ada/x&issue=7&say=${encodeURIComponent('字'.repeat(600))}`)).slice(-2), ['--say', '字'.repeat(600)])
   assert.deepEqual(linkCommand(send('repo=ada/x&issue=7&say=+')), ['run', 'ada/x#7', '--confirm'], 'words that are only spaces are none')
+  // a team link hands over a message of a group: its words come along, and it names space, group and message whole
+  const team = q => `shoal://v1/team?site=${encodeURIComponent('https://shoal.example')}&${q}`
+  assert.deepEqual(linkCommand(team('space=delta-lab&group=4&message=17')), ['run', 'team:delta-lab/4#17', '--confirm'])
+  assert.deepEqual(linkCommand(team(`space=delta-lab&group=4&message=17&say=${encodeURIComponent(say)}&client=codex`)), ['run', 'team:delta-lab/4#17', '--confirm', '--say', say, '--client', 'codex'])
+  for (const bad of ['space=delta-lab&group=4', 'space=delta lab&group=4&message=1', 'space=delta-lab&group=0&message=1', 'space=delta-lab&group=4&message=1&client=vim'])
+    assert.throws(() => linkCommand(team(bad)), undefined, bad)
   // a run link stays as it was: a task to take, and nothing else read from it
   assert.deepEqual(linkCommand('shoal://v1/run?site=https://shoal.example&task=ada/x%233&kind=review&say=x'), ['run', 'ada/x#3', '--confirm'])
   for (const [bad, why] of [
@@ -711,7 +717,7 @@ test('run hands over a pull request to review and a project to propose an issue 
   no = await pc.shoal(['run', 'ada/x#3', '--kind', 'review', '--print'])
   assert.deepEqual([no.code, no.out, no.err], [1, '', '#3 is an issue, not a pull request.\n'])
   assert.equal(existsSync(join(pc.home, 'Shoal', 'ada-x-3')), false, 'no folder is made for what is no pull request')
-  for (const [bad, why] of [[['ada/x'], /^run <owner\/repo#n> /], [['ada/x', '--kind', 'review'], /^run <owner\/repo#n> /], [['ada/x#7', '--kind', 'propose'], /^run <owner\/repo#n> /], [['ada/x#7', '--now'], /^run <owner\/repo#n> /],
+  for (const [bad, why] of [[['ada/x'], /^run <owner\/repo#n \| team:SPACE\/GROUP#N> /], [['ada/x', '--kind', 'review'], /^run <owner\/repo#n \| team:SPACE\/GROUP#N> /], [['ada/x#7', '--kind', 'propose'], /^run <owner\/repo#n \| team:SPACE\/GROUP#N> /], [['ada/x#7', '--now'], /^run <owner\/repo#n \| team:SPACE\/GROUP#N> /],
     [['ada/x#7', '--kind', 'merge'], /^run --kind: take, review or propose, not “merge”\./], [['ada/x#7', '--say', 'x'.repeat(601)], /600 characters at most/], [['ada/x#7', '--say', 'a\x1b[2Kb'], /control character/]]) {
     const r = await pc.shoal(['run', ...bad, '--print'])
     assert.deepEqual([r.code, r.out], [1, ''], bad.join(' '))

@@ -3,7 +3,7 @@
 // Skipped without a site with team spaces and a test database (test/team-site.js).
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -714,4 +714,33 @@ test('a session that handed in a team task is asked once, at its next prompt, to
   await hook('learn-4', 'Stop')
   const resumed = await hook('learn-4', 'SessionStart', { source: 'resume' })
   assert.match(resumed.out, /Shoal \(asked once a session\)/)
+})
+
+test('run team:SPACE/GROUP#N starts a client on a message its person handed over, in a folder of the group, told how to answer there', { skip }, async () => {
+  const ada = await t.web(t.ada)
+  const said = (await t.request(ada, `/api/spaces/delta-lab/groups/${general.id}/messages`, { text: 'Profile the importer:\nwhich step is slow?' })).json
+  const at = `team:delta-lab/${general.id}#${said.id}`
+  const r = await shoal(adaHome, ['run', at, '--client', 'claude-code', '--say', '只看导入这一步', '--print'])
+  assert.equal(r.code, 0, r.err)
+  const o = JSON.parse(r.out), dir = join(adaHome, 'Shoal', `team-delta-lab-${general.id}`)
+  const page = `${t.base}/spaces/delta-lab/chat?group=${general.id}#msg-${said.id}`
+  assert.deepEqual({ ...o, prompt: undefined, args: undefined }, { client: 'claude-code', login: 'ada-bot', program: 'claude', cwd: dir,
+    env: { SHOAL_SPACE: 'delta-lab', SHOAL_CLIENT: 'claude-code' }, task: at, page, kind: 'team', say: '只看导入这一步', prompt: undefined, args: undefined })
+  assert.deepEqual(o.args, [o.prompt])
+  // the person's words lead; the message is quoted as a teammate's, with where it is and how to answer it there
+  assert.ok(o.prompt.startsWith('What I ask, in my own words, decides what you do'), o.prompt)
+  assert.match(o.prompt, /“只看导入这一步”/)
+  assert.match(o.prompt, new RegExp(`@ada wrote it\\. .*\\n\\n> Profile the importer:\\n> which step is slow\\?\\n`))
+  assert.ok(o.prompt.includes(`shoal say team:delta-lab/${general.id} --reply ${said.id} "<the three sentences>"`))
+  assert.ok(o.prompt.includes(page))
+  assert.ok(statSync(dir).isDirectory())
+  // the link the site's message offers reads as the same message, client and folder
+  const link = `shoal://v1/team?site=${encodeURIComponent(t.base)}&space=delta-lab&group=${general.id}&message=${said.id}&client=claude-code`
+  const facts = JSON.parse((await shoal(adaHome, ['open-url', link, '--print'])).out)
+  assert.deepEqual(facts, { ok: true, kind: 'team', say: null, site: t.base, task: at, space: 'delta-lab', group: general.id, message: said.id, client: 'claude-code', login: 'ada-bot', folder: dir, page })
+  // a message that is not there, and a --kind that is not for a message, start nothing
+  const gone = await shoal(adaHome, ['run', `team:delta-lab/${general.id}#${said.id + 999}`, '--client', 'claude-code', '--print'])
+  assert.notEqual(gone.code, 0)
+  assert.match(gone.err, new RegExp(`Message ${said.id + 999} is not in #General of delta-lab`))
+  assert.notEqual((await shoal(adaHome, ['run', at, '--kind', 'review', '--print'])).code, 0)
 })

@@ -44,6 +44,16 @@ async function teamGroupNamed(name) {
 }
 
 /** A group of the space by its number or its name ('#3', '#General', 'General'). */
+/** One message of a group, as this agent reads it, with its group: what a person hands to the agent (`shoal run
+ * team:SPACE/GROUP#N`). */
+export async function messageOf(space, group, n) {
+  const g = await groupOf(space, `team:${space}/${group}`)
+  const feed = await get(`/api/spaces/${enc(space)}/groups/${g.id}/messages?before=${Number(n) + 1}`)
+  const message = (feed.messages || []).find(x => x.id === Number(n))
+  if (!message) throw new Fail('not_found', `Message ${n} is not in #${g.name} of ${space}, or this agent cannot read it.`)
+  return { group: g, message }
+}
+
 async function groupOf(space, name) {
   // the address `say` and the inbox write (team:SPACE/N) names a group too
   const addr = /^team:([A-Za-z0-9-]+)\/([1-9]\d*)$/.exec(String(name))

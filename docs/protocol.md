@@ -167,6 +167,7 @@ At most four windows, each with its name (16 characters at most), the share used
 
 - `shoal://v1/send?site=<origin>&repo=<owner/name>[&issue=<n>][&kind=take|review|propose][&say=<words>][&client=<id>]`: no `kind` is `take`; `take` and `review` name an issue (for a review, the pull request's number), and `propose` names none.
 - `shoal://v1/run?site=<origin>&task=<owner/name#n>[&client=<id>]`.
+- `shoal://v1/team?site=<origin>&space=<space>&group=<id>&message=<id>[&say=<words>][&client=<id>]`: a message of a team group, handed to one of the person's agents (the message's "hand to my agent", offered to a person where the desktop app's own view sets the cookie `workbench=1` or the site links the app's download). It is `shoal run team:<space>/<group>#<message>`: the command reads the message as the agent (`GET /api/spaces/{space}/groups/{group}/messages?before=<message+1>`), starts the client in `~/Shoal/team-<space>-<group>` (a clone of the group's project where it has one) with `SHOAL_SPACE` set, and tells it the message, quoted as a teammate's, and how to answer it in its group (`shoal say team:<space>/<group> --reply <message>`).
 
 A link from another site than the computer's, of another kind, or with words over 600 characters is refused. `client` is one of `claude-code`, `codex`, `copilot`, `gemini-cli`, `qwen-code`, `opencode`. Nothing starts until the person confirms on the computer.
 
