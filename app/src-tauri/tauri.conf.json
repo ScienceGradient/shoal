@@ -18,6 +18,7 @@
         "title": "",
         "titleBarStyle": "Overlay",
         "trafficLightPosition": { "x": 14, "y": 16 },
+        "acceptFirstMouse": true,
         "width": 1000,
         "height": 650,
         "minWidth": 900,
