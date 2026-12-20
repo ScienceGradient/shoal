@@ -2,7 +2,8 @@
 // tests, the same as the site's own (test/team-standby.test.ts): no model runs. Its wrapper (bin/claude or bin/codex,
 // written by the test) names it in FAKE_TOOL. Each run appends [pid, argv, prompt, cwd] to <tool>.calls, then waits
 // for <tool>.release, whose text says how to answer: ok, fail, draft, local-commit, review-main, or a folder (then it
-// sums that folder's input.txt).
+// sums that folder's input.txt). A team message delivered into a mapped session (a resumed run, `--resume <id>` or
+// `exec resume <id>`) is answered as its model would: with the reply command the message names.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -39,6 +40,8 @@ process.stdin.on('end', async () => {
     }
   }
   if (release === 'review-main' && existsSync('unfinished.txt')) process.exit(4)
+  const turn = /^(.*) reply --space (\S+) --turn (\S+) --text /m.exec(prompt)
+  if (turn) execFileSync('/bin/sh', ['-c', `${turn[1]} reply --space ${turn[2]} --turn ${turn[3]} --text 'Handled in the session: ${prompt.split('\n').at(-1).replace(/[^\w ]/g, '')}'`], { stdio: 'ignore' })
   if (release === process.cwd()) {
     answer = readFileSync('input.txt', 'utf8').split(/\s+/).filter(Boolean).map(Number).reduce((a, b) => a + b, 0) + (codex ? ' @review-cli' : ' @local-cli')
     writeFileSync(basename(tool) + '.txt', answer)

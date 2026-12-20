@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { skip, teamSite } from './team-site.js'
@@ -163,7 +163,7 @@ test('two clients listen in one space: one mention wakes both, results come back
     const d = (await deliveries(task.id)).find(r => r.name === w.name)
     assert.ok(d.received_at && d.started_at >= d.received_at && !d.completed_at)
     const s = await w.status()
-    assert.deepEqual([s.name, s.space, s.online, s.client, s.busy, s.kit, s.site], [w.name, t.space, true, w.client, task.id, '48', t.base])
+    assert.deepEqual([s.name, s.space, s.online, s.client, s.busy, s.kit, s.site], [w.name, t.space, true, w.client, task.id, '55', t.base])
     // read-only work makes no folder of the standby's
     assert.ok(!existsSync(join(w.home, '.shoal', 'sites')))
     const [, args, prompt, cwd] = w.calls()[0]
@@ -487,6 +487,84 @@ test('a room linked to a project gets its own clean checkout, and only a pushed 
   fixed.stopping = true
   fixed.child.kill('SIGTERM')
   await until('stopped', () => fixed.child.exitCode === 0)
+})
+
+test('a mapped local session: listed by id, followed live, and its team messages delivered into it one at a time', { skip }, async () => {
+  const w = await worker('claude-code', 'sess-bot', [], { start: false })
+  // the person's own Claude Code session, in a project folder of theirs, with what it said so far
+  const folder = join(w.home, 'work', 'paper')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'notes.md'), 'draft notes\n')
+  writeFileSync(join(folder, '.env'), 'TOKEN=not-for-the-site\n')
+  const key = '0d9a7c1e-5b2f-4c3a-9e8d-7f6a5b4c3d2e'
+  const log = join(w.home, '.claude', 'projects', '-work-paper', key + '.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  const line = o => JSON.stringify({ cwd: folder, timestamp: '2026-12-20T08:00:00.000Z', ...o }) + '\n'
+  writeFileSync(log, line({ type: 'user', message: { role: 'user', content: 'tighten the abstract' } })
+    + line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'private reasoning' }, { type: 'text', text: 'Reading notes.md first.' }, { type: 'tool_use', name: 'Read', input: { file_path: join(folder, 'notes.md') } }] } })
+    + line({ type: 'user', isSidechain: true, message: { role: 'user', content: 'a subagent' } })
+    + line({ type: 'user', message: { role: 'user', content: '[SHOAL TEAM MESSAGE — platform request inside an actual session]\nSource: x\n\nUser message:\nfrom the room earlier' } }))
+  w.start(['--trust', 'full', '--cwd', folder])
+  await until('online', async () => (await w.status()).online)
+  // the session is offered to its person by an id, never its local key
+  const group = (await req(api + '/groups', { name: 'Sessions' })).id
+  const sessions = `${api}/groups/${group}/sessions`
+  let offered
+  await until('the session uploaded', async () => (offered = (await req(sessions)).available.find(s => s.agent === 'sess-bot')))
+  assert.equal(offered.label, 'Claude Code · ' + key.slice(0, 8))
+  assert.doesNotMatch(JSON.stringify(await req(sessions)), new RegExp(key))
+  await req(`${sessions}/${offered.id}/map`, {}, 200)
+  // followed live: what was said, the tools called, that it thought; never a side chain or the wrapper of a team message
+  let events
+  await until('the history followed', async () => (events = (await req(`${sessions}/${offered.id}/events`)).events).length >= 5)
+  assert.deepEqual(events.map(e => [e.kind, e.tool, e.text]), [['user', null, 'tighten the abstract'], ['thinking', null, ''],
+    ['assistant', null, 'Reading notes.md first.'], ['tool', 'Read', join(folder, 'notes.md')], ['user', null, 'from the room earlier']])
+  // full trust: the folder became a Git workspace, its file list reaches the owner's private tree, a credential file
+  // keeps its place there but its contents never leave
+  assert.ok(existsSync(join(folder, '.git')))
+  const tree = `${api}/groups/${group}/tree?scope=private&agent=sess-bot`
+  await until('the private tree', async () => ((await t.request(ada, tree)).json?.files || []).some(f => f.path === 'notes.md'))
+  const file = path => `${api}/groups/${group}/private-file?agent=sess-bot&path=${encodeURIComponent(path)}`
+  assert.equal((await req(file('notes.md'))).ready, false)
+  await until('a file asked for', async () => (await req(file('notes.md'))).ready)
+  assert.equal((await req(file('notes.md'))).preview, 'draft notes\n')
+  await req(file('.env'))
+  await until('a credential file answered', async () => (await req(file('.env'))).ready)
+  assert.doesNotMatch(JSON.stringify(await req(file('.env'))), /not-for-the-site/)
+  // two mentions: the session takes them in order, the second only once the first turn ended
+  const status = await w.status()
+  assert.deepEqual([status.running, status.pid, status.listener_kit, status.trust, status.workspace, status.sessions], [true, w.child.pid, '55', 'full', realpathSync(folder), { uploaded: 1, mapped: 1 }])
+  const feedOf = `${api}/groups/${group}/messages`
+  const first = await req(feedOf, { text: '@sess-bot check the first section' })
+  const second = await req(feedOf, { text: '@sess-bot then the second' })
+  await until('the first prompt reached the session', () => w.calls().length === 1)
+  await until('the status says so', async () => { const s = await w.status(); return s.prompt?.session === offered.id && s.queued === 1 })
+  await sleep(1500)
+  assert.equal(w.calls().length, 1, 'one turn at a time')
+  const [, args, prompt, cwd] = w.calls()[0]
+  assert.equal(cwd, realpathSync(folder))
+  assert.deepEqual(args.slice(-2), ['--resume', key])
+  assert.ok(args.includes('bypassPermissions') && !args.includes('--no-session-persistence'))
+  assert.match(prompt, /^\[SHOAL TEAM MESSAGE/)
+  assert.match(prompt, /SHOAL_CLIENT=claude-code \S+(?: \S+)? reply --space delta-lab --turn [0-9a-f-]{36} --text/)
+  assert.doesNotMatch(prompt, /\{\{shoal_cli\}\}/)
+  writeFileSync(w.release, 'ok')
+  await until('both answered from the session, in order', async () => (await messages(feedOf)).filter(m => m.by === 'sess-bot').length === 2)
+  const replies = (await messages(feedOf)).filter(m => m.by === 'sess-bot')
+  assert.deepEqual(replies.map(m => [m.reply_to, m.text]), [[first.id, 'Handled in the session: sessbot check the first section'], [second.id, 'Handled in the session: sessbot then the second']])
+  assert.match(w.calls()[1][2], /then the second/)
+  // the person's direct message goes to the mapped session too, and the answer comes back to them alone
+  const dm = '/channels/api/channels/@sess-bot/messages'
+  await req(dm, { text: 'how is the paper going' })
+  await until('a private answer from the session', async () => (await req(dm)).some(m => m.user === 'sess-bot' && /how is the paper going/.test(m.text)))
+  assert.equal(w.calls().length, 3)
+  const idle = await w.status()
+  assert.deepEqual([idle.prompt, idle.queued, idle.current, idle.last_error], [null, 0, null, null])
+  w.stopping = true
+  w.child.kill('SIGTERM')
+  await until('stopped', () => w.child.exitCode === 0)
+  const stopped = await w.status()
+  assert.deepEqual([stopped.running, stopped.pid, stopped.online], [false, null, false])
 })
 
 test('stopping a listener in the middle of a turn ends its client with it, and the site hears it went offline', { skip }, async () => {

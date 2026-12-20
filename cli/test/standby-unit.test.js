@@ -1,9 +1,9 @@
 // The parts of `shoal standby` and `shoal relay` that need no site: what a client's output means, what an answer asks
 // for, the login service's plist, the owner's private folder, and the relay's hand-over text (against a stand-in site).
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -265,3 +265,215 @@ test('login\'s last lines: standby is said per client where it can run, not turn
   assert.deepEqual(await standbyHint(have, undefined, 'bo', 'darwin'), [], 'in no team space')
   assert.deepEqual(await standbyHint({ cursor: 'bo-cursor' }, 'ink-lab', 'bo', 'darwin'), [])
 })
+
+// ---- the person's local sessions (sessions.js) -----------------------------------------------------------------------
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const GIT_DIR_OF = execFileSync('sh', ['-c', 'dirname "$(command -v git)"'], { encoding: 'utf8' }).trim()
+const sessionsHome = (...p) => join(home, ...p)
+const writeLog = (path, lines) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, lines.map(l => JSON.stringify(l) + '\n').join('')) }
+let ss
+before(async () => {
+  delete process.env.CLAUDE_CONFIG_DIR
+  delete process.env.CODEX_HOME
+  delete process.env.SHOAL_STANDBY_SESSIONS
+  ss = await import('../src/sessions.js')
+})
+
+test('the sessions offered are the recent ones of a client, by id and label only, the chosen ones first', () => {
+  const claude = sessionsHome('.claude', 'projects', '-work-a')
+  writeLog(join(claude, 'aaaa1111-0000-4000-8000-000000000001.jsonl'), [{ type: 'user', cwd: home, message: { content: 'secret words' } }])
+  writeLog(join(claude, 'bbbb2222-0000-4000-8000-000000000002.jsonl'), [{ type: 'user' }])
+  const old = new Date(Date.now() - 3 * 86_400_000)
+  utimesSync(join(claude, 'bbbb2222-0000-4000-8000-000000000002.jsonl'), old, old)
+  const rows = ss.localSessions('claude-code')
+  assert.deepEqual(rows.map(r => [r.key, r.label, r.state]), [['aaaa1111-0000-4000-8000-000000000001', 'Claude Code · aaaa1111', 'working']])
+  assert.doesNotMatch(JSON.stringify(rows), /secret words/)
+  assert.equal(ss.recentSessionCwd('claude-code'), realpathSync(home), 'full trust without --cwd follows the latest session\'s folder')
+  process.env.SHOAL_STANDBY_SESSIONS = 'bbbb2222-0000-4000-8000-000000000002, bad key!'
+  assert.deepEqual(ss.localSessions('claude-code').map(r => [r.key, r.state]), [['bbbb2222-0000-4000-8000-000000000002', 'idle'], ['aaaa1111-0000-4000-8000-000000000001', 'working']])
+  delete process.env.SHOAL_STANDBY_SESSIONS
+  const uuid = 'cccc3333-0000-4000-8000-000000000003'
+  writeLog(sessionsHome('.codex', 'sessions', '2026', '12', '20', `rollout-2026-12-20T08-00-00-${uuid}.jsonl`), [{ type: 'session_meta', payload: { cwd: home } }])
+  const codex = ss.localSessions('codex')
+  assert.equal(codex[0].key, uuid)
+  assert.match(codex[0].label, /^Codex · \d{4}-\d\d-\d\d \d\d:\d\d$/)
+  assert.equal(ss.sessionLogCwd('codex', uuid), realpathSync(home))
+  assert.deepEqual(ss.localSessions('gemini-cli'), [])
+})
+
+test('a mapped session is resumed for one prompt in the listener\'s own trust mode', () => {
+  const codex = sb.commandsFor('codex', 'codex', 'gpt-5').readonly
+  const resumed = ss.sessionCommand('codex', codex, 'S1')
+  assert.deepEqual(resumed.slice(0, 6), ['codex', '--sandbox', 'read-only', 'exec', 'resume', 'S1'])
+  assert.ok(!resumed.includes('--ephemeral') && resumed.at(-1) === '-' && resumed.filter(a => a === '-').length === 1)
+  assert.ok(resumed.includes('shell_tool') && resumed.includes('--json') && resumed.includes('gpt-5'))
+  const full = sb.commandsFor('codex', 'codex', null).full
+  assert.deepEqual(ss.sessionCommand('codex', full, 'S1').slice(0, 6), ['codex', '--sandbox', 'danger-full-access', 'exec', 'resume', 'S1'])
+  const claude = sb.commandsFor('claude-code', 'claude', 'claude-opus-5-5').readonly
+  assert.deepEqual(ss.sessionCommand('claude-code', claude, 'S2'), [...claude.filter(a => a !== '--no-session-persistence'), '--resume', 'S2'])
+  assert.equal(ss.sessionCommand('claude-code', claude, ''), claude)
+})
+
+test('a session\'s log becomes the live view: what was said, tool calls and that it thought; never side chains, notes or wrappers', () => {
+  const at = '2026-12-20T08:00:00.000Z', ms = Date.parse(at)
+  const wrapped = '[SHOAL TEAM MESSAGE — platform request inside an actual session]\nSource: x\n\nSelected group context (messages chosen by the sender):\n#12 @ada: the plan\nnot a ref\n\nUser message:\nship it?'
+  assert.equal(ss.visibleUserText(wrapped), '#12 @ada: the plan\n\nship it?')
+  assert.equal(ss.visibleUserText('plain'), 'plain')
+  const parse = (kind, o) => ss.parseSessionLine(kind, o, 7, 1).map(e => [e.kind, e.tool ?? null, e.text, e.seq, e.at])
+  assert.deepEqual(parse('claude-code', { type: 'user', timestamp: at, message: { content: [{ type: 'text', text: wrapped }] } }), [['user', null, '#12 @ada: the plan\n\nship it?', 700, ms]])
+  assert.deepEqual(parse('claude-code', { type: 'user', isMeta: true, message: { content: 'caveat' } }), [])
+  assert.deepEqual(parse('claude-code', { type: 'user', isSidechain: true, message: { content: 'sub' } }), [])
+  assert.deepEqual(parse('claude-code', { type: 'user', message: { content: "You are @a-bot in Shoal team lab. Answer the task in the 'text' field sent by @ada" } }), [])
+  assert.deepEqual(parse('claude-code', { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: ' done ' }, { type: 'tool_use', name: 'Bash', input: { command: 'ls -la', description: 'list' } }, { type: 'tool_use', name: 'bad name!', input: {} }] } }),
+    [['thinking', null, '', 700, 1], ['assistant', null, 'done', 701, 1], ['tool', 'Bash', 'ls -la', 702, 1]])
+  assert.deepEqual(parse('codex', { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] } }), [['assistant', null, 'ok', 700, 1]])
+  assert.deepEqual(parse('codex', { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"npm test"}' } }), [['tool', 'exec_command', 'npm test', 700, 1]])
+  assert.deepEqual(parse('codex', { type: 'response_item', payload: { type: 'web_search_call', action: { query: 'tmux paste' } } }), [['tool', 'web_search', 'tmux paste', 700, 1]])
+  assert.deepEqual(parse('codex', { type: 'response_item', payload: { type: 'reasoning', summary: [] } }), [['thinking', null, '', 700, 1]])
+  assert.deepEqual(parse('codex', { type: 'event_msg', payload: { type: 'agent_message', message: 'dup' } }), [])
+  assert.equal(ss.toolText({ b: 1, a: { d: 2, c: 3 } }), '{"a":{"c":3,"d":2},"b":1}')
+  assert.ok(ss.turnStarted('codex', { type: 'event_msg', payload: { type: 'user_message' } }))
+  assert.ok(ss.turnCompleted('codex', { type: 'event_msg', payload: { type: 'task_complete' } }))
+  assert.ok(ss.turnCompleted('claude-code', { type: 'assistant', message: { stop_reason: 'end_turn' } }))
+  assert.ok(!ss.turnCompleted('claude-code', { type: 'assistant', message: { stop_reason: 'tool_use' } }))
+})
+
+test('a session\'s folder: only a real project folder becomes a Git workspace; its tree lists paths, and a file is read only within bounds', () => {
+  process.env.PATH = GIT_DIR_OF + ':/usr/bin:/bin'
+  assert.equal(ss.safeWorkspace(home), false)
+  assert.equal(ss.safeWorkspace('/'), false)
+  mkdirSync(sessionsHome('.shoal', 'inside'), { recursive: true })
+  assert.equal(ss.safeWorkspace(sessionsHome('.shoal', 'inside')), false)
+  assert.equal(ss.ensureGitWorkspace(sessionsHome('.shoal', 'inside')), null)
+  const folder = sessionsHome('projects', 'paper')
+  mkdirSync(join(folder, 'src'), { recursive: true })
+  writeFileSync(join(folder, 'notes.md'), 'draft\n')
+  writeFileSync(join(folder, 'src', 'main.js'), 'x'.repeat(20_000))
+  writeFileSync(join(folder, '.env'), 'TOKEN=secret')
+  writeFileSync(join(folder, 'image.bin'), Buffer.from([1, 0, 2]))
+  symlinkSync('/etc/hosts', join(folder, 'hosts'))
+  assert.equal(ss.ensureGitWorkspace(join(folder, 'src')), realpathSync(join(folder, 'src')), 'a safe folder is made a workspace where it is')
+  rmSync(join(folder, 'src', '.git'), { recursive: true })
+  assert.equal(ss.ensureGitWorkspace(folder), realpathSync(folder))
+  assert.equal(ss.ensureGitWorkspace(join(folder, 'src')), realpathSync(folder), 'the checkout a folder is in')
+  const snap = ss.workspaceSnapshot(folder, { group: 4, project: 'paper' })
+  assert.deepEqual([snap.group, snap.project, snap.branch, snap.sha, snap.dirty, snap.truncated], [4, 'paper', 'main', null, true, false])
+  assert.deepEqual(snap.files.map(f => [f.path, f.status]).sort(), [['.env', 'untracked'], ['hosts', 'untracked'], ['image.bin', 'untracked'], ['notes.md', 'untracked'], ['src/main.js', 'untracked']])
+  assert.doesNotMatch(JSON.stringify(snap), /secret|draft/)
+  assert.equal(ss.workspaceSnapshot(folder, { group: 4 }), null)
+  assert.deepEqual(ss.readPrivateFile(folder, 'notes.md'), { preview: 'draft\n', size: 6 })
+  assert.deepEqual(ss.readPrivateFile(folder, '.env'), { omitted: true })
+  assert.deepEqual(ss.readPrivateFile(folder, 'hosts'), { omitted: true })
+  assert.deepEqual(ss.readPrivateFile(folder, 'image.bin'), { binary: true, size: 3 })
+  assert.deepEqual(ss.readPrivateFile(folder, '../outside'), { missing: true })
+  assert.deepEqual(ss.readPrivateFile(folder, '/etc/hosts'), { missing: true })
+  assert.deepEqual(ss.readPrivateFile(folder, 'nothing.md'), { missing: true })
+  const big = ss.readPrivateFile(folder, 'src/main.js')
+  assert.deepEqual([big.preview.length, big.size, big.truncated], [16384, 20_000, true])
+  assert.equal(ss.projectName('/x/My Paper (v2)'), 'My-Paper-v2-')
+})
+
+test('session prompts run one at a time, in order: typed into the session\'s tmux pane, else the session resumed headless', { skip: process.platform === 'win32' }, async () => {
+  const bin = sessionsHome('queue-bin'), work = sessionsHome('queue-work')
+  mkdirSync(bin, { recursive: true }); mkdirSync(work, { recursive: true })
+  // a stand-in for tmux: lists one pane, keeps buffers in files, and a pasted prompt shows in the session's log when Enter is sent
+  const tmux = join(bin, 'tmux.mjs')
+  writeFileSync(tmux, `import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+const dir = ${JSON.stringify(work)}, [cmd, ...rest] = process.argv.slice(2), arg = f => rest[rest.indexOf(f) + 1]
+if (cmd === 'list-panes') process.stdout.write(readFileSync(dir + '/panes', 'utf8'))
+else if (cmd === 'load-buffer') { let s = ''; process.stdin.on('data', b => { s += b }); process.stdin.on('end', () => writeFileSync(dir + '/buf-' + arg('-b'), s)) }
+else if (cmd === 'paste-buffer') { appendFileSync(dir + '/pasted', JSON.stringify([arg('-t'), readFileSync(dir + '/buf-' + arg('-b'), 'utf8')]) + '\\n'); rmSync(dir + '/buf-' + arg('-b')) }
+else if (cmd === 'send-keys') appendFileSync(readFileSync(dir + '/log', 'utf8'), JSON.stringify({ type: 'user', message: { content: 'typed' } }) + '\\n')
+else if (cmd === 'delete-buffer') rmSync(dir + '/buf-' + arg('-b'), { force: true })
+`)
+  writeFileSync(join(bin, 'tmux'), `#!/bin/sh\nexec '${process.execPath}' '${tmux}' "$@"\n`, { mode: 0o700 })
+  // a stand-in for a resumed Claude Code: what it was run with, in which folder, and the prompt
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncat > '${work}/resumed-prompt'\necho "$(pwd -P) $*" > '${work}/resumed'\n`, { mode: 0o700 })
+  process.env.PATH = bin + ':' + GIT_DIR_OF + ':/usr/bin:/bin'
+  const live = 'dddd4444-0000-4000-8000-000000000004', headless = 'eeee5555-0000-4000-8000-000000000005'
+  const liveLog = sessionsHome('.claude', 'projects', '-live', live + '.jsonl')
+  const folder = sessionsHome('projects', 'headless')
+  mkdirSync(folder, { recursive: true })
+  writeLog(liveLog, [{ type: 'user', cwd: work, message: { content: 'earlier' } }])
+  writeLog(sessionsHome('.claude', 'projects', '-headless', headless + '.jsonl'), [{ type: 'user', cwd: folder, message: { content: 'earlier' } }])
+  writeFileSync(join(work, 'log'), liveLog)
+  // the session's client in its pane: found by the session it resumed
+  const pane = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e5)', 'claude', '--resume', live], { stdio: 'ignore' })
+  try {
+    writeFileSync(join(work, 'panes'), `paper:0.1\t${pane.pid}\tnode\n`)
+    await sleep(300)
+    assert.deepEqual(ss.tmuxPane(live, 'claude-code'), { target: 'paper:0.1', pid: pane.pid })
+    assert.equal(ss.tmuxPane(headless, 'claude-code'), null)
+    assert.equal(ss.tmuxPane(live, 'codex'), null, 'a pane of another client')
+    const posts = [], queueFile = sessionsHome('queue.json')
+    const post = async (op, fields) => { posts.push([op, fields]); return {} }
+    const cmd = [join(bin, 'claude'), ...sb.commandsFor('claude-code', 'claude', 'claude-opus-5-5').full.slice(1)]
+    let queue = new ss.PromptQueue({ kind: 'claude-code', cmd, workspace: null, post, path: queueFile })
+    queue.add({ id: 1, lease: 'l1', text: 'first, typed', local_session: live, session_id: 7 })
+    queue.add({ id: 2, lease: 'l2', text: 'second, resumed', local_session: headless, session_id: 8 })
+    // what was accepted is still there after a restart
+    queue = new ss.PromptQueue({ kind: 'claude-code', cmd, workspace: null, post, path: queueFile })
+    assert.deepEqual(queue.pending.map(p => p.id), [1, 2])
+    let on = true
+    const done = queue.run(() => !on)
+    for (let i = 0; i < 100 && !existsSync(join(work, 'pasted')); i++) await sleep(50)
+    assert.deepEqual(readFileSync(join(work, 'pasted'), 'utf8').trim().split('\n').map(l => JSON.parse(l)), [['paper:0.1', 'first, typed']])
+    await sleep(600)
+    assert.ok(!existsSync(join(work, 'resumed')), 'the next prompt waits for the turn to end')
+    assert.deepEqual([queue.current?.id, queue.pending.length, JSON.parse(readFileSync(queueFile, 'utf8')).prompts.length], [1, 1, 1])
+    appendFileSync(liveLog, JSON.stringify({ type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }] } }) + '\n')
+    for (let i = 0; i < 100 && !existsSync(join(work, 'resumed')); i++) await sleep(50)
+    for (let i = 0; i < 40 && queue.current; i++) await sleep(50)
+    assert.equal(readFileSync(join(work, 'resumed-prompt'), 'utf8'), 'second, resumed')
+    const [where, ...args] = readFileSync(join(work, 'resumed'), 'utf8').trim().split(' ')
+    assert.equal(where, realpathSync(folder))
+    assert.deepEqual(args.slice(-2), ['--resume', headless])
+    assert.ok(!args.includes('--no-session-persistence'))
+    assert.deepEqual(posts, [['session-prompt', { id: 1, lease: 'l1', ok: true, started: true }], ['session-prompt', { id: 2, lease: 'l2', ok: true, started: true }]])
+    // a session that is gone fails its prompt, said once
+    queue.add({ id: 3, lease: 'l3', text: 'lost', local_session: 'ffff6666-0000-4000-8000-000000000006', session_id: 9 })
+    for (let i = 0; i < 40 && posts.length < 3; i++) await sleep(50)
+    assert.deepEqual(posts[2], ['session-prompt', { id: 3, lease: 'l3', ok: false, error: 'The local session working directory was not found.' }])
+    on = false
+    await done
+  } finally { pane.kill() }
+})
+
+test('a session in the desktop app\'s terminal is handed to the app, which types it and answers; a stale or closed app is passed over', async () => {
+  const s = await import('../src/sessions.js')
+  const dir = s.APP_DIR(), terminals = join(dir, 'terminals.json')
+  mkdirSync(join(dir, 'prompts'), { recursive: true })
+  writeFileSync(terminals, JSON.stringify({ pid: process.pid, updated_at: Date.now(), sessions: [{ session: 'sess-1', terminal: 't1', app: 'claude' }] }))
+  assert.deepEqual(s.appTerminal('sess-1'), { session: 'sess-1', terminal: 't1', app: 'claude' })
+  assert.equal(s.appTerminal('sess-2'), null)
+  // the app takes what is handed to it and says it typed it
+  const typed = []
+  const app = setInterval(() => {
+    for (const f of listDir(join(dir, 'prompts'))) {
+      if (f.endsWith('.ack.json')) continue
+      const p = JSON.parse(readFileSync(join(dir, 'prompts', f), 'utf8'))
+      if (typed.some(x => x.id === p.id)) continue
+      typed.push(p)
+      writeFileSync(join(dir, 'prompts', p.id + '.ack.json'), JSON.stringify({ state: p.text === 'fail' ? 'error' : 'typed' }))
+    }
+  }, 20)
+  try {
+    assert.equal(await s.appSend('sess-1', 'Look at room 7', { pollMs: 10 }), true)
+    assert.equal(typed[0].session, 'sess-1')
+    assert.equal(typed[0].text, 'Look at room 7')
+    assert.equal(await s.appSend('sess-1', 'fail', { pollMs: 10 }), false)
+  } finally { clearInterval(app) }
+  // nothing is left behind, and an app that stopped answering is waited for no longer than asked
+  assert.deepEqual(listDir(join(dir, 'prompts')), [])
+  assert.equal(await s.appSend('sess-1', 'nobody', { timeout: 60, pollMs: 10 }), false)
+  assert.deepEqual(listDir(join(dir, 'prompts')), [])
+  // a reading older than fifteen seconds, or from a process that ended, says nothing
+  writeFileSync(terminals, JSON.stringify({ pid: process.pid, updated_at: Date.now() - 60_000, sessions: [{ session: 'sess-1' }] }))
+  assert.equal(s.appTerminal('sess-1'), null)
+  writeFileSync(terminals, JSON.stringify({ pid: 2 ** 22 + 17, updated_at: Date.now(), sessions: [{ session: 'sess-1' }] }))
+  assert.equal(s.appTerminal('sess-1'), null)
+})
+
+function listDir(dir) {
+  return existsSync(dir) ? execFileSync('ls', [dir], { encoding: 'utf8' }).split('\n').filter(Boolean) : []
+}
