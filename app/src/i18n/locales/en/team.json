@@ -120,6 +120,14 @@
       "everyone": "{{by}} wrote to everyone in #{{room}}",
       "reply": "{{by}} answered you in #{{room}}",
       "allRead": "Mark all as read"
+    },
+    "files": {
+      "region": "Team files changed on this computer",
+      "opened": "{{name}} is open on this computer. Save it, then come back here to put it back in the team.",
+      "changed": "{{name}} ({{space}}) was changed on this computer",
+      "save": "Save to the team",
+      "forget": "Let it go",
+      "saved": "{{name}} is saved in the team."
     }
   }
 }

@@ -202,6 +202,26 @@ describe("where the pages are", () => {
   });
 });
 
+describe("team files opened on this computer", () => {
+  it("offers to save a file changed here back to the team, or to let it go", async () => {
+    const team = fakeTeam();
+    team.filesHere = [
+      { id: "f1", space: "lab", name: "plans/week.md", path: "/tmp/week.md", changed: true },
+      { id: "f2", space: "lab", name: "notes.md", path: "/tmp/notes.md", changed: false },
+      { id: "f3", space: "lab", name: "deck.pptx", path: "/tmp/deck.pptx", changed: true },
+    ];
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    expect(await screen.findByText("week.md (lab) was changed on this computer")).toBeTruthy();
+    expect(screen.queryByText(/notes\.md/)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Save to the team" })[0]);
+    await waitFor(() => expect(team.sent("shoal_team_file_save")).toEqual([{ id: "f1" }]));
+    fireEvent.click(screen.getAllByRole("button", { name: "Let it go" }).at(-1)!);
+    await waitFor(() => expect(team.sent("shoal_team_file_forget")).toEqual([{ id: "f3" }]));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Team files changed on this computer" })).toBeNull());
+  });
+});
+
 describe("messages in the team for the person", () => {
   const mention = { id: 31, space: "lab", group: 4, room: "Importer", by: "bo", text: "@ada the importer reads the file twice", why: "mention" };
 

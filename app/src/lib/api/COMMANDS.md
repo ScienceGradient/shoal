@@ -132,6 +132,10 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal_set_team_prefs` | `lib/api/team.ts` | `{ prefs }` | — |
 | `shoal_team_attention` | `lib/api/team.ts` | — | `AttentionItem[]` |
 | `shoal_team_attention_seen` | `lib/api/team.ts` | `{ space?, group? }` | — |
+| `shoal_team_files` | `lib/api/team.ts` | — | `TeamFileHere[]` |
+| `shoal_team_file_save` | `lib/api/team.ts` | `{ id }` | — |
+| `shoal_team_file_forget` | `lib/api/team.ts` | `{ id }` | — |
+| `shoal_team_file_show` | `lib/api/team.ts` | `{ id }` | — |
 | `shoal_standby` | `lib/api/team.ts` | `{ space, action: "status" \| "on" \| "off", client: "codex" \| "claude-code", trust: "read-only" \| "full" \| null }` | `StandbyStatus` for `status`, the command's `data` otherwise |
 | `shoal_team_hand` | `lib/api/team.ts` | `{ login, space, group, message, say, cols, rows }` | `TerminalInfo`: the agent's client started on the message in a terminal of the app |
 | `shoal_team_delivery` | `lib/api/team.ts` | — | `boolean`: whether the app types the team's prompts into its terminals (off until the person turns it on) |

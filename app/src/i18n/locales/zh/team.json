@@ -120,6 +120,14 @@
       "everyone": "{{by}} 在 #{{room}} @了所有人",
       "reply": "{{by}} 在 #{{room}} 回复了你",
       "allRead": "全部标为已读"
+    },
+    "files": {
+      "region": "在本机改过的团队文件",
+      "opened": "{{name}} 已在本机打开。改完保存，再回到这里存回团队。",
+      "changed": "{{name}}（{{space}}）在本机改过",
+      "save": "存回团队",
+      "forget": "不存了",
+      "saved": "{{name}} 已存回团队。"
     }
   }
 }

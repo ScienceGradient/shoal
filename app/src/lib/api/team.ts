@@ -130,6 +130,10 @@ export interface TeamPrefs {
 export const teamApi = {
   person: () => invoke<Person>("shoal_person"),
   attention: () => invoke<AttentionItem[]>("shoal_team_attention"),
+  filesHere: () => invoke<TeamFileHere[]>("shoal_team_files"),
+  saveFile: (id: string) => invoke<void>("shoal_team_file_save", { id }),
+  forgetFile: (id: string) => invoke<void>("shoal_team_file_forget", { id }),
+  showFile: (id: string) => invoke<void>("shoal_team_file_show", { id }),
   attentionSeen: (space?: string, group?: number) => invoke<void>("shoal_team_attention_seen", { space, group }),
   signIn: () => invoke<SignInAsked>("shoal_person_sign_in"),
   signInPoll: () => invoke<SignInAnswer>("shoal_person_sign_in_poll"),
@@ -193,7 +197,18 @@ export interface ViewLook {
 export type ViewHeard =
   | { kind: "page"; url: string; loading: boolean }
   | { kind: "signed_out" }
-  | { kind: "download"; name: string; path: string; done: boolean; ok: boolean };
+  | { kind: "download"; name: string; path: string; done: boolean; ok: boolean }
+  | { kind: "file"; name: string; error: string | null };
+
+/** A team file opened on this computer (`team_files::Shown`) */
+export interface TeamFileHere {
+  id: string;
+  space: string;
+  name: string;
+  path: string;
+  /** Changed here since it was read, or last saved back */
+  changed: boolean;
+}
 
 /** The event the pages are heard on */
 export const VIEW_EVENT = "team-view";

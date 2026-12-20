@@ -13,6 +13,7 @@ import { roomOf, teamApi, teamView, VIEW_EVENT, type AttentionItem, type TeamLin
 import { toast } from "@/lib/toast";
 import { roomOpened, roomPath, useTeamAttention, useWantedRoom, wantRoom } from "./attention";
 import { takeTeamHand, usePendingTeamHand } from "./hand";
+import { FilesHere, filesHereKey } from "./FilesHere";
 import { HandSheet } from "./HandSheet";
 import { RoomPanel } from "./RoomPanel";
 import { meKey, personKey, useMe, usePerson, useSignOut } from "./hooks";
@@ -117,6 +118,10 @@ export function TeamPage() {
           localStorage.setItem(SPACE_KEY, s);
           setSpace(s);
         }
+      } else if (payload.kind === "file") {
+        if (payload.error) toast.error(payload.error);
+        else toast.success(t("team.files.opened", { name: payload.name.split("/").pop() }));
+        void qc.invalidateQueries({ queryKey: filesHereKey });
       } else if (payload.kind === "signed_out") {
         // the session the app kept ended on the site: the tab signs in again
         forgetView();
@@ -268,6 +273,7 @@ export function TeamPage() {
           {failed}
         </p>
       )}
+      <FilesHere />
       <div id="main-content" className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <SiteView start={start} onError={setFailed} />

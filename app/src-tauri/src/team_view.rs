@@ -48,6 +48,8 @@ pub enum Heard {
     SignedOut,
     /// A download started, or ended in the Downloads folder
     Download { name: String, path: String, done: bool, ok: bool },
+    /// A team file was opened on this computer (`shoal://v1/team-file`), or could not be (`error`)
+    File { name: String, error: Option<String> },
 }
 
 const EVENT: &str = "team-view";
@@ -199,8 +201,33 @@ static OPENED: AtomicU32 = AtomicU32::new(0);
 
 /// An address the pages leave for: a `shoal://` link is the app's own (a message handed to an agent, a task sent), taken
 /// here as one from outside is, which only opens its confirmation; any other opens in the system's browser.
+/// A team file the pages link to open here: read from the site, written to the app's folder, and opened in its
+/// program (a document) or shown in Finder (anything else). The tab is told either way.
+fn open_here(app: &AppHandle, url: &Url) {
+    let (app, url) = (app.clone(), url.to_string());
+    tauri::async_runtime::spawn(async move {
+        let Some(opened) = shoal_link::commands::shoal_team_file_open(&url).await else {
+            return;
+        };
+        let name = url::Url::parse(&url)
+            .ok()
+            .and_then(|u| u.query_pairs().find(|(k, _)| k == "name").map(|(_, v)| v.into_owned()))
+            .unwrap_or_default();
+        let shown = opened.and_then(|o| {
+            if o.document {
+                app.opener().open_path(o.path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+            } else {
+                tauri_plugin_opener::reveal_item_in_dir(&o.path).map_err(|e| e.to_string())
+            }
+        });
+        tell(&app, Heard::File { name, error: shown.err() });
+    });
+}
+
 fn leave(app: &AppHandle, url: &Url) {
-    if url.scheme() == "shoal" {
+    if url.scheme() == "shoal" && url.path() == "/team-file" {
+        open_here(app, url);
+    } else if url.scheme() == "shoal" {
         crate::deeplink::handle_url(app, url.as_str(), false, "the team pages");
     } else {
         let _ = app.opener().open_url(url.as_str(), None::<&str>);
@@ -213,7 +240,9 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
     let (load_app, load_site) = (app.clone(), site.clone());
     let (win_app, win_site) = (app.clone(), site.clone());
     let dl_app = app.clone();
+    // files dragged from Finder go to the pages, which take them as a browser's would (the composer, team files)
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::External("about:blank".parse().unwrap()))
+        .disable_drag_drop_handler()
         .on_navigation(move |url| {
             if signs_in(url, &nav_site) {
                 tell(&nav_app, Heard::SignedOut);

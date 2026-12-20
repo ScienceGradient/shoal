@@ -77,12 +77,12 @@ fn said(e: SiteError) -> String {
 
 /// The person's own client, or why there is none: nobody signed in here, or the site ended the session (which is then
 /// forgotten, as `person::me` does).
-fn as_person(client: &Client, store: &Store) -> Result<Client, String> {
+pub(crate) fn as_person(client: &Client, store: &Store) -> Result<Client, String> {
     let kept = store.read(client.site()).ok_or_else(|| say("teamSignedOut", &[]))?;
     Ok(person::with_session(client, &kept.session))
 }
 
-fn ended(client: &Client, store: &Store, e: SiteError) -> String {
+pub(crate) fn ended(client: &Client, store: &Store, e: SiteError) -> String {
     if person::ended(&e) {
         store.forget(client.site());
         return say("teamSignedOut", &[]);

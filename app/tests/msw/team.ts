@@ -19,6 +19,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     delivery: false,
     prefs: { usage: true, notify: true },
     /** The team's messages for the person not yet read (`team_attention`) */
+    /** Team files opened on this computer (`team_files::Shown`) */
+    filesHere: [] as { id: string; space: string; name: string; path: string; changed: boolean }[],
     attention: [] as { id: number; space: string; group: number; room: string; by: string; text: string; why: string }[],
     /** What this computer's sessions used, by session id, as the usage records answer */
     used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
@@ -79,6 +81,14 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     }),
     answer("shoal_team_delivery", () => backend.delivery),
     answer("shoal_set_team_delivery", ({ on }) => (backend.delivery = on)),
+    answer("shoal_team_files", () => backend.filesHere),
+    answer("shoal_team_file_save", ({ id }) => {
+      backend.filesHere = backend.filesHere.map((f) => (f.id === id ? { ...f, changed: false } : f));
+    }),
+    answer("shoal_team_file_forget", ({ id }) => {
+      backend.filesHere = backend.filesHere.filter((f) => f.id !== id);
+    }),
+    answer("shoal_team_file_show", () => null),
     answer("shoal_team_attention", () => backend.attention),
     answer("shoal_team_attention_seen", ({ space, group }) => {
       backend.attention = space ? backend.attention.filter((i) => !(i.space === space && i.group === group)) : [];

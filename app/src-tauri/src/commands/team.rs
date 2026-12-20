@@ -59,6 +59,27 @@ pub fn shoal_set_team_prefs(prefs: shoal_link::team_prefs::TeamPrefs) -> Result<
 }
 
 #[tauri::command]
+pub fn shoal_team_files() -> Vec<shoal_link::team_files::Shown> {
+    shoal::shoal_team_files()
+}
+
+#[tauri::command]
+pub async fn shoal_team_file_save(id: String) -> Result<(), String> {
+    shoal::shoal_team_file_save(id).await
+}
+
+#[tauri::command]
+pub fn shoal_team_file_forget(id: String) -> Result<(), String> {
+    shoal::shoal_team_file_forget(id)
+}
+
+#[tauri::command]
+pub fn shoal_team_file_show(id: String) -> Result<(), String> {
+    let file = shoal::shoal_team_files().into_iter().find(|f| f.id == id).ok_or("No such file here.")?;
+    tauri_plugin_opener::reveal_item_in_dir(&file.path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn shoal_room_sessions(space: String, group: u64) -> Result<serde_json::Value, String> {
     shoal::shoal_room_sessions(space, group).await
 }

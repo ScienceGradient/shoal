@@ -340,6 +340,69 @@ pub async fn shoal_person_me() -> Result<Option<serde_json::Value>, String> {
     crate::person::me(&Client::new(http(&link.site), &link.site, None), &person_store()).await
 }
 
+// ---- team files opened on this computer (team_files.rs)
+
+fn team_files_kept() -> crate::team_files::Files {
+    crate::team_files::Files::new(&data())
+}
+
+/// A team file opened here, and whether it is a document to open in its program (else it is shown in Finder).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedHere {
+    pub path: std::path::PathBuf,
+    pub document: bool,
+}
+
+/// A team file the pages link (`shoal://v1/team-file?…`), read from the site as the person and written here. `None`
+/// for a link of another kind.
+pub async fn shoal_team_file_open(url: &str) -> Option<Result<OpenedHere, String>> {
+    let link = match crate::team_files::file_link(url)? {
+        Ok(link) => link,
+        Err(e) => return Some(Err(e)),
+    };
+    Some(async {
+        let client = person_client();
+        if link.site != client.site() {
+            return Err(say("teamFileOtherSite", &[("site", &link.site)]));
+        }
+        let store = person_store();
+        let me = crate::room::as_person(&client, &store)?;
+        let (bytes, base) = crate::team_files::fetch(&me, &link.space, &link.name)
+            .await
+            .map_err(|e| crate::room::ended(&client, &store, e))?;
+        let opened = team_files_kept().keep(&link.site, &link.space, &link.name, &base, &bytes)?;
+        Ok(OpenedHere { document: crate::team_files::is_document(&link.name), path: opened.path })
+    }
+    .await)
+}
+
+/// `shoal_team_files`: the team files opened here, of the site the app is signed in to, and which changed here.
+pub fn shoal_team_files() -> Vec<crate::team_files::Shown> {
+    team_files_kept().shown(&current().site)
+}
+
+/// `shoal_team_file_save`: the copy here saved back to the team on the version it was read at; refused when the
+/// file changed in the team since, the copy staying here.
+pub async fn shoal_team_file_save(id: String) -> Result<(), String> {
+    let kept = team_files_kept();
+    let opened = kept.get(&id).ok_or_else(|| say("teamFileLink", &[]))?;
+    let bytes = std::fs::read(&opened.path).map_err(|e| e.to_string())?;
+    let client = person_client();
+    let store = person_store();
+    let me = crate::room::as_person(&client, &store)?;
+    match crate::team_files::save(&me, &opened, &bytes).await {
+        Ok(sha) => kept.saved(&id, &sha, &bytes),
+        Err(e) if e.status() == Some(409) => Err(say("teamFileChangedThere", &[("name", &opened.name)])),
+        Err(e) => Err(crate::room::ended(&client, &store, e)),
+    }
+}
+
+/// `shoal_team_file_forget`: the copy here is not to be saved, and goes.
+pub fn shoal_team_file_forget(id: String) -> Result<(), String> {
+    team_files_kept().forget(&id)
+}
+
 fn person_client() -> Client {
     let link = current();
     Client::new(http(&link.site), &link.site, None)
