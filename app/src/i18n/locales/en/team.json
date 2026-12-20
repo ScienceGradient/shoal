@@ -35,7 +35,11 @@
       "mapped_other": "{{count}} sessions mapped",
       "trustFull": "Full trust: let the team use its tools in a folder this computer chose",
       "delivery": "Type the team's prompts into the app's terminals",
-      "deliveryHint": "A session mapped to a room that runs in one of the app's terminals gets the room's mentions there, as if you pasted them."
+      "deliveryHint": "A session mapped to a room that runs in one of the app's terminals gets the room's mentions there, as if you pasted them.",
+      "notify": "Notify me when a teammate mentions or answers me",
+      "notifyHint": "A system notification, also while the window is closed; clicking it opens that room.",
+      "usage": "Report what this computer's sessions in rooms used",
+      "usageHint": "Token counts and cost from the sessions' own logs, as the agent that runs them, for the team's \"Team and usage\". Nothing a session said."
     },
     "view": {
       "back": "Back",
@@ -71,7 +75,9 @@
         "failed": "failed",
         "idle": "idle",
         "error": "error"
-      }
+      },
+      "used": "{{tokens}} tokens · {{cost}} here",
+      "usedHint": "Read from this computer's own session logs. Unless turned off under \"This computer\", the app reports it to the team's \"Team and usage\"."
     },
     "share": {
       "open": "Share a session",

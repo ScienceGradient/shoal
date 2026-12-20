@@ -108,6 +108,14 @@ export interface TeamLink {
   url: string;
 }
 
+/** What the app does for the person's team spaces on its own; both on until turned off */
+export interface TeamPrefs {
+  /** report the usage of this computer's sessions in team rooms */
+  usage: boolean;
+  /** a system notification when a teammate mentions or answers the person */
+  notify: boolean;
+}
+
 export const teamApi = {
   person: () => invoke<Person>("shoal_person"),
   signIn: () => invoke<SignInAsked>("shoal_person_sign_in"),
@@ -121,6 +129,8 @@ export const teamApi = {
   /** Whether the app types the team's prompts into the sessions its terminals run */
   delivery: () => invoke<boolean>("shoal_team_delivery"),
   setDelivery: (on: boolean) => invoke<boolean>("shoal_set_team_delivery", { on }),
+  prefs: () => invoke<TeamPrefs>("shoal_team_prefs"),
+  setPrefs: (prefs: TeamPrefs) => invoke<TeamPrefs>("shoal_set_team_prefs", { prefs }),
   /** A room's sessions, and the person's own in no room yet */
   roomSessions: (space: string, group: number) => invoke<RoomSessions>("shoal_room_sessions", { space, group }),
   /** Puts one of the person's sessions in the room (`on`), or takes it out */

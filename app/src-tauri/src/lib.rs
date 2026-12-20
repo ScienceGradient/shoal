@@ -242,6 +242,8 @@ pub fn run() {
             commands::team::shoal_standby,
             commands::team::shoal_team_delivery,
             commands::team::shoal_set_team_delivery,
+            commands::team::shoal_team_prefs,
+            commands::team::shoal_set_team_prefs,
             commands::link::shoal_task,
             commands::link::shoal_job_folder,
             commands::link::shoal_start_job,

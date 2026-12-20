@@ -17,6 +17,9 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     spaces: start.spaces ?? ["lab"],
     agents: start.agents ?? ["ada-claude"],
     delivery: false,
+    prefs: { usage: true, notify: true },
+    /** What this computer's sessions used, by session id, as the usage records answer */
+    used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
     standby: null as StandbyStatus | null,
     signIn: "pending" as "pending" | "approved",
     /** The page the app's view of the site shows, as `team_view_url` answers */
@@ -74,6 +77,15 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     }),
     answer("shoal_team_delivery", () => backend.delivery),
     answer("shoal_set_team_delivery", ({ on }) => (backend.delivery = on)),
+    answer("shoal_team_prefs", () => backend.prefs),
+    answer("shoal_set_team_prefs", ({ prefs }) => (backend.prefs = prefs)),
+    answer("get_session_usage_summary", ({ sessionId }) => {
+      const u = backend.used[sessionId];
+      return {
+        totalRequests: u ? 3 : 0, totalCost: u?.cost ?? "0", totalInputTokens: u?.input ?? 0, totalOutputTokens: u?.output ?? 0,
+        totalCacheCreationTokens: 0, totalCacheReadTokens: u?.cacheRead ?? 0, successRate: 1, realTotalTokens: 0, cacheHitRate: 0,
+      };
+    }),
     answer("shoal_standby", ({ action }) => {
       if (action === "on") backend.standby = { ...aStandby(), running: true };
       if (action === "off") backend.standby = { ...aStandby(), running: false };

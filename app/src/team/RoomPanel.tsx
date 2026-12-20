@@ -3,7 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { formatTokensCompact } from "@/components/usage/format";
+import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { shoalApi, type OutsideSession, type TerminalInfo } from "@/lib/api/shoal";
+import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
 import { sessionHash, teamApi, type FreeSession, type RoomSession } from "@/lib/api/team";
 import { toast } from "@/lib/toast";
@@ -164,6 +167,25 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
   );
 }
 
+/** What a session of this computer used, as its own logs count it: the numbers the app reports to the team */
+function Used({ app, id }: { app: string; id: string }) {
+  const { t, i18n } = useTranslation();
+  const { moneyCompact } = useMoneyFormat();
+  const { data } = useQuery({
+    queryKey: ["team", "used", app, id],
+    queryFn: () => usageApi.getSessionUsageSummary(app, id),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  if (!data?.totalRequests) return null;
+  const tokens = data.totalInputTokens + data.totalOutputTokens + data.totalCacheReadTokens + data.totalCacheCreationTokens;
+  return (
+    <p className="mt-0.5 text-[12px] text-fg-3" title={t("team.room.usedHint")}>
+      {t("team.room.used", { tokens: formatTokensCompact(tokens, i18n.language), cost: moneyCompact(Number(data.totalCost) || 0) })}
+    </p>
+  );
+}
+
 function Mine({
   session: s,
   here,
@@ -200,6 +222,7 @@ function Mine({
         @{s.agent} · {where}
         {state && ` · ${t(`team.room.state.${state}`)}`}
       </p>
+      {(terminal?.session || out) && <Used app={terminal?.app ?? out!.app} id={terminal?.session ?? out!.sessionId} />}
       {terminal?.asking && (
         <div className="mt-2 rounded-md bg-subtle px-2 py-1.5">
           <p className="line-clamp-3 break-all font-mono text-[11px] text-fg-1" title={terminal.asking.what}>

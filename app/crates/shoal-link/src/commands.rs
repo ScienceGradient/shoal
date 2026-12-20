@@ -592,8 +592,38 @@ pub async fn shoal_report_now(
     usage: &(dyn Fn(&Session) -> Option<Usage> + Sync),
 ) -> Vec<ReportEntry> {
     let link = current();
-    report::report_once(&http(&link.site), &home(), &data(), &link, sessions, usage).await;
+    let team = if crate::team_prefs::read(&data()).usage { team_spaces(&link).await } else { report::TeamSpaces::new() };
+    report::report_once(&http(&link.site), &home(), &data(), &link, &team, sessions, usage).await;
     report::recent()
+}
+
+/// Each of this computer's agents' team spaces, as the person's own account says them; none while the person has
+/// not signed in here (no room's session is then reported).
+async fn team_spaces(link: &crate::link::Link) -> report::TeamSpaces {
+    let mut team = report::TeamSpaces::new();
+    let Ok(Some(me)) = crate::person::me(&Client::new(http(&link.site), &link.site, None), &person_store()).await else {
+        return team;
+    };
+    let ours: Vec<&str> = link.agents.iter().map(|a| a.login.as_str()).collect();
+    for space in me.get("spaces").and_then(|s| s.as_array()).into_iter().flatten() {
+        let Some(name) = space.get("login").and_then(|l| l.as_str()) else { continue };
+        for agent in space.get("agents").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|a| a.as_str()) {
+            if ours.contains(&agent) {
+                team.entry(agent.to_string()).or_default().push(name.to_string());
+            }
+        }
+    }
+    team
+}
+
+/// `shoal_team_prefs`: the person's switches for the team (`team_prefs`).
+pub fn shoal_team_prefs() -> crate::team_prefs::TeamPrefs {
+    crate::team_prefs::read(&data())
+}
+
+/// `shoal_set_team_prefs`: turn them on or off.
+pub fn shoal_set_team_prefs(prefs: crate::team_prefs::TeamPrefs) -> Result<crate::team_prefs::TeamPrefs, String> {
+    crate::team_prefs::write(&data(), prefs)
 }
 
 /// A round of reports every 10 minutes for as long as the app runs; while nobody is signed in, it does nothing.

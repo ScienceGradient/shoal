@@ -138,6 +138,11 @@ describe("the Team tab", () => {
     await waitFor(() => expect(team.sent("shoal_standby")).toContainEqual({ space: "lab", action: "on", client: "claude-code", trust: "read-only" }));
     fireEvent.click(screen.getByRole("switch", { name: /Type the team's prompts/ }));
     await waitFor(() => expect(team.delivery).toBe(true));
+    // what the app does for the team on its own: on until the person turns it off
+    const usage = screen.getByRole("switch", { name: /Report what this computer's sessions in rooms used/ });
+    expect(usage.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(usage);
+    await waitFor(() => expect(team.sent("shoal_set_team_prefs")).toEqual([{ prefs: { usage: false, notify: true } }]));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(2));
   });
@@ -201,11 +206,15 @@ describe("the room beside its page", () => {
       { id: 8, agent: "bo-codex", agent_id: 2, client: "codex", model: null, label: "Docs", branch: null, state: "idle", last_active_at: 1, online: true, owner: "bo" },
     ];
     team.terminals = [{ id: "t1", app: "claude", title: "ada-claude", startedAt: 1, session: "sess-a", activity: "waiting", asking: ask }];
+    team.used["sess-a"] = { input: 1200, output: 300, cacheRead: 48_500, cost: "0.42" };
     page();
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
     heard({ kind: "page", url: ROOM, loading: false });
     expect(await screen.findByText("Importer speed")).toBeTruthy();
     expect(screen.getByText(/@ada-claude · in the app · waiting for you/)).toBeTruthy();
+    // what it used, as this computer's own logs count it
+    expect(await screen.findByText(/^50K tokens · \$0\.42 here$/)).toBeTruthy();
+    expect(team.sent("get_session_usage_summary")).toContainEqual({ appType: "claude", sessionId: "sess-a" });
     // someone else's is only shown
     expect(screen.getByText("Docs")).toBeTruthy();
     expect(screen.getByText("@bo")).toBeTruthy();

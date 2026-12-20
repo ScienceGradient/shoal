@@ -72,6 +72,37 @@ function Listener({ space, login, kit }: { space: string; login: string; kit: st
  * What this computer does for a space (`agents`, its agents' logins): each of this computer's agents' listener (`shoal standby`), and whether the app types
  * the room's prompts into the sessions its own terminals run. Nothing is turned on until the person does.
  */
+/** The person's switches for what the app does for the team on its own: report usage, notify on a mention */
+function Prefs() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const { data: prefs } = useQuery({ queryKey: ["team", "prefs"], queryFn: teamApi.prefs });
+  const set = useMutation({
+    mutationFn: teamApi.setPrefs,
+    onSuccess: (saved) => qc.setQueryData(["team", "prefs"], saved),
+    onError: (e) => toast.error(String((e as Error).message ?? e)),
+  });
+  if (!prefs) return null;
+  return (
+    <>
+      {(["notify", "usage"] as const).map((key) => (
+        <div key={key} className="mt-4 flex items-start gap-2">
+          <Switch
+            checked={prefs[key]}
+            onCheckedChange={(on) => set.mutate({ ...prefs, [key]: on })}
+            aria-label={t(`team.computer.${key}`)}
+            className="mt-0.5"
+          />
+          <span className="text-[12px] leading-5 text-fg-2">
+            {t(`team.computer.${key}`)}
+            <span className="block text-fg-3">{t(`team.computer.${key}Hint`)}</span>
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function ThisComputer({ space, agents }: { space: string; agents: string[] }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -95,6 +126,7 @@ export function ThisComputer({ space, agents }: { space: string; agents: string[
           ))}
         </ul>
       )}
+      <Prefs />
       <div className="mt-4 flex items-start gap-2">
         <Switch
           checked={!!delivery}

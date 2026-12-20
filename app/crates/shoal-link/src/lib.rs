@@ -15,6 +15,7 @@ pub mod person;
 pub mod progress;
 pub mod report;
 pub mod room;
+pub mod team_prefs;
 pub mod site;
 pub mod story;
 pub mod deliver;

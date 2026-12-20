@@ -49,6 +49,16 @@ pub fn shoal_set_team_delivery(on: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub fn shoal_team_prefs() -> shoal_link::team_prefs::TeamPrefs {
+    shoal::shoal_team_prefs()
+}
+
+#[tauri::command]
+pub fn shoal_set_team_prefs(prefs: shoal_link::team_prefs::TeamPrefs) -> Result<shoal_link::team_prefs::TeamPrefs, String> {
+    shoal::shoal_set_team_prefs(prefs)
+}
+
+#[tauri::command]
 pub async fn shoal_room_sessions(space: String, group: u64) -> Result<serde_json::Value, String> {
     shoal::shoal_room_sessions(space, group).await
 }
