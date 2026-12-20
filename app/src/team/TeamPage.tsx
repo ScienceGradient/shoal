@@ -1,0 +1,198 @@
+import { listen } from "@tauri-apps/api/event";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, ArrowRight, Download, ExternalLink, House, LoaderCircle, LogOut, Monitor, RotateCw, UsersRound } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { AppPageHeader } from "@/components/shell/AppPageHeader";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { settingsApi } from "@/lib/api/settings";
+import { teamView, VIEW_EVENT, type ViewHeard } from "@/lib/api/team";
+import { meKey, personKey, useMe, usePerson, useSignOut } from "./hooks";
+import { SignIn } from "./SignIn";
+import { forgetView, SiteView } from "./SiteView";
+import { ThisComputer } from "./ThisComputer";
+
+const SPACE_KEY = "shoal.team.space";
+
+/** The space a page of the site is in: `/spaces/lab/chat` is in `lab` */
+export function spaceOf(url: string): string | null {
+  try {
+    const m = new URL(url).pathname.match(/^\/spaces\/([^/]+)/);
+    return m && m[1] !== "new" ? decodeURIComponent(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the pages open: the space last open, else the person's first, else making one */
+export function startOf(spaces: string[], kept: string | null): string {
+  const space = kept && spaces.includes(kept) ? kept : spaces[0];
+  return space ? `/spaces/${encodeURIComponent(space)}/chat` : "/spaces/new";
+}
+
+function Tool({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
+  return (
+    <Button variant="quiet" size="icon-compact" title={label} aria-label={label} onClick={onClick} disabled={disabled}>
+      {children}
+    </Button>
+  );
+}
+
+/**
+ * The Team tab: the person's team spaces as the site shows them, in the app and signed in as the person (not as one
+ * of their agents). The pages are the site's own, so the tab has all they have; what is the app's is around them:
+ * signing in and out, getting about the pages, and what this computer does for the space.
+ */
+export function TeamPage() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const { data: person, isPending } = usePerson();
+  const signedIn = !!person?.login;
+  const { data: me, error: meError } = useMe(signedIn);
+  const signOut = useSignOut();
+  const [space, setSpace] = useState<string | null>(() => localStorage.getItem(SPACE_KEY));
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [download, setDownload] = useState<Extract<ViewHeard, { kind: "download" }> | null>(null);
+  const [computer, setComputer] = useState(false);
+
+  useEffect(() => {
+    const off = listen<ViewHeard>(VIEW_EVENT, ({ payload }) => {
+      if (payload.kind === "page") {
+        setLoading(payload.loading);
+        if (!payload.loading) {
+          setFailed(null);
+          // signing out in the pages ends the session the app kept: asking who it is says so
+          void qc.invalidateQueries({ queryKey: meKey });
+        }
+        const s = spaceOf(payload.url);
+        if (s) {
+          localStorage.setItem(SPACE_KEY, s);
+          setSpace(s);
+        }
+      } else if (payload.kind === "signed_out") {
+        // the session the app kept ended on the site: the tab signs in again
+        forgetView();
+        signOut.mutate(undefined, { onSettled: () => qc.invalidateQueries({ queryKey: personKey }) });
+      } else {
+        setDownload(payload);
+      }
+    });
+    return () => void off.then((f) => f());
+  }, []);
+
+  const out = !signedIn || me === null;
+  const spaces = me?.spaces.map((s) => s.login) ?? [];
+  const start = startOf(spaces, space);
+  const header = (
+    <AppPageHeader
+      icon={<UsersRound className="h-4 w-4" strokeWidth={1.5} />}
+      title={t("team.title")}
+      subtitle={signedIn ? t("team.subtitle", { login: person!.login }) : t("team.subtitleOut")}
+      titleExtra={loading && !out ? <LoaderCircle className="h-3.5 w-3.5 animate-spin text-fg-3" aria-label={t("team.loading")} /> : null}
+      actions={
+        !out &&
+        me && (
+          <div className="flex items-center gap-1">
+            {download && (
+              <button
+                type="button"
+                className="mr-1 flex max-w-[260px] items-center gap-1.5 truncate rounded-md px-2 py-1 text-[12px] text-fg-2 hover:bg-subtle"
+                title={download.path}
+                onClick={() => void teamView.reveal().catch(() => undefined)}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {!download.done
+                    ? t("team.view.downloading", { name: download.name })
+                    : download.ok
+                      ? t("team.view.downloaded", { name: download.name })
+                      : t("team.view.downloadFailed", { name: download.name })}
+                </span>
+              </button>
+            )}
+            <Tool label={t("team.view.back")} onClick={() => void teamView.go("back")}>
+              <ArrowLeft className="h-4 w-4" />
+            </Tool>
+            <Tool label={t("team.view.forward")} onClick={() => void teamView.go("forward")}>
+              <ArrowRight className="h-4 w-4" />
+            </Tool>
+            <Tool label={t("team.view.reload")} onClick={() => void teamView.go("reload")}>
+              <RotateCw className="h-4 w-4" />
+            </Tool>
+            <Tool label={t("team.view.home")} onClick={() => void teamView.go(start)}>
+              <House className="h-4 w-4" />
+            </Tool>
+            <Tool label={t("team.computer.title")} onClick={() => setComputer(true)} disabled={!space}>
+              <Monitor className="h-4 w-4" />
+            </Tool>
+            <Tool
+              label={t("team.openOnSite")}
+              onClick={async () => {
+                const url = (await teamView.url().catch(() => null)) ?? `${person?.site ?? ""}${start}`;
+                await settingsApi.openExternal(url);
+              }}
+            >
+              <ExternalLink className="h-4 w-4" />
+            </Tool>
+            <Tool
+              label={t("team.signOut")}
+              onClick={() => {
+                forgetView();
+                signOut.mutate();
+              }}
+            >
+              <LogOut className="h-4 w-4" />
+            </Tool>
+          </div>
+        )
+      }
+    />
+  );
+
+  if (isPending) return header;
+  if (out) {
+    return (
+      <>
+        {header}
+        <SignIn site={person?.site ?? ""} />
+      </>
+    );
+  }
+  if (!me) {
+    return (
+      <>
+        {header}
+        <p className={meError ? "p-6 text-body text-danger" : "p-6 text-body text-fg-3"} role={meError ? "alert" : undefined}>
+          {meError ? String((meError as Error).message) : t("team.loading")}
+        </p>
+      </>
+    );
+  }
+  return (
+    <>
+      {header}
+      {failed && (
+        <p className="border-b border-border px-5 py-2 text-[12px] text-danger" role="alert">
+          {failed}
+        </p>
+      )}
+      <div id="main-content" className="flex min-h-0 flex-1 flex-col">
+        <SiteView start={start} onError={setFailed} />
+      </div>
+      <Dialog open={computer} onOpenChange={setComputer}>
+        <DialogContent className="max-w-md">
+          <DialogHeader className="border-b-0 bg-transparent pb-0">
+            <DialogTitle className="text-[15px] font-semibold">
+              {t("team.computer.title")}
+              {space && <span className="ml-2 font-normal text-fg-3">{space}</span>}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="px-6 pb-6 pt-3">{space && <ThisComputer space={space} agents={me.spaces.find((s) => s.login === space)?.agents ?? []} />}</div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

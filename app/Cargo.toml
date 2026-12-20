@@ -27,7 +27,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "5.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process", "io-util", "fs"] }
 # As the old app had it: the system's TLS and trust store by default (a company's own root certificate keeps working)
-reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks", "multipart"] }
+reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks"] }
 rusqlite = { version = "0.31", features = ["bundled", "backup", "hooks"] }
 toml = "0.8"
 toml_edit = "0.22"

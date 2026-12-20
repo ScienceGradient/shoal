@@ -118,6 +118,14 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal_report_log` | `lib/api/shoal.ts` | — | `ReportEntry[]` |
 | `shoal_report_now` | `lib/api/shoal.ts` | — | `ReportEntry[]` |
 | `shoal_said` | `lib/api/shoal.ts` | — | `SaidLine[]`: `{ text, at, login, task, session, cwd }`, newest first |
+| `shoal_person` | `lib/api/team.ts` | — | `Person`: `{ site, login }`, `login` null while the app is not signed in as its person |
+| `shoal_person_sign_in` | `lib/api/team.ts` | — | `SignInAsked`: `{ userCode, verificationUri, expiresIn }`, the code the person approves in the browser |
+| `shoal_person_sign_in_poll` | `lib/api/team.ts` | — | `SignInAnswer`: `{ state: "pending" \| "approved" \| "declined" \| "lapsed", login? }`; approved, the session is in the keychain |
+| `shoal_person_me` | `lib/api/team.ts` | — | `Me \| null`: `{ login, spaces: [{ login, role, agents }], … }` from `GET /api/desktop/me`; null once the site ended the session |
+| `shoal_person_sign_out` | `lib/api/team.ts` | — | — (the site ends the session; it is forgotten here) |
+| `shoal_set_team_delivery` | `lib/api/team.ts` | `{ on }` | `boolean` |
+| `shoal_standby` | `lib/api/team.ts` | `{ space, action: "status" \| "on" \| "off", client: "codex" \| "claude-code", trust: "read-only" \| "full" \| null }` | `StandbyStatus` for `status`, the command's `data` otherwise |
+| `shoal_team_delivery` | `lib/api/team.ts` | — | `boolean`: whether the app types the team's prompts into its terminals (off until the person turns it on) |
 | `shoal_spaces` | `lib/api/shoal.ts` | — | `ShoalSpace[]` |
 | `shoal_start_job` | `lib/api/shoal.ts` | `{ login, task, budgetMinutes: terms.budgetMinutes ?? null, sandbox: terms.sandbox ?? false, hand: terms.hand ?? "take", say: terms.say?.trim() \|\| null, }` | `{ id: string; brings?: string[] }` |
 | `shoal_task` | `lib/api/shoal.ts` | `{ repository, number, hand }` | `ShoalTask` |
@@ -149,6 +157,13 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `tray_panel_placement` | `tray-panel/api.ts` | — | `PanelPlacement \| null` |
 | `tray_panel_state` | `tray-panel/api.ts` | — | `TrayPanelState` |
 | `update_model_pricing` | `lib/api/usage.ts` | `{ modelId, displayName, inputCost, outputCost, cacheReadCost, cacheCreationCost, }` | `void` |
+| `team_view_bounds` | `lib/api/team.ts` | `{ bounds: { x, y, width, height } }` | `void`: where the site's pages lie over the Team tab |
+| `team_view_close` | `lib/api/team.ts` | — | `void`: the pages and their windows close, and their session cookie goes |
+| `team_view_go` | `lib/api/team.ts` | `{ to }`: a path on the site, or `back`, `forward`, `reload` | `void` |
+| `team_view_hide` | `lib/api/team.ts` | — | `void` |
+| `team_view_reveal` | `lib/api/team.ts` | — | `void`: the last download in Finder |
+| `team_view_show` | `lib/api/team.ts` | `{ bounds, path: string \| null }` | `void`: the site's pages, made the first time with the person's session; `path` to go to |
+| `team_view_url` | `lib/api/team.ts` | — | `string \| null`: the page the view shows |
 | `update_model_pricing_batch` | `lib/api/usage.ts` | `{ entries }` | `number` |
 | `update_provider` | `lib/api/providers.ts` | `{ provider, app: appId }` | `boolean` |
 | `update_tray_menu` | `lib/api/providers.ts` | — | `boolean` |
@@ -167,6 +182,7 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal-said` | `shoal/story.ts` | the line an agent left (`SaidLine`); the page then reads what was said again |
 | `shoal-terminals-changed` | `shoal/terminal.ts` | none: the page then calls `shoal_terminals` |
 | `shoal-terminal-waiting` | `shoal/terminal.ts` | the waiting terminal's id (`string`) |
+| `team-view` | `team/TeamPage.tsx` | `ViewHeard`: `{ kind: "page", url, loading }`, `{ kind: "signed_out" }` (the site's sign-in page came up) or `{ kind: "download", name, path, done, ok }` |
 | `tray-navigate` | `hooks/useTrayNavigation.ts` | none: the page then calls `take_tray_navigation` |
 | `tray-panel-show`, `tray-panel-changed` | `tray-panel/TrayPanel.tsx` | none: the panel then calls `tray_panel_placement` / `tray_panel_state` |
 | `usage-cache-updated` | `hooks/useUsageCacheBridge.ts` | `{ kind: "subscription", appType, data: SubscriptionQuota }` or `{ kind: "script", appType, providerId, data: UsageResult }` |

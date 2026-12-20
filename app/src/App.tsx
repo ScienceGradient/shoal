@@ -41,6 +41,7 @@ import { useSpareOnReturn } from "@/shoal/agents";
 import { SparePage } from "@/shoal/SparePage";
 import { ShiftCard } from "@/shoal/ShiftCard";
 import { ShiftPage } from "@/shoal/ShiftPage";
+import { TeamPage } from "@/team/TeamPage";
 import type { OrderStart } from "@/shoal/ShiftOrder";
 import { PlansPage } from "@/shoal/PlansPage";
 import { SourcesPage } from "@/shoal/SourcesPage";
@@ -341,6 +342,8 @@ function App() {
             onOpenShift={() => openPage("shift")}
           />
         );
+      case "team":
+        return <TeamPage />;
       case "shift":
         return (
           <ShiftPage

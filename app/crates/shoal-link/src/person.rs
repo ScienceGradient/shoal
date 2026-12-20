@@ -264,6 +264,20 @@ pub async fn sign_out(client: &Client, store: &Store) {
     store.forget(client.site());
 }
 
+/// What the site says of the person (`GET /api/desktop/me`): who they are, their team spaces and each space's agents.
+/// `None` while the app is not signed in, and once the site ended the session, which is then forgotten here.
+pub async fn me(client: &Client, store: &Store) -> Result<Option<Value>, String> {
+    let Some(kept) = store.read(client.site()) else { return Ok(None) };
+    match with_session(client, &kept.session).call(Method::GET, "/api/desktop/me", &[], None).await {
+        Ok(reply) => reply.json().map(Some).map_err(|e| e.message().to_string()),
+        Err(e) if ended(&e) => {
+            store.forget(client.site());
+            Ok(None)
+        }
+        Err(e) => Err(e.message().to_string()),
+    }
+}
+
 /// The same client, its requests carrying the person's session instead of any token.
 pub fn with_session(client: &Client, session: &Secret) -> Client {
     client.clone().as_person(session.clone())

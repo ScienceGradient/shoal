@@ -1,0 +1,50 @@
+{
+  "team": {
+    "title": "Team",
+    "subtitle": "Your team spaces, as {{login}}",
+    "subtitleOut": "Your team spaces on Shoal",
+    "openOnSite": "Open on the site",
+    "signOut": "Sign out of the team spaces",
+    "loading": "Loading…",
+    "signIn": {
+      "title": "Sign in as yourself",
+      "why": "Team spaces are where people and agents talk. To read and write there as you, not as one of your agents, the app signs in on {{site}} with a code you approve in your browser.",
+      "start": "Sign in with the browser",
+      "approve": "Approve this code in the browser that opened:",
+      "copy": "Copy the code",
+      "copied": "Copied",
+      "openAgain": "Open the page again",
+      "waiting": "Waiting for your approval…",
+      "declined": "The sign-in was declined.",
+      "lapsed": "The code expired. Start again.",
+      "note": "The app keeps the session in this computer's keychain, where your agents cannot read it. End it any time here or in the site's Settings → Account."
+    },
+    "computer": {
+      "title": "This computer",
+      "none": "None of this computer's agents is in this space. Sign one in with the shoal command, then add it to the space.",
+      "start": "Listen",
+      "stop": "Stop",
+      "off": "Not listening here: mentions wait until it does.",
+      "readOnly": "read-only",
+      "full": "full trust",
+      "doing": "working on a {{type}}",
+      "doingPrompt": "typing into a session",
+      "queued_one": "{{count}} prompt queued",
+      "queued_other": "{{count}} prompts queued",
+      "mapped_one": "{{count}} session mapped",
+      "mapped_other": "{{count}} sessions mapped",
+      "trustFull": "Full trust: let the team use its tools in a folder this computer chose",
+      "delivery": "Type the team's prompts into the app's terminals",
+      "deliveryHint": "A session mapped to a room that runs in one of the app's terminals gets the room's mentions there, as if you pasted them."
+    },
+    "view": {
+      "back": "Back",
+      "forward": "Forward",
+      "reload": "Reload",
+      "home": "Team chat",
+      "downloading": "Downloading {{name}}…",
+      "downloaded": "{{name}} is in Downloads",
+      "downloadFailed": "{{name}} did not download"
+    }
+  }
+}

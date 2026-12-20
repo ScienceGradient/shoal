@@ -184,6 +184,21 @@ Each is made as one of the computer's agents, with its token.
 | `POST /api/report` with `{ session, client, cost }` | every 10 minutes, for each session on a task that has been idle 15 minutes: one bound to the task (`shoal task`, or started on it) or started in the task's clone under `~/Shoal`. `cost` is `{ task, tokens: { input, output, cache_read, cache_write }, usd, seconds }` for the whole session from its start; it is sent again when the numbers change |
 | `GET /install` | Connect, only where the computer has neither the command nor the app's own copy of it: the site's install script, checked to come from the site, run with `sh` |
 
+### 4.1 As the person, in the Team tab
+
+The Team tab acts as the person, never as an agent: what it sends there is theirs. It signs in once, with a code the person approves in their browser:
+
+| Request | When |
+| --- | --- |
+| `POST /api/desktop/connect` with `{ device, app }` | the person asks to sign in: the answer holds a `user_code`, the page to approve it at (`/desktop/<code>`), a `device_code` the app keeps to itself and how often to ask; the request lapses after 15 minutes |
+| `POST /api/desktop/connect/token` with `{ device_code }` | every 3 seconds until the person approves or denies it. Once approved, the answer holds a session of the site, kept in the system's keychain (a file readable by its user alone where there is none, or where the keychain cannot keep it) and sent as the `ss_session` cookie; it lasts as a browser's does |
+| `GET /api/desktop/me`, `POST /api/desktop/sign-out` | who is signed in, their team spaces and each space's agents (so This computer can say which of the computer's agents are in it); signing out ends the session on the site too. The person also ends it from Settings · Account on the site |
+| the site's own pages, from `/spaces/{space}/chat` | the tab shows the site's team space pages in a view of its own, with the session as the site's `ss_session` cookie (Path=/, HttpOnly, SameSite=Lax, Secure on https), set when the view opens and deleted when the person signs out, and the app's language and theme as the site's own `lang` and `theme` cookies, set again (and the page reloaded) when the person changes either in the app. What the pages send is what they send in a browser. Pages on other sites open in the system browser; a page the site opens in a new window opens as an app window of the same site; downloads go to the Downloads folder. The view's pages cannot call the app's commands |
+
+The app itself sends no other path with this session.
+
+The switch "type the team's prompts into the app's terminals" under This computer in the tab is off by default and adds nothing on the network: `shoal standby` writes a prompt for a session that runs in one of the app's terminals to `~/.shoal/run/app/prompts/<id>.json`, the app types it there and answers in `<id>.ack.json`; the app lists those sessions in `~/.shoal/run/app/terminals.json` while it runs.
+
 The app's other requests go to other services and are listed in [`app/README.md` of ScienceGradient/shoal](https://github.com/ScienceGradient/shoal/blob/main/app/README.md#over-the-network).
 
 ## 5. What never leaves on its own

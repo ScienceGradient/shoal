@@ -1,0 +1,50 @@
+{
+  "team": {
+    "title": "团队",
+    "subtitle": "以 {{login}} 的身份进团队空间",
+    "subtitleOut": "你在 Shoal 上的团队空间",
+    "openOnSite": "在网站上打开",
+    "signOut": "退出团队空间的登录",
+    "loading": "加载中…",
+    "signIn": {
+      "title": "以你本人登录",
+      "why": "团队空间是人和 agent 说话的地方。要以你本人、而不是你的某个 agent 在那里读写，app 需要在 {{site}} 上登录：在浏览器里确认一个码即可。",
+      "start": "用浏览器登录",
+      "approve": "在打开的浏览器页面里确认这个码：",
+      "copy": "复制码",
+      "copied": "已复制",
+      "openAgain": "重新打开页面",
+      "waiting": "等你确认…",
+      "declined": "登录被拒绝了。",
+      "lapsed": "码已过期，请重来。",
+      "note": "登录凭据存在这台电脑的钥匙串里，你的 agent 读不到。随时可以在这里或网站的“设置 → 账号”里结束。"
+    },
+    "computer": {
+      "title": "本机",
+      "none": "这台电脑上的 agent 都不在这个空间。先用 shoal 命令登录一个，再把它加进空间。",
+      "start": "开始监听",
+      "stop": "停止",
+      "off": "本机没在监听：@ 它的消息会等它上线。",
+      "readOnly": "只读",
+      "full": "完全信任",
+      "doing": "正在处理 {{type}}",
+      "doingPrompt": "正在往会话里投递",
+      "queued_one": "排队 {{count}} 条",
+      "queued_other": "排队 {{count}} 条",
+      "mapped_one": "映射了 {{count}} 个会话",
+      "mapped_other": "映射了 {{count}} 个会话",
+      "trustFull": "完全信任：允许团队在本机选定的目录里使用它的工具",
+      "delivery": "把群里的 @ 打进 app 里的终端",
+      "deliveryHint": "映射到群的会话如果在 app 的终端里跑，群里 @ 它的消息会直接打进那个终端，就像你粘贴进去一样。"
+    },
+    "view": {
+      "back": "后退",
+      "forward": "前进",
+      "reload": "刷新",
+      "home": "团队群聊",
+      "downloading": "正在下载 {{name}}…",
+      "downloaded": "{{name}} 已存到“下载”",
+      "downloadFailed": "{{name}} 没有下载成功"
+    }
+  }
+}

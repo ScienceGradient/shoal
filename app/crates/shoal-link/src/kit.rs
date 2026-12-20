@@ -1042,6 +1042,40 @@ impl Kit {
         doctor_of(&ran.out).ok_or_else(|| failed(&ran.last_line()))
     }
 
+    /// `shoal standby <space> status|on|off --client <client> [--trust read-only|full] --json`: the listener that
+    /// answers the team from this computer, as the command keeps it (on macOS, a login service). `status` reads it;
+    /// `on` installs and starts it, read-only unless the person chose full trust; `off` takes it away. The command's
+    /// envelope's `data`, or its own words of what went wrong.
+    pub fn standby(&self, space: &str, action: &str, client: &str, trust: Option<&str>) -> Result<serde_json::Value, String> {
+        let named = !space.is_empty()
+            && space.len() <= 39
+            && space.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !space.starts_with('-');
+        if !named
+            || !["status", "on", "off"].contains(&action)
+            || !["codex", "claude-code"].contains(&client)
+            || trust.is_some_and(|t| !["read-only", "full"].contains(&t))
+        {
+            return Err(failed(&"not a standby this app asks for"));
+        }
+        let mut shoal = self.shoal()?;
+        shoal.args(["standby", space, action, "--client", client]);
+        if let (Some(t), "on") = (trust, action) {
+            shoal.args(["--trust", t]);
+        }
+        shoal.arg("--json");
+        let ran = run(shoal, None, STATUS_TIMEOUT).map_err(|why| failed(&why))?;
+        let said: serde_json::Value = serde_json::from_str(ran.out.trim())
+            .or_else(|_| serde_json::from_str(ran.err.trim()))
+            .map_err(|_| failed(&ran.last_line()))?;
+        if said["ok"].as_bool() == Some(true) {
+            Ok(said["data"].clone())
+        } else {
+            let why = said["error"]["message"].as_str().or(said["message"].as_str()).unwrap_or("standby failed");
+            Err(failed(&why))
+        }
+    }
+
     /// What a `shoal://` link asks for, as the command reads it: nothing is opened or started. A link this computer
     /// does not take is an error in the command's own words.
     pub fn open_url(&self, link: &str) -> Result<Opened, String> {
