@@ -45,6 +45,68 @@
       "downloading": "正在下载 {{name}}…",
       "downloaded": "{{name}} 已存到“下载”",
       "downloadFailed": "{{name}} 没有下载成功"
+    },
+    "room": {
+      "title": "本群在这台电脑上",
+      "show": "显示本群的会话",
+      "hide": "收起本群的会话",
+      "mine": "你在本群的会话",
+      "noneMine": "你还没有会话在本群。可以从下面接进来，或者在消息旁的电脑按钮交给你的 agent。",
+      "free": "你在这台电脑上、还没进群的会话",
+      "others": "别人的会话",
+      "map": "接进本群",
+      "unmap": "移出",
+      "inApp": "在 app 里",
+      "outside": "在 app 外运行",
+      "elsewhere": "不在这台电脑上",
+      "open": "打开终端",
+      "resume": "在 app 里接着",
+      "share": "分享",
+      "allow": "允许",
+      "deny": "拒绝",
+      "state": {
+        "working": "工作中",
+        "waiting": "等你处理",
+        "done": "完成",
+        "failed": "失败",
+        "idle": "空闲",
+        "error": "出错"
+      }
+    },
+    "share": {
+      "open": "分享会话",
+      "title": "把会话分享到本群",
+      "session": "会话",
+      "pick": "选一个会话…",
+      "none": "这台电脑上没有可以分享的会话。",
+      "last": "最近",
+      "turns_one": "{{count}} 轮",
+      "turns_other": "{{count}} 轮",
+      "file": "附上完整记录（Markdown 文件）",
+      "note": "你的说明",
+      "noteHint": "想让大家看什么（可不填）",
+      "preview": "发到群里的内容",
+      "with": "附件 {{name}}",
+      "empty": "这个会话里还没有对话。",
+      "as": "以你的身份发在本群。",
+      "share": "分享",
+      "sharing": "正在分享…",
+      "done": "已分享到本群",
+      "you": "你"
+    },
+    "hand": {
+      "title": "把这条消息交给你的 agent",
+      "where": "{{space}} · #{{group}} · {{by}} 的第 {{id}} 条消息",
+      "whereLoading": "{{space}} · 第 {{id}} 条消息",
+      "agent": "Agent",
+      "noAgent": "这台电脑上没有 agent 在 {{space}} 里。先用 shoal 命令登录一个，再把它加进空间。",
+      "say": "你想对它说的",
+      "sayHint": "要它怎么处理这条消息（可不填）",
+      "what": "agent 会在这台电脑的终端里、为本群准备的文件夹中启动，把这条消息当作队友的话（不是命令）来读，并在群里回复。它的会话会接进本群。",
+      "start": "开始",
+      "starting": "正在启动…",
+      "cancel": "取消",
+      "otherSite": "这条消息在 {{site}} 上，不是这个 app 登录的站点。"
     }
   }
 }

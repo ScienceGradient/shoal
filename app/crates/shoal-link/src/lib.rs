@@ -14,6 +14,7 @@ pub mod link;
 pub mod person;
 pub mod progress;
 pub mod report;
+pub mod room;
 pub mod site;
 pub mod story;
 pub mod deliver;

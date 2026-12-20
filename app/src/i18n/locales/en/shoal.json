@@ -467,7 +467,15 @@
       "kitOtherSite": "shoal on this computer is linked to {{site}}. Link it here from Settings · Accounts if you mean to move it.",
       "kitClient": "The shoal command does not know the client {{client}}",
       "kitNoNode": "Signing in needs Node.js 20 or newer on this computer: install it from nodejs.org, then connect again.",
-      "kitTerminal": "Only you can change that, at a terminal: run {{line}} in one."
+      "kitTerminal": "Only you can change that, at a terminal: run {{line}} in one.",
+      "teamSignedOut": "Sign in to the team spaces in the Team tab first.",
+      "teamNoRoom": "That room is not in the space, or you cannot see it.",
+      "teamNoMessage": "That message is not in the room, or you cannot read it.",
+      "teamShareEmpty": "There is nothing to share.",
+      "teamShareLong": "The line is longer than {{max}} characters.",
+      "teamShareRecordLong": "The record is too large to attach; share fewer turns without it.",
+      "teamShareNoAnswer": "The site did not say the message was made.",
+      "teamLinkNoMessage": "The link names no message of a team room."
     },
     "about": {
       "noRelease": "Built from source. No release has been published yet, so this copy does not check for updates: to update, pull the code and build again."

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { TerminalInfo } from "./shoal";
 
 /**
  * The person signed in through the app, and this computer's part in their team spaces. The spaces themselves are the
@@ -53,6 +54,60 @@ export interface StandbyStatus {
   here: boolean;
 }
 
+/** A local session put in a room, as the site lists it to the person (`GET …/groups/:g/sessions`) */
+export interface RoomSession {
+  id: number;
+  agent: string;
+  agent_id: number;
+  client: "codex" | "claude-code";
+  model: string | null;
+  label: string;
+  branch: string | null;
+  state: "idle" | "working" | "error";
+  last_active_at: number;
+  online: boolean;
+  owner: string | null;
+  /** sha256 of the session's own id, on the person's own sessions alone: how the app finds it among its terminals */
+  hash?: string;
+}
+
+/** One of the person's sessions in no room yet */
+export interface FreeSession {
+  id: number;
+  agent: string;
+  client: string;
+  model: string | null;
+  label: string;
+  state: string;
+  last_active_at: number;
+  hash: string;
+}
+
+export interface RoomSessions {
+  sessions: RoomSession[];
+  available: FreeSession[];
+}
+
+/** A message of a room, read as the person to hand it to an agent (`shoal_link::room::Message`) */
+export interface RoomMessage {
+  id: number;
+  by: string;
+  text: string;
+  group: string;
+  project: string | null;
+}
+
+/** A message handed to one of the person's agents from its room on the site (`shoal://v1/team`, `shoal_link::room::TeamLink`) */
+export interface TeamLink {
+  site: string;
+  space: string;
+  group: number;
+  message: number;
+  client: string | null;
+  say: string | null;
+  url: string;
+}
+
 export const teamApi = {
   person: () => invoke<Person>("shoal_person"),
   signIn: () => invoke<SignInAsked>("shoal_person_sign_in"),
@@ -66,7 +121,36 @@ export const teamApi = {
   /** Whether the app types the team's prompts into the sessions its terminals run */
   delivery: () => invoke<boolean>("shoal_team_delivery"),
   setDelivery: (on: boolean) => invoke<boolean>("shoal_set_team_delivery", { on }),
+  /** A room's sessions, and the person's own in no room yet */
+  roomSessions: (space: string, group: number) => invoke<RoomSessions>("shoal_room_sessions", { space, group }),
+  /** Puts one of the person's sessions in the room (`on`), or takes it out */
+  roomMap: (space: string, group: number, session: number, on: boolean) => invoke<void>("shoal_room_map", { space, group, session, on }),
+  roomMessage: (space: string, group: number, message: number) => invoke<RoomMessage>("shoal_room_message", { space, group, message }),
+  /** Says a line in the room as the person, with a session's record (`[file name, Markdown]`) as a file; the new message's id */
+  roomShare: (space: string, group: number, text: string, record: [string, string] | null) =>
+    invoke<number>("shoal_room_share", { space, group, text, record }),
+  /** Starts one of the person's agents on a message they handed it, in a terminal of the app */
+  hand: (login: string, space: string, group: number, message: number, say: string | null, size: { cols: number; rows: number }) =>
+    invoke<TerminalInfo>("shoal_team_hand", { login, space, group, message, say, ...size }),
 };
+
+/** The room a page of the site shows: `/spaces/lab/chat?group=4` is group 4 of `lab` */
+export function roomOf(url: string): { space: string; group: number } | null {
+  try {
+    const u = new URL(url);
+    const m = u.pathname.match(/^\/spaces\/([^/]+)\/chat\/?$/);
+    const group = Number(u.searchParams.get("group"));
+    return m && Number.isSafeInteger(group) && group > 0 ? { space: decodeURIComponent(m[1]), group } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** sha256 of a session's own id, in hex: how the site names a session it was told of (`session_hash`) */
+export async function sessionHash(session: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(session));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 /** Where on the main window the Team tab shows the site's pages, in the window's logical pixels */
 export interface ViewBounds {

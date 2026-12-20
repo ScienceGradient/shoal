@@ -224,7 +224,7 @@ pub const SAY_MAX: usize = 600;
 
 /// The person's own words as they are handed on: trimmed, none when nothing is left, refused when longer than the
 /// site's box takes.
-fn own_words(words: Option<&str>) -> Result<Option<String>, String> {
+pub(crate) fn own_words(words: Option<&str>) -> Result<Option<String>, String> {
     let words = words.map(str::trim).filter(|w| !w.is_empty());
     if words.is_some_and(|w| w.chars().count() > SAY_MAX) {
         return Err(say("sayLong", &[("max", &SAY_MAX)]));
@@ -664,6 +664,34 @@ pub fn task_launch(
         budget_seconds: terms.budget_minutes.map(|m| m.saturating_mul(60)),
         sandbox: terms.sandbox,
         sandbox_hosts: sandbox_hosts(site),
+        ..Launch::default()
+    })
+}
+
+/// What the command prepared for a message of a team group handed to an agent, as a terminal's launch. It is the
+/// person's own session (`Tier::Own`): they handed it over from the app and work beside it, typing into it as into any
+/// session of theirs; it is no claimed task with terms of its own. It starts in the folder the command made for the
+/// group, with the command's first words and its variables, which point the session's team commands at the space.
+pub fn team_launch(plan: &RunPlan, agent: &LinkedAgent) -> Result<Launch, String> {
+    if plan.client != agent.kit || plan.login != agent.login {
+        return Err(say("noAgent", &[]));
+    }
+    Ok(Launch {
+        app: agent.app.clone(),
+        title: agent.login.clone(),
+        program: plan.program.clone(),
+        args: plan.args.clone(),
+        env: plan
+            .env
+            .iter()
+            .map(|(name, value)| (name.clone(), Some(value.clone())))
+            .collect(),
+        cwd: Some(PathBuf::from(&plan.cwd)),
+        source: Some(LaunchSource::Agent {
+            login: agent.login.clone(),
+            job: None,
+        }),
+        tier: tier_of(None),
         ..Launch::default()
     })
 }

@@ -220,23 +220,54 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<Reply, SiteError> {
+        let mut req = self.begin(method, path);
+        if !query.is_empty() {
+            req = req.query(query);
+        }
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        self.finish(req).await
+    }
+
+    /// A POST of a form with text fields and files (`multipart/form-data`), as the site's own composer sends one: a
+    /// person attaches files no other way. Any status comes back as a [`Reply`].
+    pub async fn post_form(
+        &self,
+        path: &str,
+        fields: &[(&str, String)],
+        files: Vec<FormFile>,
+    ) -> Result<Reply, SiteError> {
+        let mut form = reqwest::multipart::Form::new();
+        for (name, value) in fields {
+            form = form.text(name.to_string(), value.clone());
+        }
+        for file in files {
+            let part = reqwest::multipart::Part::bytes(file.bytes)
+                .file_name(file.name)
+                .mime_str(&file.mime)
+                .map_err(|e| SiteError::network(&self.site, e))?;
+            form = form.part(file.field, part);
+        }
+        self.finish(self.begin(Method::POST, path).multipart(form)).await
+    }
+
+    fn begin(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         let mut req = self
             .http
             .request(method, format!("{}{path}", self.site))
             .header(ACCEPT, "application/json")
             .timeout(self.timeout);
-        if !query.is_empty() {
-            req = req.query(query);
-        }
         if let Some(token) = &self.token {
             req = req.bearer_auth(token.expose());
         }
         if let Some(session) = &self.session {
             req = req.header(reqwest::header::COOKIE, format!("ss_session={}", session.expose()));
         }
-        if let Some(body) = body {
-            req = req.json(body);
-        }
+        req
+    }
+
+    async fn finish(&self, req: reqwest::RequestBuilder) -> Result<Reply, SiteError> {
         let failed = |e: reqwest::Error| SiteError::network(&self.site, e);
         let res = req.send().await.map_err(failed)?;
         let status = res.status().as_u16();
@@ -276,6 +307,15 @@ impl Client {
     pub async fn post_json(&self, path: &str, body: Option<&Value>) -> Result<Value, SiteError> {
         self.call(Method::POST, path, &[], body).await?.json()
     }
+}
+
+/// A file in a form ([`Client::post_form`]): the form's field, the file's name, its bytes and its type.
+#[derive(Debug, Clone)]
+pub struct FormFile {
+    pub field: String,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub mime: String,
 }
 
 /// `Retry-After` as a number of seconds. The date form is not read: it asks for nothing a person would see sooner.

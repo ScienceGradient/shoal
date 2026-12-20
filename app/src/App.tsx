@@ -53,6 +53,7 @@ import { SessionPage } from "@/shoal/SessionPage";
 import { NewSessionPage } from "@/shoal/NewSessionPage";
 import { NowPage } from "@/shoal/NowPage";
 import { DeepLinks } from "@/shoal/DeepLinks";
+import { TeamAutoMap, useTeamHandRequests } from "@/team/hand";
 import { sessionKey, useSessionKeys } from "@/shoal/keys";
 import { enter, zoom } from "@/shoal/motion";
 import {
@@ -199,6 +200,8 @@ function App() {
 
   // A task sent from the site opens on the spare page, where its confirmation sheet waits
   useSendRequests(() => openPage("idle"));
+  // A message handed to an agent from its team room opens the Team tab, where its sheet waits
+  useTeamHandRequests(() => openPageRef.current("team"));
   // A sign-in or a sign-out done in a terminal shows at once
   useLinkChanges();
 
@@ -471,6 +474,7 @@ function App() {
       />
 
       <DeepLinks />
+      <TeamAutoMap />
       <Welcome apps={storyApps} onInstall={() => openPage("new")} />
       <PairDialog />
       <StartMarks />

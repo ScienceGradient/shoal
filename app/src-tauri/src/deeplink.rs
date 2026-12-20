@@ -102,12 +102,13 @@ fn answer(url: &str, said: Result<Value, String>) -> Value {
     })
 }
 
-/// The links the validator says yes or no to: `shoal://v1/send` and `shoal://v1/run`, with whatever they carry.
+/// The links the validator says yes or no to: `shoal://v1/send`, `shoal://v1/run` and `shoal://v1/team`, with whatever
+/// they carry.
 fn is_task_link(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| {
         url.scheme() == "shoal"
             && url.host_str() == Some("v1")
-            && matches!(url.path(), "/send" | "/run")
+            && matches!(url.path(), "/send" | "/run" | "/team")
     })
 }
 

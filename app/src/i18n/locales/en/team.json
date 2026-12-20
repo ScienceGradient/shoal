@@ -45,6 +45,68 @@
       "downloading": "Downloading {{name}}…",
       "downloaded": "{{name}} is in Downloads",
       "downloadFailed": "{{name}} did not download"
+    },
+    "room": {
+      "title": "This room on this computer",
+      "show": "Show this room's sessions",
+      "hide": "Hide this room's sessions",
+      "mine": "Your sessions in this room",
+      "noneMine": "None of your sessions is in this room. Put one in from below, or hand an agent a message with the computer button beside it.",
+      "free": "Your sessions here in no room",
+      "others": "Others' sessions",
+      "map": "Put in this room",
+      "unmap": "Take out",
+      "inApp": "in the app",
+      "outside": "running outside the app",
+      "elsewhere": "not on this computer",
+      "open": "Open terminal",
+      "resume": "Continue in the app",
+      "share": "Share",
+      "allow": "Allow",
+      "deny": "Deny",
+      "state": {
+        "working": "working",
+        "waiting": "waiting for you",
+        "done": "done",
+        "failed": "failed",
+        "idle": "idle",
+        "error": "error"
+      }
+    },
+    "share": {
+      "open": "Share a session",
+      "title": "Share a session in this room",
+      "session": "Session",
+      "pick": "Pick a session…",
+      "none": "No sessions of this computer to share.",
+      "last": "Last",
+      "turns_one": "{{count}} turn",
+      "turns_other": "{{count}} turns",
+      "file": "Attach the whole record as a Markdown file",
+      "note": "Your note",
+      "noteHint": "What the team should take from it (optional)",
+      "preview": "What goes in the room",
+      "with": "With {{name}}",
+      "empty": "This session has nothing said in it yet.",
+      "as": "Shared as you, in the room's chat.",
+      "share": "Share",
+      "sharing": "Sharing…",
+      "done": "Shared in the room",
+      "you": "You"
+    },
+    "hand": {
+      "title": "Hand this message to your agent",
+      "where": "{{space}} · #{{group}} · message {{id}} by {{by}}",
+      "whereLoading": "{{space}} · message {{id}}",
+      "agent": "Agent",
+      "noAgent": "None of this computer's agents is in {{space}}. Sign one in with the shoal command and add it to the space.",
+      "say": "Your words for it",
+      "sayHint": "What it should do with this message (optional)",
+      "what": "The agent starts in a terminal here, in a folder for this room, reads the message as a teammate's (not as an order), and replies in the room. Its session goes in the room.",
+      "start": "Start",
+      "starting": "Starting…",
+      "cancel": "Cancel",
+      "otherSite": "This message is on {{site}}, not on the site this app is signed in to."
     }
   }
 }

@@ -48,6 +48,52 @@ pub fn shoal_set_team_delivery(on: bool) -> Result<bool, String> {
     shoal::shoal_set_team_delivery(on)
 }
 
+#[tauri::command]
+pub async fn shoal_room_sessions(space: String, group: u64) -> Result<serde_json::Value, String> {
+    shoal::shoal_room_sessions(space, group).await
+}
+
+#[tauri::command]
+pub async fn shoal_room_map(space: String, group: u64, session: u64, on: bool) -> Result<(), String> {
+    shoal::shoal_room_map(space, group, session, on).await
+}
+
+#[tauri::command]
+pub async fn shoal_room_message(space: String, group: u64, message: u64) -> Result<shoal_link::room::Message, String> {
+    shoal::shoal_room_message(space, group, message).await
+}
+
+/// `record`: a session's record, `[file name, Markdown]`, sent as a file with the line
+#[tauri::command]
+pub async fn shoal_room_share(space: String, group: u64, text: String, record: Option<(String, String)>) -> Result<u64, String> {
+    shoal::shoal_room_share(space, group, text, record).await
+}
+
+/// Starts one of the person's agents on a message of a team group they handed it (the sheet a `shoal://v1/team` link
+/// opens), in a terminal of the app: the command prepares its folder and first words, as for a task sent from the site.
+#[tauri::command]
+pub async fn shoal_team_hand(
+    app: tauri::AppHandle,
+    login: String,
+    space: String,
+    group: u64,
+    message: u64,
+    say: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<shoal_core::terminal::TerminalInfo, String> {
+    let launch = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let launch = shoal::shoal_team_launch(&login, &space, group, message, say.as_deref())?;
+        if let Some(dir) = launch.cwd.as_deref() {
+            shoal_sources::trust::session(&launch.app, dir, dir);
+        }
+        Ok(launch)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    crate::commands::terminals::start_in_app(&app, launch, (cols, rows)).await
+}
+
 /// While the person lets it, the app says every second which client sessions its terminals run, and types the
 /// prompts the listener left for them into their terminal (`shoal_link::deliver`).
 pub fn setup(app: &tauri::AppHandle) {

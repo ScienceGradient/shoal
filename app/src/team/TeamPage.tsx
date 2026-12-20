@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Download, ExternalLink, House, LoaderCircle, LogOut, Monitor, RotateCw, UsersRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, ExternalLink, House, LoaderCircle, LogOut, Monitor, PanelRight, RotateCw, UsersRound } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,13 +8,18 @@ import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { settingsApi } from "@/lib/api/settings";
-import { teamView, VIEW_EVENT, type ViewHeard } from "@/lib/api/team";
+import { roomOf, teamView, VIEW_EVENT, type TeamLink, type ViewHeard } from "@/lib/api/team";
+import { toast } from "@/lib/toast";
+import { takeTeamHand, usePendingTeamHand } from "./hand";
+import { HandSheet } from "./HandSheet";
+import { RoomPanel } from "./RoomPanel";
 import { meKey, personKey, useMe, usePerson, useSignOut } from "./hooks";
 import { SignIn } from "./SignIn";
 import { forgetView, SiteView } from "./SiteView";
 import { ThisComputer } from "./ThisComputer";
 
 const SPACE_KEY = "shoal.team.space";
+const PANEL_KEY = "shoal.team.panel";
 
 /** The space a page of the site is in: `/spaces/lab/chat` is in `lab` */
 export function spaceOf(url: string): string | null {
@@ -57,11 +62,16 @@ export function TeamPage() {
   const [failed, setFailed] = useState<string | null>(null);
   const [download, setDownload] = useState<Extract<ViewHeard, { kind: "download" }> | null>(null);
   const [computer, setComputer] = useState(false);
+  const [pageUrl, setPageUrl] = useState<string | null>(null);
+  const [panel, setPanel] = useState(() => localStorage.getItem(PANEL_KEY) !== "0");
+  const [hand, setHand] = useState<TeamLink | null>(null);
+  const waiting = usePendingTeamHand();
 
   useEffect(() => {
     const off = listen<ViewHeard>(VIEW_EVENT, ({ payload }) => {
       if (payload.kind === "page") {
         setLoading(payload.loading);
+        setPageUrl(payload.url);
         if (!payload.loading) {
           setFailed(null);
           // signing out in the pages ends the session the app kept: asking who it is says so
@@ -84,6 +94,35 @@ export function TeamPage() {
   }, []);
 
   const out = !signedIn || me === null;
+  const room = pageUrl ? roomOf(pageUrl) : null;
+  // the pages change rooms in place (`history.replaceState`), with no page load: the tab follows their address
+  useEffect(() => {
+    if (out || !me) return;
+    const read = () =>
+      void teamView
+        .url()
+        .then((url) => url && setPageUrl((was) => (was === url ? was : url)))
+        .catch(() => undefined);
+    const timer = window.setInterval(read, 1500);
+    return () => window.clearInterval(timer);
+  }, [out, !!me]);
+  const togglePanel = () =>
+    setPanel((on) => {
+      localStorage.setItem(PANEL_KEY, on ? "0" : "1");
+      return !on;
+    });
+
+  // a message handed over from a room (`shoal://v1/team`) opens its sheet once the person here is known
+  useEffect(() => {
+    if (!waiting || !me || !person?.login) return;
+    const link = takeTeamHand();
+    if (!link) return;
+    if (link.site !== person.site) {
+      toast.error(t("team.hand.otherSite", { site: link.site }));
+      return;
+    }
+    setHand(link);
+  }, [waiting, me, person?.login]);
   const spaces = me?.spaces.map((s) => s.login) ?? [];
   const start = startOf(spaces, space);
   const header = (
@@ -124,6 +163,9 @@ export function TeamPage() {
             </Tool>
             <Tool label={t("team.view.home")} onClick={() => void teamView.go(start)}>
               <House className="h-4 w-4" />
+            </Tool>
+            <Tool label={panel ? t("team.room.hide") : t("team.room.show")} onClick={togglePanel} disabled={!room}>
+              <PanelRight className="h-4 w-4" />
             </Tool>
             <Tool label={t("team.computer.title")} onClick={() => setComputer(true)} disabled={!space}>
               <Monitor className="h-4 w-4" />
@@ -179,9 +221,13 @@ export function TeamPage() {
           {failed}
         </p>
       )}
-      <div id="main-content" className="flex min-h-0 flex-1 flex-col">
-        <SiteView start={start} onError={setFailed} />
+      <div id="main-content" className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <SiteView start={start} onError={setFailed} />
+        </div>
+        {room && panel && <RoomPanel key={`${room.space}/${room.group}`} space={room.space} group={room.group} />}
       </div>
+      {hand && <HandSheet link={hand} agents={me.spaces.find((s) => s.login === hand.space)?.agents ?? []} onClose={() => setHand(null)} />}
       <Dialog open={computer} onOpenChange={setComputer}>
         <DialogContent className="max-w-md">
           <DialogHeader className="border-b-0 bg-transparent pb-0">

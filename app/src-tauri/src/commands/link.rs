@@ -34,7 +34,8 @@ pub fn setup(app: &AppHandle) {
     tauri::async_runtime::spawn(shoal::report_run(sessions, usage_of(app.clone())));
 }
 
-/// The rule for task links (`shoal://v1/send?…`, `shoal://v1/run?…`): what is handed over, for the confirmation
+/// The rule for task links (`shoal://v1/send?…`, `shoal://v1/run?…`, and a team group's message, `shoal://v1/team?…`,
+/// which is `{"kind": "team", "site", "space", "group", "message", "client", "say", "url"}`): what is handed over, for the confirmation
 /// sheet, `{"kind": "send", "site", "repository", "number", "client", "url", "hand", "say"}`, or what is wrong with
 /// the link, in the page's words. `hand` is which of the three it is (`take`, `review`, `propose`; a propose has no
 /// `number`) and `say` the person's own words from the box beside it on the site. Its parts are checked as the
@@ -42,6 +43,12 @@ pub fn setup(app: &AppHandle) {
 /// on. Whether it is this computer's site the page says, as before; the command's own answer for it (who would take
 /// it, where) is `shoal_open_url`, for the sheet.
 fn task_link(url: &str) -> Result<serde_json::Value, String> {
+    if let Some(team) = shoal::team_link(url) {
+        let mut link = serde_json::to_value(team?).map_err(|e| e.to_string())?;
+        link["kind"] = "team".into();
+        link["url"] = url.into();
+        return Ok(link);
+    }
     let sent = shoal::send_link(url).unwrap_or_else(|| Err(say("badTask", &[])))?;
     let mut link = serde_json::to_value(sent).map_err(|e| e.to_string())?;
     link["kind"] = "send".into();

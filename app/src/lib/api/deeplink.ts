@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { TeamLink } from "./team";
 
 /** A model source saved from its address and key (`KeySource`) */
 export interface DeepLinkImportRequest {
@@ -37,7 +38,9 @@ export interface SendLink {
 export type PendingDeepLink =
   | { kind: "error"; url: string; error: string }
   /** "Send from Shoal Workbench" on an issue's, a pull request's or a problem's page (`shoal://v1/send`), or a run link (`shoal://v1/run`) */
-  | ({ kind: "send" } & SendLink);
+  | ({ kind: "send" } & SendLink)
+  /** "Hand to my agent" on a message of a team group (`shoal://v1/team`) */
+  | ({ kind: "team" } & TeamLink);
 
 /** A pending link with its number, which acknowledges it and tells a repeat from a new one */
 export interface PendingDeepLinkEntry {

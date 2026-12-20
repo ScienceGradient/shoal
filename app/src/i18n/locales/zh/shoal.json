@@ -465,7 +465,15 @@
       "kitOtherSite": "这台电脑上的 shoal 现在连着 {{site}}。要改连这里，请到“设置 · 账号”里操作。",
       "kitClient": "shoal 命令不认识客户端 {{client}}",
       "kitNoNode": "接入需要这台电脑上有 Node.js 20 或更新的版本：从 nodejs.org 装好，再接入一次。",
-      "kitTerminal": "这只能由你在终端里改：在终端里运行 {{line}}。"
+      "kitTerminal": "这只能由你在终端里改：在终端里运行 {{line}}。",
+      "teamSignedOut": "先在「团队」标签里登录团队空间。",
+      "teamNoRoom": "空间里没有这个群，或者你看不到它。",
+      "teamNoMessage": "群里没有这条消息，或者你读不到它。",
+      "teamShareEmpty": "没有可以分享的内容。",
+      "teamShareLong": "这段文字超过了 {{max}} 个字符。",
+      "teamShareRecordLong": "记录太大，附不上；不附文件、只分享几轮。",
+      "teamShareNoAnswer": "站点没有说消息发出去了。",
+      "teamLinkNoMessage": "链接里没有指明团队群里的哪条消息。"
     },
     "about": {
       "noRelease": "从源码构建。还没有发布过版本，所以这份应用不检查更新；要更新，拉取代码重新构建。"

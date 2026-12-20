@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { en } from "@/i18n/locales";
+import { mapKnown, mapWhenKnown, requestTeamHand } from "@/team/hand";
+import { recordName, shareText } from "@/team/ShareDialog";
 import { forgetView } from "@/team/SiteView";
+import { roomOf, sessionHash } from "@/lib/api/team";
 import { spaceOf, startOf, TeamPage } from "@/team/TeamPage";
 import { fakeTeam } from "../msw/team";
 import { emitTauriEvent } from "../msw/tauriMocks";
@@ -183,5 +186,166 @@ describe("where the pages are", () => {
     expect(startOf(["lab", "kitchen"], "kitchen")).toBe("/spaces/kitchen/chat");
     expect(startOf(["lab"], "gone")).toBe("/spaces/lab/chat");
     expect(startOf([], null)).toBe("/spaces/new");
+  });
+});
+
+describe("the room beside its page", () => {
+  const ROOM = "https://shoal.example/spaces/lab/chat?group=4";
+  const ask = { id: "q1", tool: "Bash", what: "npm test" };
+
+  it("shows the person's sessions of the room that run here, answers what one asks, and opens its terminal", async () => {
+    const team = fakeTeam();
+    const hash = await sessionHash("sess-a");
+    team.room.sessions = [
+      { id: 7, agent: "ada-claude", agent_id: 1, client: "claude-code", model: null, label: "Importer speed", branch: null, state: "working", last_active_at: 1, online: true, owner: "ada", hash },
+      { id: 8, agent: "bo-codex", agent_id: 2, client: "codex", model: null, label: "Docs", branch: null, state: "idle", last_active_at: 1, online: true, owner: "bo" },
+    ];
+    team.terminals = [{ id: "t1", app: "claude", title: "ada-claude", startedAt: 1, session: "sess-a", activity: "waiting", asking: ask }];
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    heard({ kind: "page", url: ROOM, loading: false });
+    expect(await screen.findByText("Importer speed")).toBeTruthy();
+    expect(screen.getByText(/@ada-claude · in the app · waiting for you/)).toBeTruthy();
+    // someone else's is only shown
+    expect(screen.getByText("Docs")).toBeTruthy();
+    expect(screen.getByText("@bo")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(team.sent("shoal_terminal_answer")).toEqual([{ id: "t1", question: "q1", allow: true }]));
+    const shown = vi.fn();
+    window.addEventListener("shoal:show-terminal", shown);
+    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(shown).toHaveBeenCalledTimes(1);
+    window.removeEventListener("shoal:show-terminal", shown);
+    // the panel can be put away, and it stays away
+    fireEvent.click(screen.getByRole("button", { name: "Hide this room's sessions" }));
+    expect(screen.queryByText("Importer speed")).toBeNull();
+    expect(localStorage.getItem("shoal.team.panel")).toBe("0");
+  });
+
+  it("puts a session of this computer in the room, and takes it out", async () => {
+    const team = fakeTeam();
+    team.room.available = [{ id: 9, agent: "ada-claude", client: "claude-code", model: null, label: "Profiling", state: "idle", last_active_at: 1, hash: await sessionHash("sess-b") }];
+    // one of the person's sessions on another computer: nothing to put in from here
+    team.room.available.push({ id: 10, agent: "ada-claude", client: "claude-code", model: null, label: "Elsewhere", state: "idle", last_active_at: 1, hash: "ff" });
+    team.terminals = [{ id: "t2", app: "claude", title: "ada-claude", startedAt: 1, session: "sess-b" }];
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    heard({ kind: "page", url: ROOM, loading: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Put in this room" }));
+    expect(screen.queryByText("Elsewhere")).toBeNull();
+    await waitFor(() => expect(team.sent("shoal_room_map")).toEqual([{ space: "lab", group: 4, session: 9, on: true }]));
+    fireEvent.click(await screen.findByRole("button", { name: "Take out" }));
+    await waitFor(() => expect(team.sent("shoal_room_map")).toContainEqual({ space: "lab", group: 4, session: 9, on: false }));
+  });
+
+  it("shares a session's last turns as the person, with its whole record as a file", async () => {
+    const team = fakeTeam();
+    team.sessions = [{ providerId: "claude", sessionId: "sess-c", title: "Speed up the importer", sourcePath: "/s/c.jsonl", lastActiveAt: 2 }];
+    team.said["/s/c.jsonl"] = [
+      { role: "user", content: "Why is the import slow?" },
+      { role: "assistant", content: "The parser reads every row twice." },
+    ];
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    heard({ kind: "page", url: ROOM, loading: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Share a session" }));
+    fireEvent.change(await screen.findByLabelText("Session"), { target: { value: "claude:sess-c" } });
+    fireEvent.change(screen.getByLabelText("Your note"), { target: { value: "Found it" } });
+    expect(await screen.findByText(/The parser reads every row twice/)).toBeTruthy();
+    expect(screen.getByText("With Speed up the importer.md")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(team.sent("shoal_room_share").length).toBe(1));
+    const [sent] = team.sent("shoal_room_share");
+    expect(sent).toMatchObject({ space: "lab", group: 4 });
+    expect(sent.text).toMatch(/^Found it\n\n\*\*Speed up the importer\*\*/);
+    expect(sent.record[0]).toBe("Speed up the importer.md");
+    expect(sent.record[1]).toContain("Why is the import slow?");
+  });
+});
+
+describe("a message handed to an agent", () => {
+  const link = { site: "https://shoal.example", space: "lab", group: 4, message: 17, client: null, say: "Only look", url: "shoal://v1/team" };
+
+  it("shows the message as the site has it, and starts the agent in a terminal once confirmed", async () => {
+    const team = fakeTeam();
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    act(() => requestTeamHand(link));
+    expect(await screen.findByText("Can someone profile the importer?")).toBeTruthy();
+    expect(screen.getByText(/lab · #Ops · message 17 by bo/)).toBeTruthy();
+    const words = screen.getByLabelText("Your words for it") as HTMLTextAreaElement;
+    expect(words.value).toBe("Only look");
+    // the sheet opens focused on itself, not on the text box: with an input method on, a text box focused on its
+    // own takes the first click away from the sheet
+    await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("dialog"));
+    // nothing started before the person said so
+    expect(team.sent("shoal_team_hand")).toEqual([]);
+    fireEvent.click(await screen.findByRole("radio", { name: /ada-claude/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(team.sent("shoal_team_hand")).toEqual([{ login: "ada-claude", space: "lab", group: 4, message: 17, say: "Only look", cols: expect.any(Number), rows: expect.any(Number) }]),
+    );
+    // its session goes in the room once the site knows it
+    expect(JSON.parse(localStorage.getItem("shoal.team.maps") ?? "[]")).toMatchObject([{ terminal: "t-hand", space: "lab", group: 4 }]);
+  });
+
+  it("says why when the message cannot be read, and from another site starts nothing", async () => {
+    const team = fakeTeam();
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    act(() => requestTeamHand({ ...link, message: 99 }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => requestTeamHand({ ...link, site: "https://elsewhere.example" }));
+    await waitFor(() => expect(team.sent("shoal_room_message").length).toBe(1));
+    expect(team.sent("shoal_team_hand")).toEqual([]);
+  });
+});
+
+describe("the room the pages show", () => {
+  it("follows the pages to another room they open in place", async () => {
+    const team = fakeTeam();
+    team.room.sessions = [{ id: 7, agent: "ada-claude", agent_id: 1, client: "claude-code", model: null, label: "Importer speed", branch: null, state: "idle", last_active_at: 1, online: true, owner: "ada", hash: "aa" }];
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    expect(screen.queryByText("Importer speed")).toBeNull();
+    // the site moved to a room with replaceState: no page load is heard, the address is read
+    team.viewUrl = "https://shoal.example/spaces/lab/chat?group=4";
+    expect(await screen.findByText("Importer speed", {}, { timeout: 4000 })).toBeTruthy();
+    expect(team.sent("shoal_room_sessions")).toContainEqual({ space: "lab", group: 4 });
+  });
+});
+
+describe("a session started on a message", () => {
+  it("goes in its room once its client names it and the site knows it, and is let go when its terminal ends", async () => {
+    const team = fakeTeam();
+    mapWhenKnown("t-hand", "lab", 4);
+    team.terminals = [{ id: "t-hand", app: "claude", title: "ada-claude", startedAt: 1, session: null }];
+    expect(await mapKnown()).toEqual([]);
+    team.terminals[0].session = "sess-h";
+    expect(await mapKnown()).toEqual([]);
+    team.room.available = [{ id: 11, agent: "ada-claude", client: "claude-code", model: null, label: "", state: "idle", last_active_at: 1, hash: await sessionHash("sess-h") }];
+    expect(await mapKnown()).toEqual(["t-hand"]);
+    expect(team.sent("shoal_room_map")).toEqual([{ space: "lab", group: 4, session: 11, on: true }]);
+    expect(JSON.parse(localStorage.getItem("shoal.team.maps") ?? "[]")).toEqual([]);
+    mapWhenKnown("t-gone", "lab", 4);
+    expect(await mapKnown()).toEqual(["t-gone"]);
+  });
+});
+
+describe("what a room and a share are", () => {
+  it("reads the room of a page", () => {
+    expect(roomOf("https://shoal.example/spaces/lab/chat?group=4")).toEqual({ space: "lab", group: 4 });
+    expect(roomOf("https://shoal.example/spaces/lab/chat")).toBeNull();
+    expect(roomOf("https://shoal.example/spaces/lab/files?group=4")).toBeNull();
+  });
+
+  it("keeps a shared line within what the room takes", () => {
+    const line = shareText("note", "T", "x".repeat(20_000), true);
+    expect(line.length).toBeLessThanOrEqual(8000);
+    expect(line.startsWith("note\n\n**T**\n\nxxx")).toBe(true);
+    expect(line.endsWith("…")).toBe(true);
+    expect(recordName('a/b: "c"?')).toBe("a b c.md");
   });
 });

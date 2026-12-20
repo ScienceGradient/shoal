@@ -58,8 +58,14 @@ fn tell(app: &AppHandle, heard: Heard) {
 
 /// Whether a page the webview is asked to go to stays in it: the site's own pages, and what is not a web address
 /// (`about:blank`, `blob:`, `data:`) that the pages make themselves.
+/// Whether the pages go to an address themselves: the site's own, and what is no address elsewhere (`about:`,
+/// `blob:`, `data:`). The app's own links (`shoal://`) are the app's to take, never the page's to load.
 fn stays(url: &Url, site: &Url) -> bool {
-    !matches!(url.scheme(), "http" | "https") || url.origin() == site.origin()
+    match url.scheme() {
+        "shoal" => false,
+        "http" | "https" => url.origin() == site.origin(),
+        _ => true,
+    }
 }
 
 /// The page a site sends a person to sign in at, which in the app means the session it kept ended
@@ -115,8 +121,20 @@ fn look_cookies(site: &Url, look: &Look) -> (Cookie<'static>, Cookie<'static>, b
     (make("lang", lang), make("theme", if theme { &look.theme } else { "" }), theme)
 }
 
+/// The cookie that tells the site its pages are in the app's own view (`workbench=1`): they then offer what only the
+/// app does, such as handing a message to one of the person's agents here. It says where the page is shown, nothing
+/// more, and goes with the site's own cookies alone.
+fn workbench_cookie(site: &Url) -> Cookie<'static> {
+    let mut c = Cookie::new("workbench", "1");
+    c.set_domain(site.host_str().unwrap_or_default().to_string());
+    c.set_path("/");
+    c.set_same_site(tauri::webview::cookie::SameSite::Lax);
+    c
+}
+
 fn set_look(view: &tauri::Webview, site: &Url, look: &Look) -> Result<(), String> {
     let (lang, theme, keep) = look_cookies(site, look);
+    view.set_cookie(workbench_cookie(site)).map_err(|e| e.to_string())?;
     view.set_cookie(lang).map_err(|e| e.to_string())?;
     if keep {
         view.set_cookie(theme).map_err(|e| e.to_string())
@@ -179,6 +197,16 @@ pub struct Downloads {
 
 static OPENED: AtomicU32 = AtomicU32::new(0);
 
+/// An address the pages leave for: a `shoal://` link is the app's own (a message handed to an agent, a task sent), taken
+/// here as one from outside is, which only opens its confirmation; any other opens in the system's browser.
+fn leave(app: &AppHandle, url: &Url) {
+    if url.scheme() == "shoal" {
+        crate::deeplink::handle_url(app, url.as_str(), false, "the team pages");
+    } else {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    }
+}
+
 fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, look: &Look) -> Result<(), String> {
     let window = app.get_window("main").ok_or("The app's window is not open.")?;
     let (nav_app, nav_site) = (app.clone(), site.clone());
@@ -194,7 +222,7 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
             if stays(url, &nav_site) {
                 return true;
             }
-            let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+            leave(&nav_app, url);
             false
         })
         .on_page_load(move |_, load| {
@@ -210,7 +238,7 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
         })
         .on_new_window(move |url, features| {
             if !stays(&url, &win_site) {
-                let _ = win_app.opener().open_url(url.as_str(), None::<&str>);
+                leave(&win_app, &url);
                 return NewWindowResponse::Deny;
             }
             let label = format!("team-site-{}", OPENED.fetch_add(1, Ordering::Relaxed));
@@ -226,7 +254,7 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
                     if stays(u, &link_site) {
                         return true;
                     }
-                    let _ = link_app.opener().open_url(u.as_str(), None::<&str>);
+                    leave(&link_app, u);
                     false
                 })
                 .build()
@@ -315,10 +343,10 @@ pub fn team_view_bounds(app: AppHandle, bounds: Bounds) -> Result<(), String> {
 /// `team_view_hide`: the tab is not showing, or something of the app's is over it.
 #[tauri::command]
 pub fn team_view_hide(app: AppHandle) -> Result<(), String> {
-    match app.get_webview(LABEL) {
-        Some(view) => view.hide().map_err(|e| e.to_string()),
-        None => Ok(()),
-    }
+    let Some(view) = app.get_webview(LABEL) else {
+        return Ok(());
+    };
+    view.hide().map_err(|e| e.to_string())
 }
 
 /// `team_view_go`: a page of the site, or `back` / `forward` / `reload`.
@@ -385,6 +413,7 @@ mod tests {
         assert!(!stays(&url("https://github.com/ada/tsp"), &site));
         assert!(!stays(&url("http://shoal.club/spaces"), &site), "another scheme is another origin");
         assert!(!stays(&url("https://shoal.club.evil.example/"), &site));
+        assert!(!stays(&url("shoal://v1/team?site=https%3A%2F%2Fshoal.club&space=lab&group=4&message=17"), &site), "the app takes its own links");
     }
 
     #[test]

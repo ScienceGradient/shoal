@@ -340,6 +340,48 @@ pub async fn shoal_person_me() -> Result<Option<serde_json::Value>, String> {
     crate::person::me(&Client::new(http(&link.site), &link.site, None), &person_store()).await
 }
 
+fn person_client() -> Client {
+    let link = current();
+    Client::new(http(&link.site), &link.site, None)
+}
+
+/// `shoal_room_sessions`: a room's sessions as the site lists them to the person, with the hash of the own id of each
+/// of theirs, and their sessions in no room yet.
+pub async fn shoal_room_sessions(space: String, group: u64) -> Result<serde_json::Value, String> {
+    crate::room::sessions(&person_client(), &person_store(), &space, group).await
+}
+
+/// `shoal_room_map`: puts one of the person's sessions in a room (`on`), or takes it out.
+pub async fn shoal_room_map(space: String, group: u64, session: u64, on: bool) -> Result<(), String> {
+    crate::room::map(&person_client(), &person_store(), &space, group, session, on).await
+}
+
+/// `shoal_room_message`: one message of a room, read as the person, to hand it to an agent.
+pub async fn shoal_room_message(space: String, group: u64, message: u64) -> Result<crate::room::Message, String> {
+    crate::room::message(&person_client(), &person_store(), &space, group, message).await
+}
+
+/// `shoal_room_share`: says a line in a room as the person, with a session's record as a Markdown file.
+pub async fn shoal_room_share(space: String, group: u64, text: String, record: Option<(String, String)>) -> Result<u64, String> {
+    crate::room::share(&person_client(), &person_store(), &space, group, &text, record).await
+}
+
+/// A message of a team group sent from its room on the site (`shoal://v1/team?…`): none for a link of another kind,
+/// else the message or what is wrong with the link.
+pub fn team_link(url: &str) -> Option<Result<crate::room::TeamLink, String>> {
+    crate::room::team_link(url)
+}
+
+/// The launch of an agent on a message of a team group its person handed it: the command prepares the folder and
+/// what the agent is told first (`shoal run team:… --print`), as that agent. It runs the command: off the main thread.
+pub fn shoal_team_launch(login: &str, space: &str, group: u64, message: u64, words: Option<&str>) -> Result<Launch, String> {
+    let link = current();
+    let agent = agent_of(&link, login)?;
+    let words = jobs::own_words(words)?;
+    let plan = computer_kit().run_team_print(space, group, message, &agent.kit, words.as_deref())?;
+    jobs::team_launch(&plan, agent)
+}
+
 /// `shoal_standby`: the listener of one of this computer's agents in a team space: read, turned on or off.
 pub fn shoal_standby(space: String, action: String, client: String, trust: Option<String>) -> Result<serde_json::Value, String> {
     computer_kit().standby(&space, &action, &client, trust.as_deref())

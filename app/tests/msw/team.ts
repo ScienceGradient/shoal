@@ -1,5 +1,7 @@
 import { http, HttpResponse } from "msw";
-import type { StandbyStatus } from "@/lib/api/team";
+import type { TerminalInfo } from "@/lib/api/shoal";
+import type { RoomSessions, StandbyStatus } from "@/lib/api/team";
+import type { SessionMessage, SessionMeta } from "@/types";
 import { server } from "./server";
 
 const TAURI = "http://tauri.local";
@@ -19,6 +21,14 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     signIn: "pending" as "pending" | "approved",
     /** The page the app's view of the site shows, as `team_view_url` answers */
     viewUrl: null as string | null,
+    /** The room's sessions and the person's own in no room, as the site lists them */
+    room: { sessions: [], available: [] } as RoomSessions,
+    /** The messages of the rooms, by id */
+    messages: { 17: { id: 17, by: "bo", text: "Can someone profile the importer?", group: "Ops", project: null } } as Record<number, unknown>,
+    /** The app's terminals, and this computer's sessions with what was said in each */
+    terminals: [] as TerminalInfo[],
+    sessions: [] as SessionMeta[],
+    said: {} as Record<string, SessionMessage[]>,
     calls: [] as [command: string, args: any][],
     sent: (command: string) => backend.calls.filter(([n]) => n === command).map(([, a]) => a),
   };
@@ -76,6 +86,37 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
       agents: [{ login: "ada-claude", app: "claude", client: "Claude Code", kit: "claude-code", workspace: null, key: true }],
     })),
     answer("open_external", () => null),
+    answer("shoal_room_sessions", () => backend.room),
+    answer("shoal_room_map", ({ session, on }) => {
+      const room = backend.room;
+      const moved = on ? room.available.find((s) => s.id === session) : room.sessions.find((s) => s.id === session);
+      if (!moved) return null;
+      if (on) {
+        room.available = room.available.filter((s) => s.id !== session);
+        room.sessions.push({ ...moved, agent_id: 1, branch: null, online: true, owner: "ada" } as never);
+      } else {
+        room.sessions = room.sessions.filter((s) => s.id !== session);
+        room.available.push(moved as never);
+      }
+      return null;
+    }),
+    http.post(`${TAURI}/shoal_room_message`, async ({ request }) => {
+      const args = (await request.json()) as { message: number };
+      backend.calls.push(["shoal_room_message", args]);
+      const m = backend.messages[args.message];
+      return m ? HttpResponse.json(m as never) : new HttpResponse("shoal.errors.teamNoMessage", { status: 500 });
+    }),
+    answer("shoal_room_share", () => 18),
+    answer("shoal_team_hand", ({ login }) => {
+      const info = { id: "t-hand", app: "claude", title: login, startedAt: 1, session: null, source: { kind: "agent", login } } as TerminalInfo;
+      backend.terminals.push(info);
+      return info;
+    }),
+    answer("shoal_terminals", () => backend.terminals),
+    answer("shoal_outside_sessions", () => []),
+    answer("shoal_terminal_answer", () => null),
+    answer("list_sessions", () => backend.sessions),
+    answer("get_session_messages", ({ sourcePath }) => backend.said[sourcePath] ?? []),
   );
   return backend;
 }

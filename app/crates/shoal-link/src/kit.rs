@@ -1131,6 +1131,37 @@ impl Kit {
     }
 }
 
+impl Kit {
+    /// `shoal run team:<space>/<group>#<message> --print`: what the command would start on a message of a team group
+    /// handed to an agent (the person's own words leading what it is told), and the folder it made for it. Nothing
+    /// is started: the app starts it in a terminal of its own.
+    pub fn run_team_print(
+        &self,
+        space: &str,
+        group: u64,
+        message: u64,
+        client: &str,
+        words: Option<&str>,
+    ) -> Result<RunPlan, String> {
+        let client = known(client)?;
+        if !crate::room::valid_space(space) || group == 0 || message == 0 {
+            return Err(say("badTask", &[]));
+        }
+        let task = format!("team:{space}/{group}#{message}");
+        let mut shoal = self.shoal()?;
+        shoal.args(["run", &task, "--client", client, "--print"]);
+        if let Some(words) = words {
+            shoal.args(["--say", words]);
+        }
+        let ran = done(run(shoal, None, RUN_TIMEOUT))?;
+        // a command from before messages could be handed over does not know the task: it says why, or not this
+        if last_object(&ran.out).and_then(|said| text(&said, "kind")).as_deref() != Some("team") {
+            return Err(say("kitOld", &[]));
+        }
+        plan_of(&ran.out).ok_or_else(|| failed(&"it did not say what to start"))
+    }
+}
+
 /// Whether a version of Node.js runs the command: `22.11.0` does, `18.19.1` does not.
 fn runs_the_command(version: &str) -> bool {
     let major = version
