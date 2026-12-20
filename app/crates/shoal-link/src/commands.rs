@@ -294,6 +294,102 @@ pub async fn shoal_spaces() -> Result<Vec<Space>, String> {
     jobs::spaces(&client, &person).await
 }
 
+// ---- the person, signed in through the app (person.rs), and their team spaces (team.rs)
+
+fn person_store() -> crate::person::Store {
+    crate::person::Store::system(&home())
+}
+
+/// The site, asked as the person the app is signed in as there; `None` while it is not.
+fn as_person(link: &Link) -> Option<Client> {
+    let kept = person_store().read(&link.site)?;
+    Some(Client::new(http(&link.site), &link.site, None).as_person(kept.session))
+}
+
+/// `shoal_person`: who the app is signed in as on this computer's site, if anyone.
+pub fn shoal_person() -> crate::person::Person {
+    crate::person::person(&current().site, &person_store())
+}
+
+/// `shoal_person_sign_in`: asks the site for a code the person approves in their browser. `app` is the app's name and
+/// version, shown on the approval page.
+pub async fn shoal_person_sign_in(app: String) -> Result<crate::person::Asked, String> {
+    let link = current();
+    let device = if link.device.is_empty() { device_name() } else { link.device.clone() };
+    crate::person::ask(&Client::new(http(&link.site), &link.site, None), &device, &app).await
+}
+
+/// `shoal_person_sign_in_poll`: whether the person answered; approved, the session is kept.
+pub async fn shoal_person_sign_in_poll() -> Result<crate::person::Answer, String> {
+    let link = current();
+    crate::person::poll(&Client::new(http(&link.site), &link.site, None), &person_store()).await
+}
+
+/// `shoal_person_sign_out`: the site ends the app's session, and it is forgotten here.
+pub async fn shoal_person_sign_out() {
+    let link = current();
+    crate::person::sign_out(&Client::new(http(&link.site), &link.site, None), &person_store()).await
+}
+
+/// What a request as the person came back with; a session the site ended is forgotten, and the page signs in again.
+fn person_answer(r: Result<crate::team::Answer, crate::site::SiteError>, site: &str) -> Result<crate::team::Answer, String> {
+    match r {
+        Ok(a) => Ok(a),
+        Err(e) if e.is_unauthorized() => {
+            person_store().forget(site);
+            Ok(crate::team::Answer { status: 401, json: Some(serde_json::json!({ "signed_out": true, "message": e.message() })), text: None, location: None })
+        }
+        Err(e) => Err(e.message().to_string()),
+    }
+}
+
+fn signed_out() -> crate::team::Answer {
+    crate::team::Answer { status: 401, json: Some(serde_json::json!({ "signed_out": true })), text: None, location: None }
+}
+
+/// `shoal_team_request`: one request of a team space's pages, as the person.
+pub async fn shoal_team_request(ask: crate::team::Ask) -> Result<crate::team::Answer, String> {
+    let link = current();
+    let Some(client) = as_person(&link) else { return Ok(signed_out()) };
+    person_answer(crate::team::request(&client, &ask).await, &link.site)
+}
+
+/// `shoal_team_upload`: a form with files from this computer (a message's attachments, a file for the drive).
+pub async fn shoal_team_upload(path: String, fields: Vec<(String, String)>, files: Vec<crate::team::Attached>) -> Result<crate::team::Answer, String> {
+    let link = current();
+    let Some(client) = as_person(&link) else { return Ok(signed_out()) };
+    person_answer(crate::team::upload(&client, &path, &fields, &files).await, &link.site)
+}
+
+/// `shoal_team_blob`: a picture or file of the space, as a `data:` URL.
+pub async fn shoal_team_blob(path: String) -> Result<String, String> {
+    let link = current();
+    let client = as_person(&link).ok_or_else(|| "signed_out".to_string())?;
+    crate::team::blob(&client, &path).await.map_err(|e| {
+        if e.is_unauthorized() {
+            person_store().forget(&link.site);
+            "signed_out".to_string()
+        } else {
+            e.message().to_string()
+        }
+    })
+}
+
+/// `shoal_team_url`: the site's address for a path of a team space, for what opens in the browser.
+pub fn shoal_team_url(path: String) -> Result<String, String> {
+    let path = crate::team::checked(&path)?;
+    Ok(format!("{}{path}", current().site))
+}
+
+/// This computer's name as the command gives it, where it has not signed in yet: the hostname's first part.
+fn device_name() -> String {
+    let host = std::process::Command::new("hostname").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let name: String = host.trim().split('.').next().unwrap_or_default().to_ascii_lowercase()
+        .chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let name = name.trim_matches('-').chars().take(39).collect::<String>();
+    if name.is_empty() { "computer".into() } else { name }
+}
+
 /// `shoal_task`: one task by its issue, which a link from the site's task page opens here; for a review, the pull
 /// request of that number. No kind given is a take.
 pub async fn shoal_task(
