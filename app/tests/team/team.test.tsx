@@ -139,9 +139,13 @@ describe("the Team tab", () => {
     page();
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
     heard({ kind: "page", url: "https://shoal.example/spaces/lab/chat", loading: false });
+    // a hide the test before this one left in the queue may still arrive: only this dialog's is counted
+    const before = team.sent("team_view_hide").length;
     fireEvent.click(screen.getByRole("button", { name: "This computer" }));
     expect(await screen.findByText("@ada-claude")).toBeTruthy();
-    await waitFor(() => expect(team.sent("team_view_hide").length).toBe(1));
+    await waitFor(() => expect(team.sent("team_view_hide").length).toBe(before + 1));
+    // under the dialog, the shore instead of a blank
+    expect(screen.getByTestId("team-site-view").querySelector("svg image")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Listen" }));
     await waitFor(() => expect(team.sent("shoal_standby")).toContainEqual({ space: "lab", action: "on", client: "claude-code", trust: "read-only" }));
     fireEvent.click(screen.getByRole("switch", { name: /Type the team's prompts/ }));

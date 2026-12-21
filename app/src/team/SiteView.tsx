@@ -1,8 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useTheme } from "@/components/theme-provider";
 import { teamView, type ViewBounds, type ViewLook } from "@/lib/api/team";
+
+import { Shore } from "./Shore";
 
 /** Whether the pages were opened since the app started or last signed out: they keep their place while it is */
 let opened = false;
@@ -45,7 +47,8 @@ function boundsOf(el: HTMLElement): ViewBounds {
  * The site's team space pages in the Team tab: a place in the page the app's webview of the site is laid over,
  * following it as the window and sidebar change, hidden while the tab is not showing or something of the app's is
  * over it. `start` is where the pages open the first time. They speak the app's language and take its theme, and
- * show again when either changes.
+ * show again when either changes. While they are away (before they first appear, or under a dialog of the app's) the
+ * place shows the shore of the site's community page instead of a blank.
  */
 export function SiteView({ start, onError }: { start: string; onError: (message: string) => void }) {
   const { i18n } = useTranslation();
@@ -58,6 +61,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
   startRef.current = start;
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  const [away, setAway] = useState(true);
 
   useEffect(() => {
     const el = ref.current;
@@ -75,6 +79,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
       if (covered || area.width < 2 || area.height < 2) {
         if (shown) {
           shown = false;
+          setAway(true);
           void inTurn(teamView.hide).catch(() => undefined);
         }
         return;
@@ -88,6 +93,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
           () => {
             opened = true;
             looked ||= JSON.stringify(look);
+            if (alive && shown) setAway(false);
           },
           (e) => {
             shown = false;
@@ -125,5 +131,9 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
     void teamView.look(look).catch(() => undefined);
   }, [look.lang, look.theme]);
 
-  return <div ref={ref} className="min-h-0 flex-1" data-testid="team-site-view" />;
+  return (
+    <div ref={ref} className="relative min-h-0 flex-1" data-testid="team-site-view">
+      {away && <Shore />}
+    </div>
+  );
 }
