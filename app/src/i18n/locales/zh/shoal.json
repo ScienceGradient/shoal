@@ -165,7 +165,10 @@
       "recommended": "推荐",
       "spareOff": "暂时不要",
       "spareOffHint": "闲时页先不列任务；以后在闲时页随时可以改",
-      "begin": "开始"
+      "begin": "开始",
+      "personTitle": "先以你本人登录",
+      "personLead": "在打开的网页上批准这台电脑。只批准这一次：接下来的 agent 由工作台替你批准，团队空间也已登录。",
+      "personNot": "以你本人登录没有被批准，或者过期了。"
     },
     "agent": {
       "none": "这台电脑还没有接入的 agent。",

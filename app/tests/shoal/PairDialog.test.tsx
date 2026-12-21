@@ -13,6 +13,7 @@ import { PairDialog } from "@/shoal/PairDialog";
 import { openPairing } from "@/shoal/link";
 import { toast } from "@/lib/toast";
 import { server } from "../msw/server";
+import { fakeTeam } from "../msw/team";
 import { emitTauriEvent } from "../msw/tauriMocks";
 import {
   APPROVE,
@@ -67,6 +68,47 @@ const connect = () =>
   fireEvent.click(screen.getByRole("button", { name: "shoal.pair.start" }));
 
 describe("PairDialog", () => {
+  it("not signed in as its person, the app signs in first: that is the one approval, and the agents need none", async () => {
+    const shoal = show();
+    const team = fakeTeam({ login: null });
+    await screen.findByRole("button", { name: "Claude Code" });
+    connect();
+    // the person's own sign-in comes first: its code, its page opened
+    expect(await screen.findByText("WXYZ-1234")).toBeInTheDocument();
+    expect(screen.getByText("shoal.pair.personTitle")).toBeInTheDocument();
+    const opened = () => team.sent("open_external").map((a: { url: string }) => a.url);
+    await waitFor(() => expect(opened()).toEqual(["https://shoal.example/desktop/WXYZ-1234"]));
+    expect(shoal.calls.map(([c]) => c)).not.toContain("shoal_kit_login");
+    // approved in the browser: the agents are asked for and approved by the app, with no page of their own
+    team.signIn = "approved";
+    await waitFor(() => expect(team.sent("shoal_person_approve_agents")).toEqual([{ code: CODE }]), { timeout: 8000 });
+    expect(opened()).toEqual(["https://shoal.example/desktop/WXYZ-1234"]);
+    shoal.approve();
+    expect(await screen.findByText("bo-codex", {}, NEXT_LOOK)).toBeInTheDocument();
+  }, 15_000);
+
+  it("signed in as its person already, the app approves the agents itself: no page opens", async () => {
+    const shoal = show();
+    const team = fakeTeam();
+    await screen.findByRole("button", { name: "Claude Code" });
+    connect();
+    await waitFor(() => expect(team.sent("shoal_person_approve_agents")).toEqual([{ code: CODE }]), NEXT_LOOK);
+    expect(team.sent("open_external")).toEqual([]);
+    expect(shoal.calls.map(([c]) => c)).toContain("shoal_kit_login");
+  }, 10_000);
+
+  it("a named approver approves on the site, not the app", async () => {
+    show();
+    const team = fakeTeam();
+    await screen.findByRole("button", { name: "Claude Code" });
+    fireEvent.click(screen.getByRole("button", { name: "shoal.connect.onlyOne" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "bo" } });
+    connect();
+    await waitFor(() => expect(team.sent("open_external")).toEqual([{ url: APPROVE }]));
+    expect(team.sent("shoal_person_approve_agents")).toEqual([]);
+    expect(team.sent("shoal_person")).toEqual([]);
+  });
+
   it("signs in the clients found here: the code, its page opened once, then the agents", async () => {
     const shoal = show();
     // found on this computer, preselected

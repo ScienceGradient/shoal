@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AppGlyph } from "@/components/shell/AppGlyph";
 import { settingsApi } from "@/lib/api";
+import { teamApi } from "@/lib/api/team";
 import {
   NODE_PROGRESS,
   shoalApi,
@@ -63,6 +64,8 @@ function hostOf(url: string): string {
 type Step =
   | { kind: "prep" }
   | { kind: "waiting"; asking: KitAsking | null }
+  // the app signs in as its person first, in the browser: the one approval; the agents are approved by the app after it
+  | { kind: "person"; code: string; link: string }
   | { kind: "done"; status: KitStatus }
   /** `why`: the command's last line, when it ended badly */
   | { kind: "ended"; why: string | null };
@@ -91,6 +94,9 @@ export function PairDialog() {
   const [operator, setOperator] = useState<string | null>(null);
   // who may approve: left to whoever opens the link, unless the person asks for one name (folded away)
   const [askWho, setAskWho] = useState(false);
+  // the agents asked for are approved here, with the person's session, not in the browser
+  const approveHere = useRef(false);
+  const startKitRef = useRef<() => Promise<void>>(async () => undefined);
   const [site, setSite] = useState<string | null>(null);
   const [editSite, setEditSite] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -218,7 +224,16 @@ export function PairDialog() {
           asked.current = true;
           if (!opened.current) {
             opened.current = true;
-            void settingsApi.openExternal(asking.link);
+            const page = () => void settingsApi.openExternal(asking.link);
+            if (approveHere.current && asking.code)
+              teamApi.approveAgents(asking.code).then(
+                (made) => made || page(),
+                (e) => {
+                  setError(errorText(tRef.current, e));
+                  page();
+                },
+              );
+            else page();
           }
         }
         setStep({ kind: "waiting", asking });
@@ -236,9 +251,64 @@ export function PairDialog() {
     };
   }, [step.kind, queryClient]);
 
+  // the person's sign-in: asked every few seconds; approved, the agents are asked for and approved by the app
+  useEffect(() => {
+    if (step.kind !== "person") return;
+    let stopped = false;
+    let timer = 0;
+    const look = async () => {
+      try {
+        const a = await teamApi.signInPoll();
+        if (stopped) return;
+        if (a.state === "pending") {
+          timer = window.setTimeout(look, POLL_MS);
+          return;
+        }
+        if (a.state !== "approved")
+          return setStep({ kind: "ended", why: tRef.current("shoal.pair.personNot") });
+        void queryClient.invalidateQueries({ queryKey: ["team"] });
+        approveHere.current = true;
+        setBusy(true);
+        await startKitRef.current().finally(() => setBusy(false));
+      } catch (e) {
+        if (stopped) return;
+        setError(errorText(tRef.current, e));
+        timer = window.setTimeout(look, POLL_MS);
+      }
+    };
+    timer = window.setTimeout(look, POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [step.kind, queryClient]);
+
   const begin = async () => {
     setBusy(true);
     setError(null);
+    try {
+      approveHere.current = false;
+      // on this computer's own site the app signs in as its person first: that approval in the browser is the only
+      // one, as the app approves the agents with it. Not when the person named who approves: that one does, on the site
+      const me = moved || (whoShown && name.trim()) ? null : await teamApi.person().catch(() => null);
+      if (me) {
+        if (!me.login) {
+          const a = await teamApi.signIn();
+          void settingsApi.openExternal(a.verificationUri);
+          setStep({ kind: "person", code: a.userCode, link: a.verificationUri });
+          return;
+        }
+        approveHere.current = true;
+      }
+      await startKit();
+    } catch (e) {
+      if (!stopped.current) setError(errorText(t, e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startKit = async () => {
     try {
       if (needsNode) {
         stopped.current = false;
@@ -262,10 +332,9 @@ export function PairDialog() {
       setStep({ kind: "waiting", asking: null });
     } catch (e) {
       if (!stopped.current) setError(errorText(t, e));
-    } finally {
-      setBusy(false);
     }
   };
+  startKitRef.current = startKit;
 
   // the step changes first, which stops asking: what the command says next is not this sign-in's end
   const cancel = () => {
@@ -509,6 +578,35 @@ export function PairDialog() {
           </>
         )}
 
+        {step.kind === "person" && (
+          <>
+            <DialogTitle className="mt-5 text-center font-display text-[20px] font-normal">
+              {t("shoal.pair.personTitle")}
+            </DialogTitle>
+            <DialogDescription className="mt-2 text-center text-caption leading-5 text-fg-2">
+              {t("shoal.pair.personLead")}
+            </DialogDescription>
+            <p className="mt-5 text-center font-mono text-[40px] leading-none tracking-[0.08em]">
+              {step.code}
+            </p>
+            <Button
+              variant="solid"
+              size="regular"
+              className="mt-5 w-full"
+              onClick={() => void settingsApi.openExternal(step.link)}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {t("shoal.pair.openBrowser")}
+            </Button>
+            <p className="mt-4 flex items-center justify-center gap-2 text-body text-fg-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {t("shoal.pair.waiting", { site: host })}
+            </p>
+            {error && (
+              <p className="mt-3 text-center text-caption text-danger-text">{error}</p>
+            )}
+          </>
+        )}
         {step.kind === "waiting" && (
           <>
             <DialogTitle className="mt-5 text-center font-display text-[20px] font-normal">

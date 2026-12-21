@@ -140,6 +140,8 @@ export const teamApi = {
   signOut: () => invoke<void>("shoal_person_sign_out"),
   /** `null` once the site ended the session */
   me: () => invoke<Me | null>("shoal_person_me"),
+  /** The person approves the agents this computer's sign-in asked for; their names, or `null` while not signed in */
+  approveAgents: (code: string) => invoke<string[] | null>("shoal_person_approve_agents", { code }),
   /** One of this computer's agents' listener in a space (`shoal standby … --json`) */
   standby: (space: string, action: "status" | "on" | "off", client: string, trust?: "read-only" | "full") =>
     invoke<StandbyStatus | { text?: string }>("shoal_standby", { space, action, client, trust: trust ?? null }),

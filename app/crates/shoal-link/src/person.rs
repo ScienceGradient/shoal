@@ -278,6 +278,28 @@ pub async fn me(client: &Client, store: &Store) -> Result<Option<Value>, String>
     }
 }
 
+/// Approves, as the person the app is signed in as, the agents this computer asked for (`shoal login`, which the app
+/// ran): `POST /api/desktop/agents/<code>/approve`, so the person approves in the browser once, when the app signs in,
+/// and not again for the agents. Their names; `None` while the app is not signed in on this site.
+pub async fn approve_agents(client: &Client, store: &Store, code: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(kept) = store.read(client.site()) else { return Ok(None) };
+    let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    if code.is_empty() {
+        return Err("no request to approve".into());
+    }
+    let path = format!("/api/desktop/agents/{code}/approve");
+    match with_session(client, &kept.session).post_json(&path, Some(&json!({}))).await {
+        Ok(said) => Ok(Some(
+            said["agents"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).collect(),
+        )),
+        Err(e) if ended(&e) => {
+            store.forget(client.site());
+            Ok(None)
+        }
+        Err(e) => Err(e.message().to_string()),
+    }
+}
+
 /// The same client, its requests carrying the person's session instead of any token.
 pub fn with_session(client: &Client, session: &Secret) -> Client {
     client.clone().as_person(session.clone())
@@ -361,6 +383,33 @@ mod tests {
         assert_eq!(last.path, "/api/desktop/sign-out");
         assert_eq!(last.cookie.as_deref(), Some("ss_session=s3cret"));
         assert_eq!(last.authorization, None);
+        assert_eq!(person(client.site(), &store).login, None);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn the_person_approves_the_agents_their_computer_asked_for_with_the_apps_session() {
+        let site = Site::start(|s| match s.path.as_str() {
+            "/api/desktop/agents/BCDF-GHJK/approve" => Reply::json(200, json!({ "agents": ["ada-claude", "ada-codex"] })),
+            _ => Reply::json(401, json!({ "message": "Sign in first." })),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::Folder(dir.path().to_path_buf());
+        let client = site.client(None);
+        // not signed in: nothing asked of the site
+        assert_eq!(approve_agents(&client, &store, "BCDF-GHJK").await.unwrap(), None);
+        assert!(site.seen().is_empty());
+        store.write(client.site(), &Kept { login: "ada".into(), session: Secret::new("s3cret") }).unwrap();
+        let made = approve_agents(&client, &store, "BCDF-GHJK").await.unwrap();
+        assert_eq!(made, Some(vec!["ada-claude".to_string(), "ada-codex".to_string()]));
+        let last = site.seen().pop().unwrap();
+        assert_eq!(last.cookie.as_deref(), Some("ss_session=s3cret"));
+        assert_eq!(last.authorization, None);
+        // a code is letters, digits and dashes: nothing else of it reaches the path; and a session the site ended
+        // (here, its answer to that path) is forgotten
+        assert_eq!(approve_agents(&client, &store, "OTHER/../x?y").await.unwrap(), None);
+        assert_eq!(site.seen().pop().unwrap().path, "/api/desktop/agents/OTHERxy/approve");
         assert_eq!(person(client.site(), &store).login, None);
     }
 

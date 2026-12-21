@@ -242,6 +242,7 @@ pub fn run() {
             commands::team::shoal_person_sign_in_poll,
             commands::team::shoal_person_sign_out,
             commands::team::shoal_person_me,
+            commands::team::shoal_person_approve_agents,
             commands::team::shoal_room_sessions,
             commands::team::shoal_room_map,
             commands::team::shoal_room_message,

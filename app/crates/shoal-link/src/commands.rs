@@ -349,6 +349,13 @@ pub async fn shoal_person_me() -> Result<Option<serde_json::Value>, String> {
     crate::person::me(&Client::new(http(&link.site), &link.site, None), &person_store()).await
 }
 
+/// `shoal_person_approve_agents`: the person the app is signed in as approves the agents this computer's `shoal
+/// login` asked for, by the request's code; `None` while the app is not signed in on this site.
+pub async fn shoal_person_approve_agents(code: String) -> Result<Option<Vec<String>>, String> {
+    let link = current();
+    crate::person::approve_agents(&Client::new(http(&link.site), &link.site, None), &person_store(), &code).await
+}
+
 // ---- team files opened on this computer (team_files.rs)
 
 fn team_files_kept() -> crate::team_files::Files {

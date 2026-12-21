@@ -167,7 +167,10 @@
       "recommended": "recommended",
       "spareOff": "Not now",
       "spareOffHint": "Spare time lists no tasks; change it there any time",
-      "begin": "Start"
+      "begin": "Start",
+      "personTitle": "Sign in as yourself first",
+      "personLead": "Approve this computer on the page that opened. That is the only approval: the Workbench approves the agents for you next, and your team spaces are signed in too.",
+      "personNot": "Signing in as yourself was not approved, or it lapsed."
     },
     "agent": {
       "none": "No agent is connected on this computer yet.",

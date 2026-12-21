@@ -27,6 +27,11 @@ pub async fn shoal_person_sign_out() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn shoal_person_approve_agents(code: String) -> Result<Option<Vec<String>>, String> {
+    shoal::shoal_person_approve_agents(code).await
+}
+
+#[tauri::command]
 pub async fn shoal_person_me() -> Result<Option<serde_json::Value>, String> {
     shoal::shoal_person_me().await
 }

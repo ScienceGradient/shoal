@@ -28,6 +28,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
     standby: null as StandbyStatus | null,
     signIn: "pending" as "pending" | "approved",
+    /** What approving the agents this computer asked for answers, as the person (`shoal_person_approve_agents`) */
+    approveAgents: (_code: string) => ["ada-claude"] as string[] | null,
     /** The page the app's view of the site shows, as `team_view_url` answers */
     viewUrl: null as string | null,
     /** The room's sessions and the person's own in no room, as the site lists them */
@@ -55,6 +57,7 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
       backend.login = "ada";
       return { state: "approved", login: "ada" };
     }),
+    answer("shoal_person_approve_agents", ({ code }) => (backend.login ? backend.approveAgents(code) : null)),
     answer("shoal_person_sign_out", () => {
       backend.login = null;
     }),
