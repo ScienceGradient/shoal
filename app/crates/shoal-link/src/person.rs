@@ -3,8 +3,9 @@
 //! signed in on the site. So the app asks the way an agent's client does (protocol §5): `POST /api/desktop/connect`
 //! shows a code, the person approves it in their browser, and `POST /api/desktop/connect/token` hands over a session of
 //! the app's own, once. The session is kept in the system's keychain (the macOS Keychain, Windows' Credential Manager),
-//! where the app alone reads it without asking, and never in a file the agents on this computer read; on other systems
-//! it is a file only its user reads. It goes with the app's requests as the `ss_session` cookie, and nowhere else.
+//! where the app alone reads it without asking; on other systems, and where the keychain cannot keep it, it is a file
+//! only its user reads, in the app's own folder (`~/.shoal-workbench/desktop/`), not in `~/.shoal`, which the agents'
+//! clients are told about. It goes with the app's requests as the `ss_session` cookie, and nowhere else.
 
 use crate::link::site_authority;
 use crate::site::{Client, Secret, SiteError};
@@ -29,9 +30,9 @@ pub enum Store {
 }
 
 impl Store {
-    /// The keychain where the system has one the app can use; else `~/.shoal/desktop/`.
+    /// The keychain where the system has one the app can use; else `~/.shoal-workbench/desktop/`.
     pub fn system(home: &std::path::Path) -> Self {
-        let folder = home.join(".shoal").join("desktop");
+        let folder = home.join(".shoal-workbench").join("desktop");
         if cfg!(any(target_os = "macos", windows)) {
             Store::Keychain(folder)
         } else {
@@ -64,6 +65,7 @@ impl Store {
         let text = json!({ "login": kept.login, "session": kept.session.expose() }).to_string();
         let to_file = |dir: &PathBuf| {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            private_dir(dir).map_err(|e| e.to_string())?;
             write_private(&Self::file(dir, site), &text).map_err(|e| e.to_string())
         };
         match self {
@@ -96,15 +98,27 @@ impl Store {
 }
 
 #[cfg(unix)]
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+#[cfg(not(unix))]
+fn private_dir(_: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Writes the file readable by its user alone, a file that was there before included (`mode` alone sets a new one's).
+#[cfg(unix)]
 fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(text.as_bytes())
 }
 
@@ -318,6 +332,20 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
+    /// A file left readable by others (an older copy, a copy restored from elsewhere) is made private when written
+    #[cfg(unix)]
+    #[test]
+    fn a_session_file_already_there_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let site = "http://127.0.0.1:59997";
+        let file = Store::file(&dir.path().to_path_buf(), site);
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Store::Folder(dir.path().to_path_buf()).write(site, &Kept { login: "ada".into(), session: Secret::new("s") }).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
     #[test]
     fn a_session_the_keychain_does_not_have_is_read_from_the_private_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -370,12 +398,13 @@ mod tests {
         assert!(seen[1].body.contains("ss_desktop_1"));
         // the wait is over: asking again says so
         assert_eq!(poll(&client, &store).await.unwrap(), Answer::Lapsed);
-        // the kept file is its user's alone
+        // the kept file is its user's alone, and so is its folder
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let file = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
         }
         // signing out tells the site with the session as a cookie, and forgets it
         sign_out(&client, &store).await;
