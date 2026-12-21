@@ -535,6 +535,17 @@ fn last_line(said: &str) -> Option<&str> {
     said.lines().rev().map(str::trim).find(|l| !l.is_empty())
 }
 
+/// Why a program failed, as the person can read it: the site's own words where it printed the site's answer (`The
+/// site answered 422: {"message": …}`, its object over several lines), else its last line.
+fn why_of(said: &str) -> Option<String> {
+    let site = (|| {
+        let (from, to) = (said.find('{')?, said.rfind('}')?);
+        let answer: Value = serde_json::from_str(said.get(from..=to)?).ok()?;
+        answer["message"].as_str().map(str::to_string)
+    })();
+    site.or_else(|| last_line(said).map(str::to_string))
+}
+
 /// What a program printed, and whether it ended well.
 struct Ran {
     ok: bool,
@@ -543,12 +554,11 @@ struct Ran {
 }
 
 impl Ran {
-    /// Its last line, of stderr before stdout: a failure's reason.
+    /// A failure's reason: the site's words, else the last line, of stderr before stdout.
     fn last_line(&self) -> String {
-        last_line(&self.err)
-            .or_else(|| last_line(&self.out))
-            .unwrap_or("it printed nothing")
-            .to_string()
+        why_of(&self.err)
+            .or_else(|| last_line(&self.out).map(str::to_string))
+            .unwrap_or_else(|| "it printed nothing".to_string())
     }
 }
 
@@ -616,11 +626,8 @@ fn waiting(adding: &mut Option<(String, Child)>) -> Option<String> {
                 if let Some(mut err) = child.stderr.take() {
                     let _ = err.read_to_string(&mut said);
                 }
-                let why = last_line(&said).map(str::to_string);
-                log::warn!(
-                    "the login for {asks} ended: {}",
-                    why.as_deref().unwrap_or_default()
-                );
+                let why = why_of(&said);
+                log::warn!("the login for {asks} ended: {}", said.trim());
                 *last_error() = why;
             }
             _ => {}
@@ -1371,6 +1378,15 @@ mod tests {
         let package = r#"{"name": "@shoalclub/cli", "version": "0.5.0"}"#;
         std::fs::write(copy.join("package.json"), package).unwrap();
         assert_eq!(copy_version(&copy).as_deref(), Some("0.5.0"));
+    }
+
+    #[test]
+    fn a_failed_login_says_the_sites_words_not_the_last_brace() {
+        let said = "shoal: The site answered 422: {\n  \"message\": \"No person named \\\"SmileMini\\\" here.\",\n  \"code\": \"INVALID\"\n}\n";
+        assert_eq!(why_of(said).as_deref(), Some("No person named \"SmileMini\" here."));
+        assert_eq!(why_of("one\nshoal: no network\n").as_deref(), Some("shoal: no network"));
+        assert_eq!(why_of("a { that is not json }").as_deref(), Some("a { that is not json }"));
+        assert_eq!(why_of(""), None);
     }
 
     #[test]
