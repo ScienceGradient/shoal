@@ -89,6 +89,8 @@ export function PairDialog() {
   // what the person changed on the first step; until then, what the command says
   const [picked, setPicked] = useState<string[] | null>(null);
   const [operator, setOperator] = useState<string | null>(null);
+  // who may approve: left to whoever opens the link, unless the person asks for one name (folded away)
+  const [askWho, setAskWho] = useState(false);
   const [site, setSite] = useState<string | null>(null);
   const [editSite, setEditSite] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -113,7 +115,10 @@ export function PairDialog() {
   const carrying =
     clients.length > 0 &&
     clients.every((id) => carried.some((a) => a.client === id));
-  const name = operator ?? link?.operator ?? earlier?.operator ?? "";
+  const known = link?.operator ?? earlier?.operator ?? null;
+  const name = operator ?? known ?? "";
+  // a name this computer already signs in with stays in sight
+  const whoShown = askWho || !!known;
 
   // A computer with no Node.js for the command: what would be fetched, asked of nodejs.org while the first step shows
   const needsNode = !!status && !status.installed && !status.nodeOk;
@@ -155,6 +160,7 @@ export function PairDialog() {
           setError(null);
           setPicked(null);
           setOperator(null);
+          setAskWho(false);
           setSite(null);
           setEditSite(false);
         }
@@ -250,7 +256,7 @@ export function PairDialog() {
       carries.current = carrying;
       await shoalApi.kitLogin({
         clients,
-        operator: name.trim() || null,
+        operator: (whoShown && name.trim()) || null,
         site: moved ? shownSite.trim() : null,
       });
       setStep({ kind: "waiting", asking: null });
@@ -365,7 +371,18 @@ export function PairDialog() {
                     </div>
                   )}
                 </div>
-                {!carrying && (
+                {!carrying && !whoShown && (
+                  <div className="py-2">
+                    <button
+                      type="button"
+                      className="text-caption text-fg-3 underline-offset-2 hover:text-fg-2 hover:underline"
+                      onClick={() => setAskWho(true)}
+                    >
+                      {t("shoal.connect.onlyOne")}
+                    </button>
+                  </div>
+                )}
+                {!carrying && whoShown && (
                   <div className="py-3">
                     <label className="flex items-center gap-3">
                       <span className="w-28 shrink-0 text-body text-fg-1">

@@ -74,6 +74,9 @@ describe("PairDialog", () => {
       await screen.findByRole("button", { name: "Claude Code" }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(chip("Codex")).toHaveAttribute("aria-pressed", "true");
+    // no approver asked for: the field is folded away until the person asks for one
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "shoal.connect.onlyOne" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "bo" } });
     connect();
 
