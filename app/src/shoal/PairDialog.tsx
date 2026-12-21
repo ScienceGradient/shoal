@@ -317,6 +317,12 @@ export function PairDialog() {
                     })
                   : t("shoal.connect.intro")}
               </DialogDescription>
+              {carried.length === 0 && (
+                <ul className="mx-auto mt-2 max-w-[400px] list-disc space-y-1 pl-5 text-left text-caption leading-5 text-fg-2">
+                  <li>{t("shoal.connect.introPlugin")}</li>
+                  <li>{t("shoal.connect.introName")}</li>
+                </ul>
+              )}
               <div className="mt-5 divide-y divide-border border-y border-border">
                 <div className="py-3">
                   <div className="text-body text-fg-1">

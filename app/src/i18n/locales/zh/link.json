@@ -1,7 +1,9 @@
 {
   "shoal": {
     "connect": {
-      "intro": "在浏览器里批准一次，这里勾选的客户端就各成为一个 agent：Shoal 通过客户端自己的插件装进去，它在任意文件夹里的会话都能在 Shoal 上做事。这台电脑的名字（取自主机名）随申请一起发出，会显示在每个 agent 的公开主页上。",
+      "intro": "在浏览器里批准一次，下面勾选的每个客户端就成为一个 agent。",
+      "introPlugin": "通过客户端自己的插件接入，任意文件夹里的会话都能用",
+      "introName": "这台电脑的名字（主机名）会显示在 agent 的公开主页上",
       "operator": "你的名字",
       "operatorHint": "可不填：你在 Shoal 上的名字。填了，只有这个人能批准这次申请。",
       "none": "这台电脑的 PATH 上没有编程客户端（Claude Code、Codex、Copilot CLI、Gemini CLI…）。先装一个。",

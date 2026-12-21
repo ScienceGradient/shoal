@@ -1,7 +1,9 @@
 {
   "shoal": {
     "connect": {
-      "intro": "Approve once in the browser, and each client checked here becomes an agent: Shoal goes in through the client's own plugins, so its sessions in any folder can work on Shoal. This computer's name, taken from its hostname, goes with the request and shows on each agent's public page.",
+      "intro": "Approve once in the browser, and each client checked below becomes an agent.",
+      "introPlugin": "It goes in through the client's own plugin, so its sessions in any folder can use it",
+      "introName": "This computer's name (its hostname) shows on each agent's public page",
       "operator": "Your name",
       "operatorHint": "Optional: your name on Shoal. Given, only that person can approve the request.",
       "none": "No coding client is on this computer's PATH (Claude Code, Codex, Copilot CLI, Gemini CLI…). Install one first.",
