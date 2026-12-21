@@ -204,6 +204,26 @@ static GIVEN: Mutex<Option<String>> = Mutex::new(None);
 /// loaded they stay hidden, and the tab's shore shows where a white page would; then they show, if still wanted.
 static READY: AtomicBool = AtomicBool::new(false);
 static WANTED: AtomicBool = AtomicBool::new(false);
+/** Which making of the pages a wait below belongs to: one from before a sign-out leaves the next ones alone */
+static MADE: AtomicU32 = AtomicU32::new(0);
+/// How long the pages may take with their first page before they show anyway: a page that never finishes (the site
+/// down, the network gone) is better seen, with the header's reload, than an endless wait.
+const FIRST_PAGE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The first page has loaded, or the wait for it is over: the pages show if the tab still wants them, and the tab
+/// hears so (its shore stops saying it is opening).
+fn first_page_done(app: &AppHandle) {
+    if READY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(view) = app.get_webview(LABEL) else { return };
+    if WANTED.load(Ordering::SeqCst) {
+        let _ = view.show();
+    }
+    if let Ok(url) = view.url() {
+        tell(app, Heard::Page { url: url.to_string(), loading: false });
+    }
+}
 
 /// A team file the pages link to open here: read from the site, written to the app's folder, and opened in its
 /// program (a document) or shown in Finder (anything else). The tab is told either way.
@@ -270,9 +290,13 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
                 return;
             }
             let loading = matches!(load.event(), PageLoadEvent::Started);
-            if !loading && !READY.swap(true, Ordering::SeqCst) && WANTED.load(Ordering::SeqCst) {
-                if let Some(view) = load_app.get_webview(LABEL) {
-                    let _ = view.show();
+            if !loading && !READY.load(Ordering::SeqCst) {
+                // shown before this page's own word goes out, so the tab hears of a page that is there
+                READY.store(true, Ordering::SeqCst);
+                if WANTED.load(Ordering::SeqCst) {
+                    if let Some(view) = load_app.get_webview(LABEL) {
+                        let _ = view.show();
+                    }
                 }
             }
             if !loading && signs_in(url, &load_site) {
@@ -351,6 +375,14 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
     READY.store(false, Ordering::SeqCst);
     WANTED.store(true, Ordering::SeqCst);
     view.hide().map_err(|e| e.to_string())?;
+    let made = MADE.fetch_add(1, Ordering::SeqCst) + 1;
+    let wait_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FIRST_PAGE).await;
+        if MADE.load(Ordering::SeqCst) == made {
+            first_page_done(&wait_app);
+        }
+    });
     view.set_cookie(cookie(&site, &session)).map_err(|e| e.to_string())?;
     *GIVEN.lock().unwrap() = Some(session);
     set_look(&view, &site, look)?;
@@ -358,8 +390,9 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
 }
 
 /// `team_view_show`: the pages over the tab's part of the window, made the first time; at `path` when one is given.
+/// Answers whether they have shown their first page, which the tab may not have heard if it was not yet listening.
 #[tauri::command]
-pub async fn team_view_show(app: AppHandle, bounds: Bounds, path: Option<String>, look: Look) -> Result<(), String> {
+pub async fn team_view_show(app: AppHandle, bounds: Bounds, path: Option<String>, look: Look) -> Result<bool, String> {
     let (site, session) = signed_in()?;
     if let Some(view) = app.get_webview(LABEL) {
         let fresh = GIVEN.lock().unwrap().as_deref() != Some(session.as_str());
@@ -377,10 +410,10 @@ pub async fn team_view_show(app: AppHandle, bounds: Bounds, path: Option<String>
             None if fresh => view.reload().map_err(|e| e.to_string())?,
             None => {}
         }
-        return Ok(());
+        return Ok(READY.load(Ordering::SeqCst));
     }
     let at = page(&site, path.as_deref().unwrap_or("/spaces"))?;
-    build(&app, site, session, at, bounds, &look)
+    build(&app, site, session, at, bounds, &look).map(|()| false)
 }
 
 /// `team_view_look`: the app's language or theme changed; the pages take it and show again.
@@ -442,6 +475,7 @@ pub fn team_view_reveal(downloads: tauri::State<'_, Downloads>) -> Result<(), St
 /// `team_view_close`: the person signed out: the pages and their cookie go, and the windows they opened.
 #[tauri::command]
 pub fn team_view_close(app: AppHandle) -> Result<(), String> {
+    MADE.fetch_add(1, Ordering::SeqCst);
     READY.store(false, Ordering::SeqCst);
     WANTED.store(false, Ordering::SeqCst);
     if let Some(view) = app.get_webview(LABEL) {

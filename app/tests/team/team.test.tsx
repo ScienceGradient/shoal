@@ -148,6 +148,15 @@ describe("the Team tab", () => {
     await waitFor(() => expect(shore()).toBeNull());
   });
 
+  it("stops saying the space is opening when showing finds the pages loaded, though their word was missed", async () => {
+    forgetView();
+    const team = fakeTeam();
+    team.viewReady = true;
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("team-site-view").querySelector("svg image")).toBeNull());
+  });
+
   it("hides the pages while its own dialog is over them: this computer's listeners and typing into terminals", async () => {
     const team = fakeTeam();
     page();

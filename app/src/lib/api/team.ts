@@ -213,7 +213,8 @@ export const VIEW_EVENT = "team-view";
 
 /** The site's own team space pages, laid over the Team tab and signed in as the person (`team_view.rs`) */
 export const teamView = {
-  show: (bounds: ViewBounds, look: ViewLook, path?: string) => invoke<void>("team_view_show", { bounds, path: path ?? null, look }),
+  /** Answers whether the pages have shown their first page */
+  show: (bounds: ViewBounds, look: ViewLook, path?: string) => invoke<boolean>("team_view_show", { bounds, path: path ?? null, look }),
   /** The app's language or theme changed: the pages take it and show again */
   look: (look: ViewLook) => invoke<void>("team_view_look", { look }),
   bounds: (bounds: ViewBounds) => invoke<void>("team_view_bounds", { bounds }),

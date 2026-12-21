@@ -176,7 +176,7 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `team_view_hide` | `lib/api/team.ts` | — | `void` |
 | `team_view_reveal` | `lib/api/team.ts` | — | `void`: the last download in Finder |
 | `team_view_look` | `lib/api/team.ts` | `{ look: { lang, theme } }` | `void`: the pages take the app's language and theme, and show again |
-| `team_view_show` | `lib/api/team.ts` | `{ bounds, look: { lang, theme }, path: string \| null }` | `void`: the site's pages, made the first time with the person's session (a new one reaches pages already open); `path` to go to |
+| `team_view_show` | `lib/api/team.ts` | `{ bounds, look: { lang, theme }, path: string \| null }` | `boolean`, whether they have shown their first page (until then, or 20 seconds, they stay hidden): the site's pages, made the first time with the person's session (a new one reaches pages already open); `path` to go to |
 | `team_view_url` | `lib/api/team.ts` | — | `string \| null`: the page the view shows |
 | `update_model_pricing_batch` | `lib/api/usage.ts` | `{ entries }` | `number` |
 | `update_provider` | `lib/api/providers.ts` | `{ provider, app: appId }` | `boolean` |

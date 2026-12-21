@@ -109,9 +109,13 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
         const path = opened ? undefined : startRef.current;
         const look = lookRef.current;
         inTurn(() => teamView.show(bounds, look, path)).then(
-          () => {
+          (first) => {
             opened = true;
             looked ||= JSON.stringify(look);
+            if (first) {
+              loaded = true;
+              if (alive) setReady(true);
+            }
             if (alive && shown) setAway(false);
           },
           (e) => {

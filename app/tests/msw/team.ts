@@ -17,6 +17,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     spaces: start.spaces ?? ["lab"],
     agents: start.agents ?? ["ada-claude"],
     delivery: false,
+    /** what `team_view_show` answers: whether the pages have shown their first page */
+    viewReady: false,
     prefs: { usage: true, notify: true },
     /** The site ended the session the app keeps: asking who it is answers nobody, while the app still holds it */
     ended: false,
@@ -76,6 +78,7 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     ),
     answer("team_view_show", ({ path }) => {
       if (path) backend.viewUrl = `${SITE}${path}`;
+      return backend.viewReady;
     }),
     answer("team_view_bounds", () => null),
     answer("team_view_hide", () => null),
