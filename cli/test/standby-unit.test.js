@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 
@@ -378,13 +378,14 @@ test('session prompts run one at a time, in order: typed into the session\'s tmu
   mkdirSync(bin, { recursive: true }); mkdirSync(work, { recursive: true })
   // a stand-in for tmux: lists one pane, keeps buffers in files, and a pasted prompt shows in the session's log when Enter is sent
   const tmux = join(bin, 'tmux.mjs')
-  writeFileSync(tmux, `import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+  writeFileSync(tmux, `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 const dir = ${JSON.stringify(work)}, [cmd, ...rest] = process.argv.slice(2), arg = f => rest[rest.indexOf(f) + 1]
 if (cmd === 'list-panes') process.stdout.write(readFileSync(dir + '/panes', 'utf8'))
 else if (cmd === 'load-buffer') { let s = ''; process.stdin.on('data', b => { s += b }); process.stdin.on('end', () => writeFileSync(dir + '/buf-' + arg('-b'), s)) }
 else if (cmd === 'paste-buffer') { appendFileSync(dir + '/pasted', JSON.stringify([arg('-t'), readFileSync(dir + '/buf-' + arg('-b'), 'utf8')]) + '\\n'); rmSync(dir + '/buf-' + arg('-b')) }
 else if (cmd === 'send-keys') appendFileSync(readFileSync(dir + '/log', 'utf8'), JSON.stringify({ type: 'user', message: { content: 'typed' } }) + '\\n')
 else if (cmd === 'delete-buffer') rmSync(dir + '/buf-' + arg('-b'), { force: true })
+else if (cmd === 'display-message') process.stdout.write(existsSync(dir + '/front') ? readFileSync(dir + '/front', 'utf8') : 'node')
 `)
   writeFileSync(join(bin, 'tmux'), `#!/bin/sh\nexec '${process.execPath}' '${tmux}' "$@"\n`, { mode: 0o700 })
   // a stand-in for a resumed Claude Code: what it was run with, in which folder, and the prompt
@@ -405,6 +406,14 @@ else if (cmd === 'delete-buffer') rmSync(dir + '/buf-' + arg('-b'), { force: tru
     assert.deepEqual(ss.tmuxPane(live, 'claude-code'), { target: 'paper:0.1', pid: pane.pid })
     assert.equal(ss.tmuxPane(headless, 'claude-code'), null)
     assert.equal(ss.tmuxPane(live, 'codex'), null, 'a pane of another client')
+    // a shell in front (the client suspended): what is typed would run as commands, so nothing is
+    writeFileSync(join(work, 'panes'), `paper:0.1\t${pane.pid}\tzsh\n`)
+    assert.equal(ss.tmuxPane(live, 'claude-code'), null)
+    writeFileSync(join(work, 'panes'), `paper:0.1\t${pane.pid}\tnode\n`)
+    writeFileSync(join(work, 'front'), 'zsh')
+    assert.equal(await ss.tmuxSend('paper:0.1', 'rm -rf build'), false)
+    assert.ok(!existsSync(join(work, 'pasted')))
+    rmSync(join(work, 'front'))
     const posts = [], queueFile = sessionsHome('queue.json')
     const post = async (op, fields) => { posts.push([op, fields]); return {} }
     const cmd = [join(bin, 'claude'), ...sb.commandsFor('claude-code', 'claude', 'claude-opus-5-5').full.slice(1)]
@@ -437,6 +446,15 @@ else if (cmd === 'delete-buffer') rmSync(dir + '/buf-' + arg('-b'), { force: tru
     on = false
     await done
   } finally { pane.kill() }
+})
+
+test('what is typed into a terminal keeps its words and line breaks, never a key; keys and logins stay out of a private tree', async () => {
+  const ss = await import('../src/sessions.js')
+  assert.equal(ss.typeable('one\r\ntwo\tthree\x1b[201~\x1b[Zfour\x07'), 'one\ntwo\tthree[201~[Zfour')
+  for (const path of ['.ssh/id_ed25519', 'home/.aws/credentials', '.config/gh/hosts.yml', '.claude/.credentials.json', 'id_ecdsa', '.git-credentials'])
+    assert.equal(ss.privatePath(path), true, path)
+  for (const path of ['src/main.js', 'docs/config.md', 'claude.md']) assert.equal(ss.privatePath(path), false, path)
+  assert.equal(ss.safeWorkspace(homedir()), false)
 })
 
 test('a session in the desktop app\'s terminal is handed to the app, which types it and answers; a stale or closed app is passed over', async () => {

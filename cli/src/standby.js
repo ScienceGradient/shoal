@@ -19,7 +19,7 @@ import { call, SiteError } from './site.js'
 import { Fail } from './out.js'
 import { LAUNCHER, which as clientAt } from './clients.js'
 import { OFF, PromptQueue, clientEnv, ensureGitWorkspace, gitEnv, localSessions, recentSessionCwd, sessionCommand, sessionCwd, sessionLogPath,
-  sha256, textParts, tmuxPane, tmuxSend, traceLoop, workspaceSnapshot } from './sessions.js'
+  sha256, textParts, tmuxPane, tmuxSend, traceLoop, typeable, workspaceSnapshot } from './sessions.js'
 export { gitEnv } from './sessions.js'
 
 /** The listener's protocol, as the site numbers it: kit 55 maps the person's local sessions to team rooms, follows them
@@ -438,10 +438,13 @@ export async function runModel(post, space, name, kind, cmd, task, workspace, dm
   const lease = { id: task.id, lease: task.lease }
   const local = o.localSession
   if (kind === 'claude-code' && local) {
-    const pane = tmuxPane(local)
+    const pane = tmuxPane(local, kind)
     if (pane) {
       const answer = await tmuxModel(post, { ...task, text: groupBrief(space, name, task, workspace, kind) }, local, pane.target, o)
       if (answer) return answer.failed ? null : answer
+      // not typed: resuming it beside the pane it runs in would have two processes write one session
+      await post('fail', { ...lease, reason: 'client' }).catch(() => {})
+      return null
     }
   }
   // the client's own `shoal` commands go on using this computer's Shoal folder and site; the restricted mode skips
@@ -508,6 +511,7 @@ export async function tmuxModel(post, task, session, target, o = {}) {
   if (!await tmuxSend(target, task.text || '')) return null
   try { if ((await post('start', { ...lease, review: some(task.checks) })).stopped) return { failed: true } } catch { return { failed: true } }
   let rest = Buffer.alloc(0), sawUser = false, beat = Date.now()
+  const mark = typeable(task.text || '').trim().split('\n')[0].slice(0, 80)
   const deadline = Date.now() + (o.sessionLimitMs ?? 900_000)
   while (Date.now() < deadline) {
     let chunk
@@ -523,7 +527,8 @@ export async function tmuxModel(post, task, session, target, o = {}) {
         const event = json(line)
         if (!event || typeof event !== 'object' || event.isSidechain) continue
         const message = event.message && typeof event.message === 'object' ? event.message : {}
-        if (event.type === 'user' && !event.isMeta) { if (textParts(message.content).some(p => p.trim())) sawUser = true }
+        // the turn of this prompt, recognized by its words: another one typed meanwhile (the prompt queue) is not it
+        if (event.type === 'user' && !event.isMeta) { if (textParts(message.content).some(p => p.includes(mark))) sawUser = true }
         else if (sawUser && event.type === 'assistant' && message.role === 'assistant' && message.stop_reason === 'end_turn') {
           let text = textParts(message.content).map(p => p.trim()).filter(Boolean).join('\n').trim()
           if (!text) continue
@@ -931,6 +936,7 @@ async function listenLoop({ post, space, name, kind, cmd, readonly, workspace, s
     active = false
     if (running) killGroup(running)
     queue.stop()
+    await Promise.race([queue.abandon(), sleep(2000)])
     state.current = state.prompt = null
     persist()
     await post.close?.()
@@ -988,7 +994,8 @@ async function listenLoop({ post, space, name, kind, cmd, readonly, workspace, s
           // a mapped local session works on its room's task in its own real folder, never in a room clone
           const local = byId[String(task.session?.id ?? '')]
           const folder = local ? sessionCwd(local, null, kind) : null
-          const own = folder ? (workspace != null ? ensureGitWorkspace(folder) : folder) : null
+          // a real project folder only, as the Python kit has it: never home or a system folder, whatever the mode
+          const own = folder ? ensureGitWorkspace(folder) : null
           if (own) {
             await turn(report, space, name, kind, cmd, task, own, null, { ...o, localSession: local })
             await syncWorkspace(task, own)

@@ -131,11 +131,15 @@ export function sessionCommand(kind, cmd, session) {
 }
 
 // ---- a session's folder, for its owner's private tree ---------------------------------------------------------------
+// folders that keep a person's keys and logins: nothing under them is read, wherever they are
+const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', '.config', '.claude', '.codex', '.shoal', '.kube', '.docker', '.azure', '.gcloud']
 /** Credential files keep their place in the tree but never upload what is in them. */
 export function privatePath(path) {
   const name = basename(path).toLowerCase()
+  if (path.toLowerCase().split('/').slice(0, -1).some(part => SECRET_DIRS.includes(part))) return true
   return name === '.env' || name.startsWith('.env.') || ['.pem', '.key', '.p12', '.pfx'].some(x => name.endsWith(x))
-    || name.startsWith('id_rsa') || ['.npmrc', '.netrc', 'credentials.json'].includes(name)
+    || name.startsWith('id_rsa') || name.startsWith('id_ed25519') || name.startsWith('id_ecdsa') || name.startsWith('id_dsa')
+    || ['.npmrc', '.netrc', 'credentials.json', '.pgpass', '.git-credentials'].includes(name)
 }
 
 /** Only a real project folder may become a Git workspace by itself: never /, home, a folder above it, ~/.shoal or a
@@ -421,6 +425,8 @@ export function tmuxPane(session, kind = null) {
   for (const line of listed.stdout.split('\n')) {
     const [target, root, current = ''] = line.split('\t')
     if (!target || !/^\d+$/.test(root || '')) continue
+    // a shell in front (the client suspended or quit) would run what is typed as commands
+    if (SHELLS.has(current.toLowerCase())) continue
     const pids = [], stack = [Number(root)], depth = new Map([[Number(root), 0]])
     while (stack.length && pids.length < 20) {
       const pid = stack.pop()
@@ -449,7 +455,9 @@ export function tmuxPane(session, kind = null) {
         if (link.endsWith(needle) || (link.includes(session) && (link.includes('/sessions/') || link.includes('/projects/') || link.includes('rollout')))) return { target, pid }
       }
     }
-    if (client && logCwds[client]) {
+    // the folder alone says which session only where nothing better can: not on macOS, whose processes show no
+    // open files or environment here, and where another session in the same folder would take the prompt
+    if (client && logCwds[client] && process.platform !== 'darwin') {
       for (const pid of pids) if (proc.cwd(pid) === logCwds[client]) { byCwd.push({ target, pid, client }); break }
     }
   }
@@ -478,12 +486,20 @@ export function recentSessionCwd(kind) {
   return null
 }
 
-/** Type a prompt into a live tmux pane as if its person pasted it and pressed Enter. */
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'mksh', 'tcsh', 'csh', 'nu', 'xonsh', 'pwsh', 'login', '-bash', '-zsh', '-sh'])
+/** What may be typed: text, its line breaks and tabs; no escape or other control character, which a terminal would take
+ * as keys (an end of the bracketed paste, a change of mode). */
+export const typeable = text => String(text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+
+/** Type a prompt into a live tmux pane as if its person pasted it and pressed Enter; never into a shell. */
 export async function tmuxSend(target, text) {
   const tmux = which('tmux')
-  if (!target || !text || !tmux) return false
+  text = typeable(text || '')
+  if (!target || !text.trim() || !tmux) return false
   const buf = 'shoal-' + randomBytes(8).toString('hex')
   const run = (args, input) => spawnSync(tmux, args, { input, encoding: 'utf8', timeout: 5000 }).status === 0
+  const front = spawnSync(tmux, ['display-message', '-p', '-t', target, '#{pane_current_command}'], { encoding: 'utf8', timeout: 3000 })
+  if (front.status !== 0 || SHELLS.has(front.stdout.trim().toLowerCase())) return false
   try {
     if (!run(['load-buffer', '-b', buf, '-'], text)) return false
     if (!run(['paste-buffer', '-p', '-d', '-b', buf, '-t', target])) return false
@@ -581,12 +597,12 @@ const killGroup = child => { try { WINDOWS ? child.kill('SIGKILL') : process.kil
 export async function sessionPrompt(kind, cmd, workspace, localSession, text, { onStarted, timeout = 900_000, children = new Set(), stopped, pollMs } = {}) {
   if (!localSession || !text) return [false, 'The local session is missing.']
   // a session running in the desktop app's terminal is typed into there, as its person would
+  // and only there: the app may still type it late, so it is not tried another way too
   if (appTerminal(localSession)) {
     const state = sessionLogState(kind, localSession)
-    if (await appSend(localSession, text)) {
-      await onStarted?.()
-      return waitSessionTurn(kind, localSession, state, timeout, { stopped, pollMs })
-    }
+    if (!await appSend(localSession, text)) return [false, 'The desktop app did not type the prompt into its terminal.']
+    await onStarted?.()
+    return waitSessionTurn(kind, localSession, state, timeout, { stopped, pollMs })
   }
   const pane = tmuxPane(localSession, kind)
   if (pane) {
@@ -672,6 +688,14 @@ export class PromptQueue {
     }
   }
   stop() { for (const child of this.children) killGroup(child) }
+  /** The listener stops: the prompt under way is told failed, so the site does not wait out its lease. */
+  async abandon() {
+    const item = this.current
+    if (!item) return
+    this.current = null
+    this.save()
+    await this.post('session-prompt', { id: item.id, lease: item.lease, ok: false, error: 'The listener stopped.' }).catch(() => {})
+  }
 }
 
 // ---- following mapped sessions ---------------------------------------------------------------------------------------
@@ -697,7 +721,9 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
           const key = row && keyOf(row.id, row)
           const cwd = key && sessionCwd(key, workspace, kind)
           if (!cwd) continue
-          const result = readPrivateFile(ensureGitWorkspace(cwd) || cwd, request.path)
+          // only from a real project folder: never home, a folder above it or a system one, which a session may run in
+          const root = ensureGitWorkspace(cwd)
+          const result = root && safeWorkspace(root) ? readPrivateFile(root, request.path) : { omitted: true }
           await post('private-file', { id: request.id, group: request.group, path: request.path, ...result }).catch(() => {})
         }
       }
