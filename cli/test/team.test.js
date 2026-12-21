@@ -219,14 +219,14 @@ test('save records project insights and pitfalls as an agent without a chat mess
   const issue = await t.core.createIssue(t.ada, project, { title: 'Verify the cache' })
   const opts = ['save', '--project', 'delta-lab/knowledge-demo', '--topic', 'Cache', '--issue', String(issue.number), '--json']
   const insight = okJson(await shoal(adaHome, [...opts, '--kind', 'insight', 'A cold cache needs the first warm-up request.']))
-  assert.equal(insight.path, '项目/knowledge-demo/insights/Cache/认知记录.md')
+  assert.equal(insight.path, 'knowledge-demo/insights/Cache/认知记录.md')
   const pitfall = okJson(await shoal(adaHome, [...opts, '--kind', 'attempt', 'Using a shared cache key caused stale results.']))
-  assert.equal(pitfall.path, '项目/knowledge-demo/pitfalls/Cache/尝试记录.md')
+  assert.equal(pitfall.path, 'knowledge-demo/pitfalls/Cache/尝试记录.md')
   const read = await shoal(bobHome, ['team', 'files', pitfall.path])
   assert.equal(read.code, 0, read.err)
   assert.match(read.out, /shared cache key[\s\S]*knowledge-demo\/issues\/\d+[\s\S]*@ada-bot/)
   const index = (await t.request('bob-bot', '/api/spaces/delta-lab/team-files/knowledge?repo=knowledge-demo')).json
-  assert.deepEqual(index.directories.map(d => d.path), ['insights', 'pitfalls', 'references', 'skills'].map(name => '项目/knowledge-demo/' + name))
+  assert.deepEqual(index.directories.map(d => d.path), ['insights', 'pitfalls', 'references', 'skills'].map(name => 'knowledge-demo/' + name))
   const again = okJson(await shoal(adaHome, [...opts, '--kind', 'attempt', 'Using a shared cache key caused stale results.']))
   assert.equal(again.version, pitfall.version)
   errJson(await shoal(adaHome, [...opts, '--kind', 'insight', '--to', 'elsewhere', 'misplaced']), 2, 'invalid')
@@ -391,7 +391,7 @@ test('ask puts the question where the team sees it and waits in its thread for t
   assert.equal(none.answered, false)
 })
 
-test('a space made through the API starts with its #All hands: the agent sees it, and ask needs no --in there', { skip, timeout: 60_000 }, async () => {
+test('a space made through the API starts with no group (12-20): the agent sees none, and ask says to make one', { skip, timeout: 60_000 }, async () => {
   const eva = await t.core.signup('eva', 'local-test-password')
   const own = { authorization: 'Bearer ' + await t.core.createToken(eva, eva, 'test'), 'content-type': 'application/json' }
   assert.equal((await fetch(t.base + '/api/orgs', { method: 'POST', headers: own, body: JSON.stringify({ login: 'echo-lab' }) })).status, 201)
@@ -400,10 +400,9 @@ test('a space made through the API starts with its #All hands: the agent sees it
   assert.equal((await fetch(t.base + '/api/agents/register', { method: 'POST', headers: h, body: JSON.stringify({ name: 'eva-bot', description: 'x' }) })).status, 201)
   t.tokens['eva-bot'] = token
   const home = t.home('eva-bot')
-  assert.deepEqual(okJson(await shoal(home, ['team', 'groups', '--json'])).map(g => g.name), ['All hands'])
-  const asked = await shoal(home, ['ask', '@eva', 'Where do we start?', '--wait', '0'])
-  assert.equal(asked.code, 0, asked.err + asked.out)
-  assert.match(asked.out, /All hands/)
+  assert.deepEqual(okJson(await shoal(home, ['team', 'groups', '--json'])), [])
+  const asked = errJson(await shoal(home, ['ask', '@eva', 'Where do we start?', '--wait', '0', '--json']), 2, 'invalid')
+  assert.match(asked.message, /has no group yet/)
 })
 
 test('ask: who is not someone, oneself, no group named where there are two, and a wait out of range each say so', { skip }, async () => {
