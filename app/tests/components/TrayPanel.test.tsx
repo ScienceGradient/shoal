@@ -437,7 +437,7 @@ describe("TrayPanel idle time", () => {
     renderPanel();
     const row = await screen.findByRole("button", { name: /shoal\.tray\.team|2 team messages for you/ });
     fireEvent.click(row);
-    await waitFor(() => expect(trayPanelApi.action).toHaveBeenCalledWith("nav:page:team"));
+    await waitFor(() => expect(trayPanelApi.action).toHaveBeenCalledWith("nav:room"));
   });
 
   it("finds no spare time of its own: a window with much left that resets soon is not spare unless the rule says so", async () => {

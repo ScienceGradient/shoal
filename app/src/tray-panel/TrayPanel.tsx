@@ -596,7 +596,7 @@ export function TrayPanel() {
                 <button
                   type="button"
                   data-nav="team"
-                  onClick={() => action("nav:page:team")}
+                  onClick={() => action("nav:room")}
                   className={cn(
                     "mb-0.5 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left hover:bg-subtle",
                     FOCUS_RING,

@@ -14,6 +14,8 @@ export interface TrayNavigation {
   /** A session running in the app: the tray's rows of Now */
   session?: string;
   section?: SettingsSection;
+  /** A team room: the tray's line of the team's messages for the person */
+  room?: { space: string; group: number };
 }
 
 interface RawTrayNavigation {
@@ -21,6 +23,7 @@ interface RawTrayNavigation {
   agent?: string;
   session?: string;
   section?: string;
+  room?: { space?: unknown; group?: unknown };
 }
 
 export function parseTrayNavigation(
@@ -28,6 +31,9 @@ export function parseTrayNavigation(
 ): TrayNavigation | null {
   if (!raw) return null;
   if (raw.session) return { session: raw.session };
+  const room = raw.room;
+  if (room && typeof room.space === "string" && room.space && Number.isSafeInteger(room.group) && (room.group as number) > 0)
+    return { room: { space: room.space, group: room.group as number } };
   if (raw.agent) return { agent: raw.agent };
   const page = TRAY_PAGES.find((p) => p === raw.page);
   if (page) return { page };

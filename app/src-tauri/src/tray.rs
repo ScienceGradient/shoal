@@ -1225,6 +1225,16 @@ pub struct TrayNavigation {
     /// A session running in the app (`nav:session:<id>`): the tray's rows of Now
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// A team room (`nav:room`): the room of the newest message in the team for the person
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<TeamRoom>,
+}
+
+/// A room of a team space, as the Team tab opens it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TeamRoom {
+    pub space: String,
+    pub group: u64,
 }
 
 /// The pages the tray opens directly.
@@ -1236,6 +1246,7 @@ impl TrayNavigation {
             && self.page.is_none()
             && self.agent.is_none()
             && self.session.is_none()
+            && self.room.is_none()
     }
 }
 
@@ -1243,7 +1254,7 @@ impl TrayNavigation {
 static PENDING_NAVIGATION: Mutex<Option<TrayNavigation>> = Mutex::new(None);
 
 /// Reads a `nav:…` id: `nav:main`, `nav:settings:<section>`, `nav:page:<page>`, `nav:agent:<login>`,
-/// `nav:session:<id>`.
+/// `nav:session:<id>`, `nav:room` (the room of the newest of the team's messages for the person, else the Team tab).
 fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     let rest = id.strip_prefix("nav:")?;
     let mut parts = rest.splitn(2, ':');
@@ -1267,8 +1278,20 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
             session: Some(target.filter(|id| !id.is_empty())?.to_string()),
             ..Default::default()
         },
+        "room" => newest_room(&crate::team_attention::unread()),
         _ => return None,
     })
+}
+
+/// Where a click on the tray's line of the team's messages goes: the room of the newest, else the Team tab.
+fn newest_room(unread: &[crate::team_attention::Item]) -> TrayNavigation {
+    match unread.iter().max_by_key(|item| item.id) {
+        Some(item) => TrayNavigation {
+            room: Some(TeamRoom { space: item.space.clone(), group: item.group }),
+            ..Default::default()
+        },
+        None => TrayNavigation { page: Some("team".to_string()), ..Default::default() },
+    }
 }
 
 /// The main window takes the navigation the tray left (once: it is gone after).
@@ -2047,6 +2070,21 @@ mod tests {
             })
         );
         assert_eq!(parse_nav_id("nav:page:settings"), None);
+        // the tray's line of the team's messages: the room of the newest, else the Team tab
+        let item = |id: u64, space: &str, group: u64| crate::team_attention::Item {
+            id,
+            space: space.into(),
+            group,
+            room: "Ops".into(),
+            by: "bo".into(),
+            text: "@ada look".into(),
+            why: "mention".into(),
+        };
+        assert_eq!(
+            newest_room(&[item(7, "lab", 4), item(9, "lab", 2), item(8, "sea", 1)]).room,
+            Some(TeamRoom { space: "lab".into(), group: 2 })
+        );
+        assert_eq!(newest_room(&[]).page.as_deref(), Some("team"));
         assert_eq!(
             parse_nav_id("nav:agent:bo-claude"),
             Some(TrayNavigation {

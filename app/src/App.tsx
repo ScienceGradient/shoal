@@ -53,7 +53,7 @@ import { SessionPage } from "@/shoal/SessionPage";
 import { NewSessionPage } from "@/shoal/NewSessionPage";
 import { NowPage } from "@/shoal/NowPage";
 import { DeepLinks } from "@/shoal/DeepLinks";
-import { useOpenRoomOnReturn, useTeamRoomRequests } from "@/team/attention";
+import { useOpenRoomOnReturn, useTeamRoomRequests, wantRoom } from "@/team/attention";
 import { TeamAutoMap, useTeamHandRequests } from "@/team/hand";
 import { sessionKey, useSessionKeys } from "@/shoal/keys";
 import { enter, zoom } from "@/shoal/motion";
@@ -216,6 +216,7 @@ function App() {
   useTrayNavigation((navigation) => {
     const navigate = () => {
       if (navigation.session) openSession(navigation.session);
+      else if (navigation.room) wantRoom(navigation.room.space, navigation.room.group);
       else if (navigation.agent) openAgent(navigation.agent);
       else if (navigation.page) openPage(navigation.page);
       else if (navigation.section) openSettings(navigation.section);
