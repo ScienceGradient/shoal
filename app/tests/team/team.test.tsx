@@ -317,7 +317,8 @@ describe("the room beside its page", () => {
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
     heard({ kind: "page", url: ROOM, loading: false });
     expect(await screen.findByText("Importer speed")).toBeTruthy();
-    expect(screen.getByText(/@ada-claude · in the app · waiting for you/)).toBeTruthy();
+    // the terminals are read apart from the room: they may come a moment later
+    expect(await screen.findByText(/@ada-claude · in the app · waiting for you/)).toBeTruthy();
     // what it used, as this computer's own logs count it
     expect(await screen.findByText(/^50K tokens · \$0\.42 here$/)).toBeTruthy();
     expect(team.sent("get_session_usage_summary")).toContainEqual({ appType: "claude", sessionId: "sess-a" });
