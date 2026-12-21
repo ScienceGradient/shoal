@@ -602,7 +602,7 @@ export function TrayPanel() {
                     FOCUS_RING,
                   )}
                 >
-                  <AtSign className="h-4 w-4 shrink-0 text-accent" />
+                  <AtSign className="h-4 w-4 shrink-0 text-waiting-text" />
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
                     {t("shoal.tray.team", { count: state?.teamUnread ?? 0 })}
                   </span>

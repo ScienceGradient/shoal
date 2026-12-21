@@ -127,7 +127,9 @@ fn notify(app: &AppHandle, came: &[Item]) {
         .get_webview_window("main")
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
-    if in_front || !shoal::shoal_team_prefs().notify {
+    let on = shoal::shoal_team_prefs().notify;
+    log::info!("team: {} new for the person (window in front: {in_front}, notifications on: {on})", came.len());
+    if in_front || !on {
         return;
     }
     let zh = shoal_base::settings::in_chinese();

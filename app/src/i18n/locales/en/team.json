@@ -128,6 +128,9 @@
       "save": "Save to the team",
       "forget": "Let it go",
       "saved": "{{name}} is saved in the team."
+    },
+    "told": {
+      "close": "Close"
     }
   }
 }

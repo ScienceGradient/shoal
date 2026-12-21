@@ -16,7 +16,7 @@ import { fieldClass } from "@/components/ui/input";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { sessionsApi } from "@/lib/api/sessions";
 import { teamApi } from "@/lib/api/team";
-import { toast } from "@/lib/toast";
+import { tell } from "./notice";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/shoal/errors";
 import type { SessionMeta } from "@/types";
@@ -110,7 +110,7 @@ export function ShareDialog({
   const share = useMutation({
     mutationFn: () => teamApi.roomShare(space, group, made!.text, made!.record),
     onSuccess: () => {
-      toast.success(t("team.share.done"));
+      tell(t("team.share.done"));
       onClose();
     },
   });

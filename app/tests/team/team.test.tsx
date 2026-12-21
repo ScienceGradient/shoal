@@ -216,6 +216,13 @@ describe("team files opened on this computer", () => {
     expect(screen.queryByText(/notes\.md/)).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Save to the team" })[0]);
     await waitFor(() => expect(team.sent("shoal_team_file_save")).toEqual([{ id: "f1" }]));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Save to the team" }).length).toBe(1));
+    // said on the tab's own line: the app's toasts would be under the site's pages
+    expect((await screen.findByRole("status")).textContent).toContain("plans/week.md");
+    // and an error in its words: the copy changed on the site since it was read
+    team.saveError = 'shoal.errors.teamFileChangedThere {"name":"deck.pptx"}';
+    fireEvent.click(await screen.findByRole("button", { name: "Save to the team" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/deck\.pptx changed in the team/);
     fireEvent.click(screen.getAllByRole("button", { name: "Let it go" }).at(-1)!);
     await waitFor(() => expect(team.sent("shoal_team_file_forget")).toEqual([{ id: "f3" }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Team files changed on this computer" })).toBeNull());
@@ -276,6 +283,8 @@ describe("the room beside its page", () => {
     // what it used, as this computer's own logs count it
     expect(await screen.findByText(/^50K tokens · \$0\.42 here$/)).toBeTruthy();
     expect(team.sent("get_session_usage_summary")).toContainEqual({ appType: "claude", sessionId: "sess-a" });
+    // read after the sessions' records were scanned into the usage records
+    expect(team.sent("sync_session_usage").length).toBeGreaterThan(0);
     // someone else's is only shown
     expect(screen.getByText("Docs")).toBeTruthy();
     expect(screen.getByText("@bo")).toBeTruthy();

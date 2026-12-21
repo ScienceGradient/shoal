@@ -10,10 +10,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { settingsApi } from "@/lib/api/settings";
 import { roomOf, teamApi, teamView, VIEW_EVENT, type AttentionItem, type TeamLink, type ViewHeard } from "@/lib/api/team";
-import { toast } from "@/lib/toast";
 import { roomOpened, roomPath, useTeamAttention, useWantedRoom, wantRoom } from "./attention";
 import { takeTeamHand, usePendingTeamHand } from "./hand";
 import { FilesHere, filesHereKey } from "./FilesHere";
+import { Told, tell } from "./notice";
+import { errorText } from "@/shoal/errors";
 import { HandSheet } from "./HandSheet";
 import { RoomPanel } from "./RoomPanel";
 import { meKey, personKey, useMe, usePerson, useSignOut } from "./hooks";
@@ -50,7 +51,7 @@ function ForYou({ items }: { items: AttentionItem[] }) {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="mr-1 flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-accent hover:bg-subtle"
+          className="mr-1 flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-waiting-text hover:bg-subtle"
           aria-label={t("team.forYou.label", { count: items.length })}
         >
           <AtSign className="h-3.5 w-3.5" />
@@ -119,8 +120,8 @@ export function TeamPage() {
           setSpace(s);
         }
       } else if (payload.kind === "file") {
-        if (payload.error) toast.error(payload.error);
-        else toast.success(t("team.files.opened", { name: payload.name.split("/").pop() }));
+        if (payload.error) tell(errorText(t, payload.error), true);
+        else tell(t("team.files.opened", { name: payload.name.split("/").pop() }));
         void qc.invalidateQueries({ queryKey: filesHereKey });
       } else if (payload.kind === "signed_out") {
         // the session the app kept ended on the site: the tab signs in again
@@ -169,7 +170,7 @@ export function TeamPage() {
     const link = takeTeamHand();
     if (!link) return;
     if (link.site !== person.site) {
-      toast.error(t("team.hand.otherSite", { site: link.site }));
+      tell(t("team.hand.otherSite", { site: link.site }), true);
       return;
     }
     setHand(link);
@@ -273,6 +274,7 @@ export function TeamPage() {
           {failed}
         </p>
       )}
+      <Told />
       <FilesHere />
       <div id="main-content" className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -21,6 +21,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     /** The team's messages for the person not yet read (`team_attention`) */
     /** Team files opened on this computer (`team_files::Shown`) */
     filesHere: [] as { id: string; space: string; name: string; path: string; changed: boolean }[],
+    /** What saving a team file answers when it fails (the app's error, worded as the back end says it) */
+    saveError: null as string | null,
     attention: [] as { id: number; space: string; group: number; room: string; by: string; text: string; why: string }[],
     /** What this computer's sessions used, by session id, as the usage records answer */
     used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
@@ -82,8 +84,12 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     answer("shoal_team_delivery", () => backend.delivery),
     answer("shoal_set_team_delivery", ({ on }) => (backend.delivery = on)),
     answer("shoal_team_files", () => backend.filesHere),
-    answer("shoal_team_file_save", ({ id }) => {
+    http.post(`${TAURI}/shoal_team_file_save`, async ({ request }) => {
+      const { id } = (await request.json().catch(() => ({}))) as { id: string };
+      backend.calls.push(["shoal_team_file_save", { id }]);
+      if (backend.saveError) return new HttpResponse(backend.saveError, { status: 500 });
       backend.filesHere = backend.filesHere.map((f) => (f.id === id ? { ...f, changed: false } : f));
+      return HttpResponse.json(null);
     }),
     answer("shoal_team_file_forget", ({ id }) => {
       backend.filesHere = backend.filesHere.filter((f) => f.id !== id);
@@ -95,6 +101,7 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     }),
     answer("shoal_team_prefs", () => backend.prefs),
     answer("shoal_set_team_prefs", ({ prefs }) => (backend.prefs = prefs)),
+    answer("sync_session_usage", () => ({ imported: 0, skipped: 0, filesScanned: 0, errors: [] })),
     answer("get_session_usage_summary", ({ sessionId }) => {
       const u = backend.used[sessionId];
       return {

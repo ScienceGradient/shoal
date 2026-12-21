@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { teamApi, type TeamFileHere } from "@/lib/api/team";
-import { toast } from "@/lib/toast";
+import { errorText } from "@/shoal/errors";
+
+import { tell } from "./notice";
 
 export const filesHereKey = ["team", "files-here"] as const;
 
@@ -19,8 +21,8 @@ export function FilesHere() {
   const done = () => void qc.invalidateQueries({ queryKey: filesHereKey });
   const save = useMutation({
     mutationFn: (f: TeamFileHere) => teamApi.saveFile(f.id),
-    onSuccess: (_, f) => toast.success(t("team.files.saved", { name: f.name })),
-    onError: (e) => toast.error(String(e)),
+    onSuccess: (_, f) => tell(t("team.files.saved", { name: f.name })),
+    onError: (e) => tell(errorText(t, e), true),
     onSettled: done,
   });
   const forget = useMutation({ mutationFn: (f: TeamFileHere) => teamApi.forgetFile(f.id), onSettled: done });

@@ -9,7 +9,7 @@ import { shoalApi, type OutsideSession, type TerminalInfo } from "@/lib/api/shoa
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
 import { sessionHash, teamApi, type FreeSession, type RoomSession } from "@/lib/api/team";
-import { toast } from "@/lib/toast";
+import { tell } from "./notice";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/shoal/errors";
 import { askText, launchSize, showTerminal, useAnswer, useTerminals } from "@/shoal/terminal";
@@ -78,12 +78,12 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
   const map = useMutation({
     mutationFn: ({ id, on }: { id: number; on: boolean }) => teamApi.roomMap(space, group, id, on),
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
-    onError: (e) => toast.error(errorText(t, e)),
+    onError: (e) => tell(errorText(t, e), true),
   });
   const resume = useMutation({
     mutationFn: (o: OutsideSession) => shoalApi.continueOutside(o.app, o.sessionId, o.cwd, launchSize()),
     onSuccess: (info) => showTerminal(info),
-    onError: (e) => toast.error(errorText(t, e)),
+    onError: (e) => tell(errorText(t, e), true),
   });
   const share = async (id: string) => {
     const all = await sessionsApi.list().catch(() => []);
@@ -168,12 +168,26 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
 }
 
 /** What a session of this computer used, as its own logs count it: the numbers the app reports to the team */
+// The sessions' records are read into the usage records by a scan (the Usage page runs it too): one at a time, shared
+// by every session line that asks while it runs.
+let scanning: Promise<unknown> | null = null;
+const scanned = () =>
+  (scanning ??= usageApi
+    .syncSessionUsage()
+    .catch(() => undefined)
+    .finally(() => {
+      scanning = null;
+    }));
+
 function Used({ app, id }: { app: string; id: string }) {
   const { t, i18n } = useTranslation();
   const { moneyCompact } = useMoneyFormat();
   const { data } = useQuery({
     queryKey: ["team", "used", app, id],
-    queryFn: () => usageApi.getSessionUsageSummary(app, id),
+    queryFn: async () => {
+      await scanned();
+      return usageApi.getSessionUsageSummary(app, id);
+    },
     refetchInterval: 60_000,
     retry: false,
   });
