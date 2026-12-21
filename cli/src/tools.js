@@ -11,13 +11,21 @@ import { Fail, done } from './out.js'
 import { SiteError, call } from './site.js'
 import * as ui from './ui.js'
 import { noteLearn } from './learn.js'
+import { secretFile, secretName } from './secrets.js'
 
 // ---- the site's API, as you ---------------------------------------------------------------------------------------------
 const json = s => { try { return JSON.parse(s) } catch { return undefined } }
-/** A body, or one field of it, from a file or from stdin (-). */
+/** A body, or one field of it, from a file or from stdin (-). A file whose name says it is a key, or whose text holds
+ * what looks like a secret, is refused, as `send` refuses it: nothing is sent. */
 async function textOf(where) {
   if (where === '-') return await stdin()
-  try { return readFileSync(where, 'utf8') } catch (e) { throw new Exit(`api: ${where}: ${e.code === 'ENOENT' ? 'no such file' : e.code || e.message}.`) }
+  if (secretName(where)) throw new Fail('denied', `api: ${basename(where)} is a key or a secret by its name: it is never sent.`)
+  let data
+  try { data = readFileSync(where) } catch (e) { throw new Exit(`api: ${where}: ${e.code === 'ENOENT' ? 'no such file' : e.code || e.message}.`) }
+  const leak = secretFile(where, data)
+  if (leak) throw new Fail('invalid', `api: ${leak.name} holds what looks like secrets: ${leak.leaks.map(x => `line ${x.line} (${x.kind})`).join(', ')}. Nothing was sent.`,
+    { hint: 'Send a copy with each replaced by a placeholder such as <redacted>.' })
+  return data.toString('utf8')
 }
 const isFile = p => { try { return statSync(p).isFile() } catch { return false } }
 

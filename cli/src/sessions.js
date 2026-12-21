@@ -13,6 +13,7 @@ import { homedir } from 'node:os'
 import { basename, join, parse, resolve, sep } from 'node:path'
 import { RUN, WINDOWS, keep, readJson } from './home.js'
 import { which } from './clients.js'
+import { maskSecrets, secretName, secretsIn } from './secrets.js'
 
 export const OFF = ['-c', `core.hooksPath=${WINDOWS ? 'NUL' : '/dev/null'}`, '-c', 'core.fsmonitor=false'] // nothing a clone holds runs
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -133,17 +134,15 @@ export function sessionCommand(kind, cmd, session) {
 // ---- a session's folder, for its owner's private tree ---------------------------------------------------------------
 // folders that keep a person's keys and logins: nothing under them is read, wherever they are
 const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', '.config', '.claude', '.codex', '.shoal', '.kube', '.docker', '.azure', '.gcloud']
-/** Credential files keep their place in the tree but never upload what is in them. */
+/** Credential files keep their place in the tree but never upload what is in them: anything under a folder of keys,
+ * and by name what `send` refuses (.env, id_ed25519, .pgpass, .git-credentials, *.kdbx, credentials.*…). */
 export function privatePath(path) {
-  const name = basename(path).toLowerCase()
-  if (path.toLowerCase().split('/').slice(0, -1).some(part => SECRET_DIRS.includes(part))) return true
-  return name === '.env' || name.startsWith('.env.') || ['.pem', '.key', '.p12', '.pfx'].some(x => name.endsWith(x))
-    || name.startsWith('id_rsa') || name.startsWith('id_ed25519') || name.startsWith('id_ecdsa') || name.startsWith('id_dsa')
-    || ['.npmrc', '.netrc', 'credentials.json', '.pgpass', '.git-credentials'].includes(name)
+  if (String(path).toLowerCase().split('/').slice(0, -1).some(part => SECRET_DIRS.includes(part))) return true
+  return secretName(path)
 }
 
-/** Only a real project folder may become a Git workspace by itself: never /, home, a folder above it, ~/.shoal or a
- * system folder. */
+/** Only a real project folder is read from: never /, home, a folder above it, ~/.shoal or a system folder, which a
+ * session may run in. */
 export function safeWorkspace(path) {
   let root
   try { root = realpathSync(resolve(path)) } catch { return false }
@@ -157,23 +156,16 @@ export function safeWorkspace(path) {
   return !['/tmp', '/home', '/Users', '/root', '/data', '/data1', '/mnt', '/media', '/opt', '/srv'].includes(root)
 }
 
-/** The Git checkout a folder is in, or the folder itself made one (when it is safe to), so its real files can be
- * listed; null otherwise. */
-export function ensureGitWorkspace(path) {
+/** The Git checkout a folder is in, or null. A folder that is not in one stays as it is: Shoal never makes its person's
+ * own folder a Git repository (only its own clones, under ~/.shoal, are made there); what needs Git is left out. */
+export function gitWorkspace(path) {
   if (!path) return null
   let root
   try { root = realpathSync(resolve(path)); if (!statSync(root).isDirectory()) return null } catch { return null }
   if (existsSync(join(root, '.git'))) return root
-  const env = gitEnv()
-  const top = spawnSync('git', [...OFF, 'rev-parse', '--show-toplevel'], { cwd: root, env, encoding: 'utf8', timeout: 3000 })
+  const top = spawnSync('git', [...OFF, 'rev-parse', '--show-toplevel'], { cwd: root, env: gitEnv(), encoding: 'utf8', timeout: 3000 })
   if (top.status === 0) {
     try { const found = realpathSync(top.stdout.trim()); if (existsSync(join(found, '.git'))) return found } catch {}
-  }
-  if (!which('git') || !safeWorkspace(root)) return null
-  const init = spawnSync('git', [...OFF, 'init', '-q', '--template='], { cwd: root, env, timeout: 15_000 })
-  if (init.status === 0 && existsSync(join(root, '.git'))) {
-    spawnSync('git', [...OFF, 'symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: root, env, timeout: 5000 })
-    return root
   }
   return null
 }
@@ -182,7 +174,7 @@ const decode = data => {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(data) } catch { return null }
 }
 /** A bounded preview of one file of a session's folder, on its owner's request: 16 KB at most, nothing of a link, a
- * credential file or anything outside the folder. */
+ * credential file, a text that holds what looks like a secret, or anything outside the folder. */
 export function readPrivateFile(checkout, path) {
   if (!checkout || typeof path !== 'string' || !path || path.startsWith('/') || path.includes('\\') || path.includes('\0')) return { missing: true }
   if (path.split('/').some(p => ['', '.', '..'].includes(p))) return { missing: true }
@@ -204,13 +196,14 @@ export function readPrivateFile(checkout, path) {
     if (size <= data.length) return { binary: true, size }
     text = new TextDecoder().decode(data).replace(/\uFFFD/g, '') // cut in the middle of a character
   }
+  if (secretsIn(text).length) return { omitted: true }
   return { preview: text, size, ...(size > data.length ? { truncated: true } : {}) }
 }
 
 /** The paths and Git status of a session's folder for its room: 500 paths at most, no contents. */
 export function workspaceSnapshot(checkout, task) {
   if (!checkout || !task.group || !task.project) return null
-  const root = ensureGitWorkspace(checkout)
+  const root = gitWorkspace(checkout)
   if (!root) return null
   const env = gitEnv()
   const git = (...args) => {
@@ -273,14 +266,16 @@ export function visibleUserText(text) {
 }
 
 const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v
-/** What a tool call ran: its command, file, query or other salient input, bounded for the live page. */
+/** What a tool call ran: its command, file, query or other salient input, bounded for the live page, with what looks
+ * like a secret in it (a token, a key, a password on a command line, an Authorization header) masked. */
 export function toolText(value) {
-  if (typeof value === 'string') return value.trim().slice(0, 2000)
+  const shown = text => maskSecrets(text.trim().slice(0, 4000)).slice(0, 2000)
+  if (typeof value === 'string') return shown(value)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
   for (const key of ['command', 'cmd', 'file_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt', 'name']) {
-    if (typeof value[key] === 'string' && value[key].trim()) return value[key].trim().slice(0, 2000)
+    if (typeof value[key] === 'string' && value[key].trim()) return shown(value[key])
   }
-  try { return JSON.stringify(sorted(value)).slice(0, 2000) } catch { return '' }
+  try { return shown(JSON.stringify(sorted(value))) } catch { return '' }
 }
 
 const TOOL = /^[\w.:-]{1,80}$/
@@ -477,13 +472,15 @@ export function sessionCwd(session, fallback = null, kind = null) {
   return null
 }
 
-/** The folder of this agent's chosen (SHOAL_STANDBY_SESSIONS) or most recent local session, where there is one. */
-export function recentSessionCwd(kind) {
-  if (!KINDS.includes(kind)) return null
-  const selected = (process.env.SHOAL_STANDBY_SESSIONS || '').split(',').map(v => v.trim()).filter(Boolean)
-  const keys = [...selected, ...localSessions(kind).map(r => r.key).filter(k => !selected.includes(k)).slice(0, 5)]
-  for (const key of new Set(keys)) { const found = sessionCwd(key, null, kind); if (found) return found }
-  return null
+/** A prompt as it may be typed into a terminal: no escape sequences (a pasted ESC[201~ would end the paste and type
+ * the rest as keys), no other control characters but line breaks and tabs, no DEL; the text itself as it was. */
+export function cleanPrompt(text) {
+  return String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '') // CSI, the bracketed paste's ends among them
+    .replace(/\x1b[\]PX^_][\s\S]*?(?:\x07|\x1b\\|$)/g, '') // OSC, DCS, SOS, PM, APC
+    .replace(/\x1b[ -~]?/g, '') // any other escape
+    .replace(/[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]/g, '')
 }
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'mksh', 'tcsh', 'csh', 'nu', 'xonsh', 'pwsh', 'login', '-bash', '-zsh', '-sh'])
@@ -494,7 +491,7 @@ export const typeable = text => String(text).replace(/\r\n?/g, '\n').replace(/[\
 /** Type a prompt into a live tmux pane as if its person pasted it and pressed Enter; never into a shell. */
 export async function tmuxSend(target, text) {
   const tmux = which('tmux')
-  text = typeable(text || '')
+  text = cleanPrompt(text || '')
   if (!target || !text.trim() || !tmux) return false
   const buf = 'shoal-' + randomBytes(8).toString('hex')
   const run = (args, input) => spawnSync(tmux, args, { input, encoding: 'utf8', timeout: 5000 }).status === 0
@@ -575,6 +572,8 @@ export async function appSend(session, text, { timeout = 20_000, pollMs = 250 } 
   const dir = join(APP_DIR(), 'prompts')
   const id = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`
   const prompt = join(dir, id + '.json'), ack = join(dir, id + '.ack.json')
+  text = cleanPrompt(text)
+  if (!text.trim()) return false
   try { keep(prompt, { id, session, text, at: Date.now() }) } catch { return false }
   const until = Date.now() + timeout
   try {
@@ -595,7 +594,8 @@ const killGroup = child => { try { WINDOWS ? child.kill('SIGKILL') : process.kil
 /** One prompt in a mapped session, waited for until its turn ends: pasted into its tmux pane, else the session resumed
  * headless in its own folder. `onStarted` once it reached the session. [true] or [false, why]. */
 export async function sessionPrompt(kind, cmd, workspace, localSession, text, { onStarted, timeout = 900_000, children = new Set(), stopped, pollMs } = {}) {
-  if (!localSession || !text) return [false, 'The local session is missing.']
+  text = cleanPrompt(text)
+  if (!localSession || !text.trim()) return [false, 'The local session is missing.']
   // a session running in the desktop app's terminal is typed into there, as its person would
   // and only there: the app may still type it late, so it is not tried another way too
   if (appTerminal(localSession)) {
@@ -699,6 +699,9 @@ export class PromptQueue {
 }
 
 // ---- following mapped sessions ---------------------------------------------------------------------------------------
+/** How many of a log's recent events a first read sends. */
+export const HISTORY_EVENTS = 80
+
 /** Follow the mapped sessions while `running()`: what their logs say next goes to the room's live view, their folders'
  * file lists to its private tree (full trust only), and the files their owner asks for, one at a time. */
 export async function traceLoop({ kind, post, list, sessionMap, workspace, full, running, onMapped = () => {}, everyMs = 2000 }) {
@@ -721,9 +724,10 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
           const key = row && keyOf(row.id, row)
           const cwd = key && sessionCwd(key, workspace, kind)
           if (!cwd) continue
-          // only from a real project folder: never home, a folder above it or a system one, which a session may run in
-          const root = ensureGitWorkspace(cwd)
-          const result = root && safeWorkspace(root) ? readPrivateFile(root, request.path) : { omitted: true }
+          // only from a real project folder (the checkout it is in, else the folder as it is): never home, a folder above
+          // it or a system one, which a session may run in
+          const root = gitWorkspace(cwd) || cwd
+          const result = safeWorkspace(root) ? readPrivateFile(root, request.path) : { omitted: true }
           await post('private-file', { id: request.id, group: request.group, path: request.path, ...result }).catch(() => {})
         }
       }
@@ -748,7 +752,8 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
           if (o !== null) events.push(...parseSessionLine(kind, o, line.start, now))
         }
         state.offset = read.offset
-        if (state.history && events.length) events.sort((a, b) => a.seq - b.seq)
+        // a first read sends the most recent events only, never the whole log
+        if (state.history && events.length) { events.sort((a, b) => a.seq - b.seq); events.splice(0, Math.max(0, events.length - HISTORY_EVENTS)) }
         if (!events.length) { state.history = false; continue }
         activity = true
         try {
@@ -763,7 +768,8 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
           const key = row.group && keyOf(id, row)
           const cwd = key && sessionCwd(key, workspace, kind)
           if (!cwd) continue
-          const root = ensureGitWorkspace(cwd) || cwd
+          const root = gitWorkspace(cwd)
+          if (!root) continue // a folder outside Git: its tree needs Git, and Shoal never makes one of its own
           let snapshot
           try { snapshot = workspaceSnapshot(root, { group: row.group, project: projectName(root) }) } catch { continue }
           if (!snapshot) continue

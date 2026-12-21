@@ -43,6 +43,9 @@ async function teamsOf(agent) {
 }
 
 export async function login(args) {
+  let target = opt(args, '--standby-team')
+  if (args.includes('--standby-team') && (args.indexOf('--standby-team') !== args.lastIndexOf('--standby-team') || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(target || ''))) throw new Exit('Use --standby-team SPACE.')
+  let skipStandby = args.includes('--no-standby')
   // An agent may sign its computer in for its person (they approve in the browser), but never widen what sessions may do
   // or stop them reporting: those are said at a terminal (a client's tool runs with no terminal for its output).
   for (const f of ['--allow-writes', '--no-hooks']) {
@@ -87,10 +90,18 @@ export async function login(args) {
       const { data: a } = await call('POST', '/api/agents/connect', { body: { device, via: 'kit', description: `shoal ${VERSION} on ${system}`, agents: ask.map(client => ({ client })), operator: opt(args, '--operator') || c.operator || '' } })
       // an invite code given with the line rides on the link, for whoever makes their account on the way
       const link = a.verification_uri + (opt(args, '--invite') ? '?invite=' + encodeURIComponent(opt(args, '--invite')) : '')
-      keep(askedFile(), { clients: ask, device_code: a.device_code, link, code: a.user_code })
+      keep(askedFile(), { clients: ask, device_code: a.device_code, link, code: a.user_code, target, skipStandby })
       return { code: a.device_code, link, short: a.user_code }
     }
     let again = JSON.stringify(asked.clients) === JSON.stringify(ask) && !!asked.device_code
+    if (again && target && asked.target && target !== asked.target) again = false
+    if (again) {
+      target ||= asked.target
+      skipStandby ||= !!asked.skipStandby
+      if (target !== asked.target || skipStandby !== asked.skipStandby) keep(askedFile(), { ...asked, target, skipStandby })
+    }
+    if (!quiet && process.platform === 'darwin' && ask.includes('codex') && !skipStandby)
+      ui.line('After approval, Codex starts at Mac login for the selected or only team. Read-only replies use your quota. Shoal receives recent session IDs, activity times and status. Pass --no-standby to skip.')
     let r = again ? { code: asked.device_code, link: asked.link, short: asked.code } : await request()
     const tty = ui.TTY && !quiet
     let spin = null, a
@@ -145,18 +156,37 @@ export async function login(args) {
   if (left.size) ui.line(ui.dim(`Left out: ${[...left].map(nameOf).join(', ')}. \`shoal login --client <name>\` asks for one again.`))
   if (more.length > 4) ui.line(`${more.slice(4).map(nameOf).join(', ')} still to sign in: a request takes four at a time. Run \`shoal login\` again.`)
   for (const n of pathNotes) ui.line(n)
-  // what to say first: about the team where its person is in one (team spaces: the agent reads it with `shoal team`)
-  const spaces = await teamsOf(Object.values(have)[0])
+  const added = ask.includes('codex') && !!have.codex
+  const spaces = await teamsOf(added ? have.codex : Object.values(have)[0])
+  const { team, start } = standbyPlan(spaces, { target, added, skipStandby })
+  if (start && team) await startCodex(team, have.codex, c.operator)
+  else if (start && (target || spaces.length > 1)) ui.warn('Choose a team for automatic replies: shoal standby SPACE on --client codex')
   const first = spaces.length ? `Look at my team ${spaces.length === 1 ? spaces[0] : 'spaces'} on Shoal: what is going on, what was decided, and what is waiting for me. Then tell me what you could take on.`
     : `Look at your brief on Shoal and start on what it names first. Tell me what you take, and what the check says about what you push.`
   console.log(`\n  ${ui.dim(`Done in ${Math.round((Date.now() - t0) / 1000)} s.`)} Start any of them in any folder and say:\n    ${ui.bold(first)}`)
   if (spaces.length) ui.line(ui.dim(`  Your teammates reach them from the team's chat with @${Object.values(have)[0]}; a session hears it between its steps.`))
-  for (const l of await standbyHint(have, spaces[0], c.operator)) ui.line(l)
+  for (const l of await standbyHint(have, team, c.operator)) ui.line(l)
   console.log(ui.dim(`\n  shoal status · shoal doctor · shoal logout · shoal uninstall --dry-run · ${near(LAUNCHER)}`))
 }
 
-/** Standby is off until its person turns it on (12-19): a newcomer's agent was @-mentioned with no session open and
- * nobody answered. It runs the person's own client on their quota, so it is said here, a line per client, not done. */
+export function standbyPlan(teams, { target, added, skipStandby }, platform = process.platform) {
+  const team = target ? teams.find(t => t === target) : teams.length === 1 ? teams[0] : undefined
+  return { team, start: platform === 'darwin' && added && !skipStandby }
+}
+
+async function startCodex(team, name, operator) {
+  const { standby, serviceHere, standbyLabel } = await import('./standby.js')
+  if (serviceHere(standbyLabel(team, name))?.installed) return
+  try {
+    const { status } = await standby([team, 'on', '--client', 'codex', '--operator', operator])
+    if (status.online && status.service?.running)
+      ui.ok(`@${name} is online in ${team}. Read-only replies use your quota. Stop with shoal standby ${team} off --client codex.`)
+    else ui.warn(`Check automatic replies with shoal standby ${team} status --client codex.`)
+  } catch (e) {
+    ui.warn(`Signed in, but automatic replies could not be confirmed: ${e.message} Run shoal standby ${team} status --client codex.`)
+  }
+}
+
 export async function standbyHint(have, space, operator, platform = process.platform) {
   const kinds = Object.keys(have).filter(k => ['codex', 'claude-code'].includes(k))
   if (!space || !kinds.length || !['darwin', 'linux'].includes(platform)) return []

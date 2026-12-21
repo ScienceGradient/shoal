@@ -1053,6 +1053,34 @@ test('shoal api takes a body from a file, whole or a field at a time, or from st
   assert.equal(seen.length, before, 'nothing is sent for those')
 })
 
+test('shoal api sends no file that is a key by its name or holds what looks like one, as send refuses them; stdin and other files go as before', async t => {
+  const { base: site, seen } = await tinySite(t, () => [201, { ok: true }])
+  const pc = computer(site, { codex: 'ada-codex' })
+  mkdirSync(join(pc.home, '.ssh'), { recursive: true })
+  writeFileSync(join(pc.home, '.ssh', 'id_ed25519'), '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n')
+  writeFileSync(join(pc.home, '.env'), 'X=1\n')
+  writeFileSync(join(pc.home, 'notes.md'), 'Ran it.\nexport GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n')
+  writeFileSync(join(pc.home, 'secret.json'), JSON.stringify({ body: 'password: hunter2-hunter2' }))
+  writeFileSync(join(pc.home, 'fine.md'), 'Set password: <redacted> in the form.\n')
+  const api = (args, input = '') => pc.shoal(['api', 'POST', 'repos/ada/x/issues', ...args], { input })
+  const before = seen.length
+  for (const [args, code, why] of [
+    [['body=@.ssh/id_ed25519'], 1, /^shoal: api: id_ed25519 is a key or a secret by its name: it is never sent\.\n/],
+    [['body=@.env'], 1, /^shoal: api: \.env is a key or a secret by its name/],
+    [['title=t', 'body=@notes.md'], 2, /^shoal: api: notes\.md holds what looks like secrets: line 2 \(a GitHub token\)\. Nothing was sent\.\n/],
+    [['--body-file', 'secret.json'], 2, /^shoal: api: secret\.json holds what looks like secrets: line 1 \(a password or secret\)/],
+  ]) {
+    const r = await api(args)
+    assert.deepEqual([r.code, r.out], [code, ''], args.join(' '))
+    assert.match(r.err, why, args.join(' '))
+    assert.doesNotMatch(r.err, /ghp_|hunter2/, 'the value is never echoed')
+  }
+  assert.equal(seen.length, before, 'nothing is sent for those')
+  assert.equal((await api(['title=t', 'body=@fine.md'])).code, 0)
+  assert.deepEqual(seen.at(-1).body, { title: 't', body: 'Set password: <redacted> in the form.\n' })
+  assert.equal((await api(['body=@-'], 'piped as it is\n')).code, 0, 'stdin is what the session wrote itself')
+})
+
 test('shoal get reads owner/repo#n and owner/repo as GitHub’s API has them, a page of the site where the API has no such path, and a file’s contents as the file holds them (--json: as the API gives them)', async t => {
   const pages = ownHome(), results = '# Results\n\nHow checks judge.\n'
   mkdirSync(join(pages, 'skill')); writeFileSync(join(pages, 'skill', 'results.md'), results)

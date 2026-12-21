@@ -10,6 +10,7 @@ import { me, own, site, stored, token } from './home.js'
 import { noteLearn } from './learn.js'
 import { call } from './site.js'
 import { Fail, done, flags } from './out.js'
+import { SECRET_NAMES, secretsIn } from './secrets.js'
 
 const enc = encodeURIComponent
 const q = s => JSON.stringify(s)
@@ -327,8 +328,6 @@ export async function quoted(what, space = null, group = null) {
   throw invalid()
 }
 
-// files that are a key or a computer's secrets by their name: never sent, whatever they hold
-const SECRET_NAMES = /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pgpass|\.git-credentials|credentials(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|keystore|jks|kdbx))$/i
 const SEND_HELP = `send <'#group' | team:SPACE/GROUP | @login> <file>… [--say "<line>"] [--reply N] [--quote ADDR] [--space S] [--json]`
 
 /** Send files from this computer into a team group or a direct message, as attachments (four at most, 25 MB in all), with a line. A file whose name says it is
@@ -563,30 +562,7 @@ export async function inbox(args) {
 }
 
 // ---- shoal save -----------------------------------------------------------------------------------------------------
-/** What would leak if kept: a line number and a kind for each, never the value. */
-const SECRETS = [
-  ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['a Shoal token', /\bss_[0-9a-f]{40}\b/],
-  ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/],
-  ['an AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
-  ['an API key', /\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}\b/],
-  ['a Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/],
-  ['a Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ['a JSON web token', /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
-  ['a bearer token', /\bbearer\s+[A-Za-z0-9._~+/=-]{20,}/i],
-  ['a password in a connection string', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@/i],
-  ['a password or secret', /\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\b\s*[:=]\s*["']?(?!\*{3}|<|\$\{|\$[A-Z_]|xxx|redacted|example|changeme)[^\s"'#]{6,}/i],
-]
-
-/** The lines of a text that hold what looks like a secret. */
-export function secretsIn(text) {
-  const found = []
-  String(text).split('\n').forEach((line, i) => {
-    for (const [kind, re] of SECRETS) if (re.test(line)) { found.push({ line: i + 1, kind }); break }
-  })
-  return found
-}
-
+export { secretsIn }
 /** A file name from a title: what the team reads, kept as it is but for what a path cannot hold. */
 export const fileTitle = title => String(title).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^\.+/, '').trim()
 

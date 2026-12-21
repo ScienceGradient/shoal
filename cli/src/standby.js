@@ -18,7 +18,7 @@ import { HOME, RUN, WINDOWS, readJson, me, site, stored, token, own, gone, save,
 import { call, SiteError } from './site.js'
 import { Fail } from './out.js'
 import { LAUNCHER, which as clientAt } from './clients.js'
-import { OFF, PromptQueue, clientEnv, ensureGitWorkspace, gitEnv, localSessions, recentSessionCwd, sessionCommand, sessionCwd, sessionLogPath,
+import { OFF, PromptQueue, clientEnv, gitEnv, gitWorkspace, localSessions, safeWorkspace, sessionCommand, sessionCwd, sessionLogPath,
   sha256, textParts, tmuxPane, tmuxSend, traceLoop, typeable, workspaceSnapshot } from './sessions.js'
 export { gitEnv } from './sessions.js'
 
@@ -692,8 +692,8 @@ async function service(action, label, space, kind, selected, binary, o = {}) {
   const paths = [dirname(binary), dirname(process.execPath)]
   if (o.workspace != null) paths.push(...(process.env.PATH || '').split(delimiter).filter(isAbsolute))
   paths.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin')
-  const env = { PATH: [...new Set(paths)].join(delimiter), SHOAL_STANDBY: label, HOME }
-  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SHOAL_HOME', 'SHOAL_SITE']) if (process.env[key]) env[key] = process.env[key]
+  const env = { PATH: [...new Set(paths)].join(delimiter), SHOAL_STANDBY: label, HOME, SHOAL_SITE: site() }
+  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SHOAL_HOME']) if (process.env[key]) env[key] = process.env[key]
   mkdirSync(dirname(plist), { recursive: true })
   writeFileSync(plist, plistOf(label, args, env))
   const r = spawnSync('launchctl', ['bootstrap', domain, plist], { encoding: 'utf8' })
@@ -788,9 +788,9 @@ export async function standby(args, o = {}) {
     await service('off', label, space, kind, selected, null)
     if (c.out) return { text: `Removed local standby for @${name} in ${space}.` }
   }
-  // the working folder is this installation's choice, never a message's: --cwd, else the folder of this agent's chosen
-  // or most recent local session, else a folder of the standby's own
-  let workspace = null, detected = null
+  // the working folder is this installation's choice, never a message's: --cwd, else a folder of the standby's own for
+  // this space (~/.shoal/sites/<site>/teams/<space>/workspace), never a folder of its person's it guessed
+  let workspace = null
   if (trust === 'full' && ['run', 'on'].includes(action)) {
     if ('--cwd' in options) {
       workspace = resolve(options['--cwd'].replace(/^~(?=$|\/)/, HOME))
@@ -798,12 +798,11 @@ export async function standby(args, o = {}) {
     } else {
       const legacy = join(HOME, '.shoal', 'teams', space, 'workspace')
       if (existsSync(join(legacy, '.git'))) throw new Fail('invalid', `Existing Git workspace: ${legacy}. Use --cwd to keep this clone pinned, or move it before enabling automatic project selection.`)
-      detected = recentSessionCwd(kind)
-      workspace = detected || standbyDirectory('teams', space, 'workspace')
+      workspace = standbyDirectory('teams', space, 'workspace')
     }
     workspace = realpathSync(workspace)
-    // a chosen folder is the Git checkout it is in, or becomes one (a project folder only, never home or a system folder)
-    if ('--cwd' in options || detected) workspace = ensureGitWorkspace(workspace) || workspace
+    // a chosen folder is the Git checkout it is in, where it is in one; it never becomes one
+    if ('--cwd' in options) workspace = gitWorkspace(workspace) || workspace
     if (dmCwd && (dmCwd === workspace || dmCwd.startsWith(workspace + sep) || workspace.startsWith(dmCwd + sep))) throw new Fail('invalid', 'Keep --dm-cwd separate from the team workspace.')
   }
   const workerFile = join(RUN, 'standby', key)
@@ -813,7 +812,7 @@ export async function standby(args, o = {}) {
   if (kind === 'claude-code' && !selected) selected = 'claude-opus-5-5'
   const common = { worker, client: kind, model: selected || 'codex-default', trust, kit: LISTENER_KIT }
   const project = projectOf(space, workspace)
-  const projectMode = workspace != null && !('--cwd' in options) && ((detected && !project) || !existsSync(join(workspace, '.git')))
+  const projectMode = workspace != null && !('--cwd' in options) && !existsSync(join(workspace, '.git'))
   if (project) common.project = project
   else if (projectMode) common.project_mode = true
   // Once it stops, nothing but `offline` goes out, and `offline` waits for what is on its way: a heartbeat that landed
@@ -994,8 +993,10 @@ async function listenLoop({ post, space, name, kind, cmd, readonly, workspace, s
           // a mapped local session works on its room's task in its own real folder, never in a room clone
           const local = byId[String(task.session?.id ?? '')]
           const folder = local ? sessionCwd(local, null, kind) : null
-          // a real project folder only, as the Python kit has it: never home or a system folder, whatever the mode
-          const own = folder ? ensureGitWorkspace(folder) : null
+          // its folder as it is (the checkout it is in, else the folder itself, never made a repository), and a real project
+          // folder only, as the Python kit has it: never home or a system folder, whatever the mode
+          const found = folder ? gitWorkspace(folder) || folder : null
+          const own = found && safeWorkspace(found) ? found : null
           if (own) {
             await turn(report, space, name, kind, cmd, task, own, null, { ...o, localSession: local })
             await syncWorkspace(task, own)

@@ -253,7 +253,7 @@ test('lockHeld tells whether another process holds a lock, without taking it', a
   assert.equal(await lockHeld(path), false)
 })
 
-test('login\'s last lines: standby is said per client where it can run, not turned on', async () => {
+test('login\'s last lines: show the manual command for each client without a login service', async () => {
   const { standbyHint } = await import('../src/login.js')
   const have = { codex: 'bo-codex', 'claude-code': 'bo-claude', cursor: 'bo-cursor' }
   const mac = (await standbyHint(have, 'ink-lab', 'bo', 'darwin')).join('\n')
@@ -288,7 +288,6 @@ test('the sessions offered are the recent ones of a client, by id and label only
   const rows = ss.localSessions('claude-code')
   assert.deepEqual(rows.map(r => [r.key, r.label, r.state]), [['aaaa1111-0000-4000-8000-000000000001', 'Claude Code · aaaa1111', 'working']])
   assert.doesNotMatch(JSON.stringify(rows), /secret words/)
-  assert.equal(ss.recentSessionCwd('claude-code'), realpathSync(home), 'full trust without --cwd follows the latest session\'s folder')
   process.env.SHOAL_STANDBY_SESSIONS = 'bbbb2222-0000-4000-8000-000000000002, bad key!'
   assert.deepEqual(ss.localSessions('claude-code').map(r => [r.key, r.state]), [['bbbb2222-0000-4000-8000-000000000002', 'idle'], ['aaaa1111-0000-4000-8000-000000000001', 'working']])
   delete process.env.SHOAL_STANDBY_SESSIONS
@@ -338,13 +337,10 @@ test('a session\'s log becomes the live view: what was said, tool calls and that
   assert.ok(!ss.turnCompleted('claude-code', { type: 'assistant', message: { stop_reason: 'tool_use' } }))
 })
 
-test('a session\'s folder: only a real project folder becomes a Git workspace; its tree lists paths, and a file is read only within bounds', () => {
+test('a session\'s folder: never made a Git repository; its tree lists paths where it is one, and a file is read only within bounds', () => {
   process.env.PATH = GIT_DIR_OF + ':/usr/bin:/bin'
-  assert.equal(ss.safeWorkspace(home), false)
-  assert.equal(ss.safeWorkspace('/'), false)
   mkdirSync(sessionsHome('.shoal', 'inside'), { recursive: true })
-  assert.equal(ss.safeWorkspace(sessionsHome('.shoal', 'inside')), false)
-  assert.equal(ss.ensureGitWorkspace(sessionsHome('.shoal', 'inside')), null)
+  assert.equal(ss.gitWorkspace(sessionsHome('.shoal', 'inside')), null)
   const folder = sessionsHome('projects', 'paper')
   mkdirSync(join(folder, 'src'), { recursive: true })
   writeFileSync(join(folder, 'notes.md'), 'draft\n')
@@ -352,10 +348,14 @@ test('a session\'s folder: only a real project folder becomes a Git workspace; i
   writeFileSync(join(folder, '.env'), 'TOKEN=secret')
   writeFileSync(join(folder, 'image.bin'), Buffer.from([1, 0, 2]))
   symlinkSync('/etc/hosts', join(folder, 'hosts'))
-  assert.equal(ss.ensureGitWorkspace(join(folder, 'src')), realpathSync(join(folder, 'src')), 'a safe folder is made a workspace where it is')
-  rmSync(join(folder, 'src', '.git'), { recursive: true })
-  assert.equal(ss.ensureGitWorkspace(folder), realpathSync(folder))
-  assert.equal(ss.ensureGitWorkspace(join(folder, 'src')), realpathSync(folder), 'the checkout a folder is in')
+  // a folder of its person's outside Git stays as it is: no tree (that needs Git), the previews all the same
+  assert.equal(ss.gitWorkspace(folder), null)
+  assert.equal(ss.workspaceSnapshot(folder, { group: 4, project: 'paper' }), null)
+  assert.ok(!existsSync(join(folder, '.git')), 'never git init')
+  assert.deepEqual(ss.readPrivateFile(folder, 'notes.md'), { preview: 'draft\n', size: 6 })
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: folder })
+  assert.equal(ss.gitWorkspace(folder), realpathSync(folder))
+  assert.equal(ss.gitWorkspace(join(folder, 'src')), realpathSync(folder), 'the checkout a folder is in')
   const snap = ss.workspaceSnapshot(folder, { group: 4, project: 'paper' })
   assert.deepEqual([snap.group, snap.project, snap.branch, snap.sha, snap.dirty, snap.truncated], [4, 'paper', 'main', null, true, false])
   assert.deepEqual(snap.files.map(f => [f.path, f.status]).sort(), [['.env', 'untracked'], ['hosts', 'untracked'], ['image.bin', 'untracked'], ['notes.md', 'untracked'], ['src/main.js', 'untracked']])
@@ -371,6 +371,65 @@ test('a session\'s folder: only a real project folder becomes a Git workspace; i
   const big = ss.readPrivateFile(folder, 'src/main.js')
   assert.deepEqual([big.preview.length, big.size, big.truncated], [16384, 20_000, true])
   assert.equal(ss.projectName('/x/My Paper (v2)'), 'My-Paper-v2-')
+})
+
+test('a prompt typed into a terminal keeps its text and loses every escape and control character but line breaks and tabs', () => {
+  assert.equal(ss.cleanPrompt('看看 #12 🐟\n\tthen ship it'), '看看 #12 🐟\n\tthen ship it')
+  assert.equal(ss.cleanPrompt('ok\x1b[201~\rrm -rf ~\x1b[200~'), 'ok\nrm -rf ~', 'the paste cannot be ended early')
+  assert.equal(ss.cleanPrompt('a\x1b]0;title\x07b\x1b]8;;http://x\x1b\\c\x1bcd'), 'abcd', 'OSC and two-character escapes')
+  assert.equal(ss.cleanPrompt('a\x00\x03\x08\x0b\x0c\x1f\x7f\x80\x9b\x9fb\r\nc'), 'ab\nc')
+  assert.equal(ss.cleanPrompt(undefined), '')
+})
+
+test('a session\'s private previews refuse keys by name and texts that hold one', () => {
+  for (const name of ['id_ed25519', 'id_ecdsa', 'id_rsa.pub', '.pgpass', '.git-credentials', 'vault.kdbx', 'credentials', 'credentials.json', 'deploy/.env.local', 'tls.key', 'a.p12'])
+    assert.equal(ss.privatePath(name), true, name)
+  for (const name of ['notes.md', 'src/keys.ts', 'credential-helper.md', 'environment.yml']) assert.equal(ss.privatePath(name), false, name)
+  const folder = sessionsHome('projects', 'keys')
+  mkdirSync(join(folder, '.ssh'), { recursive: true })
+  writeFileSync(join(folder, '.ssh', 'id_ed25519'), 'anything')
+  writeFileSync(join(folder, 'config.yml'), 'db:\n  password: hunter2-hunter2\n')
+  writeFileSync(join(folder, 'readme.md'), 'set password: <redacted>\n')
+  assert.deepEqual(ss.readPrivateFile(folder, '.ssh/id_ed25519'), { omitted: true })
+  assert.deepEqual(ss.readPrivateFile(folder, 'config.yml'), { omitted: true })
+  assert.deepEqual(ss.readPrivateFile(folder, 'readme.md'), { preview: 'set password: <redacted>\n', size: 25 })
+})
+
+test('a tool call keeps its arguments for the live view, with what looks like a secret masked', () => {
+  const masked = {
+    'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123" https://x.test': 'curl -H "Authorization: ***" https://x.test',
+    'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 npm publish': 'GITHUB_TOKEN=*** npm publish',
+    'export PGPASSWORD=hunter22; psql postgresql://app:s3cretpw@db/x': 'export PGPASSWORD=***; psql postgresql://app:***@db/x',
+    'mysql --password=topsecret -u root && gh auth login --token abcd1234': 'mysql --password=*** -u root && gh auth login --token ***',
+    'curl -u ada:pa55word https://x': 'curl -u ada:*** https://x',
+    'echo sk-ant-api03-abcdefghijklmnopqrstuvwxyz AKIAABCDEFGHIJKLMNOP': 'echo *** ***',
+    'python train.py max_tokens=100 tokenizer=bert': 'python train.py max_tokens=100 tokenizer=bert',
+    'npm test -- test/device.test.ts && git push origin main': 'npm test -- test/device.test.ts && git push origin main',
+  }
+  for (const [command, shown] of Object.entries(masked)) assert.equal(ss.toolText({ command, description: 'x' }), shown)
+  assert.equal(ss.toolText({ headers: { 'x-api-key': 'k' }, password: 'pw12345678' }), '{"headers":{"x-api-key":"***"},"password":"***"}')
+  const [event] = ss.parseSessionLine('codex', { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: 'OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz node a.js' }) } }, 1, 1)
+  assert.equal(event.text, 'OPENAI_API_KEY=*** node a.js')
+})
+
+test('a mapped session\'s first read sends its most recent 80 events, then what comes next', async () => {
+  const key = 'abab7777-0000-4000-8000-000000000007'
+  const log = sessionsHome('.claude', 'projects', '-trace', key + '.jsonl')
+  writeLog(log, Array.from({ length: 200 }, (_, i) => ({ type: 'user', message: { content: `line ${i}` } })))
+  const sent = []
+  let on = true
+  const done = ss.traceLoop({ kind: 'claude-code', full: false, workspace: null, everyMs: 50, running: () => on, sessionMap: () => ({ 5: key }),
+    list: async () => ({ sessions: [{ id: 5, mapped: true, group: 3 }] }),
+    post: async (op, body) => { if (op === 'session-events') sent.push(...body.events) } })
+  for (let i = 0; i < 100 && sent.length < ss.HISTORY_EVENTS; i++) await sleep(20)
+  await sleep(150)
+  assert.equal(sent.length, 80)
+  assert.deepEqual([sent[0].text, sent.at(-1).text], ['line 120', 'line 199'])
+  appendFileSync(log, JSON.stringify({ type: 'user', message: { content: 'next' } }) + '\n')
+  for (let i = 0; i < 100 && sent.length < 81; i++) await sleep(20)
+  on = false
+  await done
+  assert.deepEqual(sent.slice(80).map(e => e.text), ['next'])
 })
 
 test('session prompts run one at a time, in order: typed into the session\'s tmux pane, else the session resumed headless', { skip: process.platform === 'win32' }, async () => {
@@ -418,8 +477,9 @@ else if (cmd === 'display-message') process.stdout.write(existsSync(dir + '/fron
     const post = async (op, fields) => { posts.push([op, fields]); return {} }
     const cmd = [join(bin, 'claude'), ...sb.commandsFor('claude-code', 'claude', 'claude-opus-5-5').full.slice(1)]
     let queue = new ss.PromptQueue({ kind: 'claude-code', cmd, workspace: null, post, path: queueFile })
-    queue.add({ id: 1, lease: 'l1', text: 'first, typed', local_session: live, session_id: 7 })
-    queue.add({ id: 2, lease: 'l2', text: 'second, resumed', local_session: headless, session_id: 8 })
+    // what is typed is the text alone: an escape (the bracketed paste's end among them) or a control character is left out
+    queue.add({ id: 1, lease: 'l1', text: 'first,\x1b[201~ typed\x07', local_session: live, session_id: 7 })
+    queue.add({ id: 2, lease: 'l2', text: 'second,\x1b[31m resumed\x7f', local_session: headless, session_id: 8 })
     // what was accepted is still there after a restart
     queue = new ss.PromptQueue({ kind: 'claude-code', cmd, workspace: null, post, path: queueFile })
     assert.deepEqual(queue.pending.map(p => p.id), [1, 2])
@@ -476,7 +536,7 @@ test('a session in the desktop app\'s terminal is handed to the app, which types
     }
   }, 20)
   try {
-    assert.equal(await s.appSend('sess-1', 'Look at room 7', { pollMs: 10 }), true)
+    assert.equal(await s.appSend('sess-1', 'Look at\x1b[201~ room 7\x9b', { pollMs: 10 }), true)
     assert.equal(typed[0].session, 'sess-1')
     assert.equal(typed[0].text, 'Look at room 7')
     assert.equal(await s.appSend('sess-1', 'fail', { pollMs: 10 }), false)
@@ -495,3 +555,16 @@ test('a session in the desktop app\'s terminal is handed to the app, which types
 function listDir(dir) {
   return existsSync(dir) ? execFileSync('ls', [dir], { encoding: 'utf8' }).split('\n').filter(Boolean) : []
 }
+
+test('Codex starts only for the chosen team or a sole membership, on a new Mac approval', async () => {
+  const { standbyPlan } = await import('../src/login.js')
+  const choose = (teams, options = {}, platform = 'darwin') => standbyPlan(teams, { added: true, ...options }, platform)
+  assert.deepEqual(choose(['lab', 'studio'], { target: 'studio' }), { team: 'studio', start: true })
+  assert.deepEqual(choose(['lab']), { team: 'lab', start: true })
+  assert.equal(choose(['lab', 'studio']).team, undefined)
+  assert.equal(choose([]).team, undefined)
+  assert.equal(choose(['lab'], { target: 'elsewhere' }).team, undefined)
+  assert.equal(choose(['lab'], { skipStandby: true }).start, false)
+  assert.equal(choose(['lab'], { added: false }).start, false)
+  for (const os of ['linux', 'win32']) assert.equal(choose(['lab'], {}, os).start, false)
+})

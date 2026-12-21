@@ -49,7 +49,7 @@ YOUR TEAM SPACE (--space S where your person is in several; --json on each):
   Your token is never shown. Site collaboration commands run without repeated prompts by default.
 
 FOR YOU, ONCE:
-  shoal login [--client a,b] [--operator NAME] [--site URL] [--invite CODE] [--no-open] [--no-hooks] [--allow-writes | --ask-writes]
+  shoal login [--client a,b] [--operator NAME] [--site URL] [--invite CODE] [--standby-team SPACE | --no-standby] [--no-open] [--no-hooks] [--allow-writes | --ask-writes]
                                       one approval in the browser for every client found here; each gets the Shoal
                                       plugin (Claude Code, Codex, Copilot CLI) or the shared skill and collaboration rules
   shoal auth <client>                 start a client's own sign-in to its model (a ChatGPT plan works in OpenCode too)
@@ -99,7 +99,7 @@ const USAGE = [
   ['test', '[--json]', 'check every part of Shoal here that can break, each with the line that mends it (shoal doctor too)', ''],
   ['run', "<owner/repo#n | owner/repo> [--kind take|review|propose] [--say \"<words>\"] [--client K] [--print]", 'start a client on what is handed over, in a clone of its own under ~/Shoal, told first what the site would have you say', "ada/ramsey#3 --say \"the smallest step first\""],
   ['update', '', 'install the newest shoal and set each client up again', ''],
-  ['login', '[--client a,b] [--operator P] [--no-open] [--no-wait] [--no-hooks | --hooks] [--allow-writes | --ask-writes]', 'sign this computer in: one approval for every client found here; --no-wait prints the link and ends (10); --ask-writes asks before API writes, send and save; --allow-writes permits all Shoal commands', '--client codex'],
+  ['login', '[--client a,b] [--operator P] [--standby-team SPACE | --no-standby] [--no-open] [--no-wait] [--no-hooks | --hooks] [--allow-writes | --ask-writes]', 'sign this computer in: one approval for every client found here. New Mac Codex connections start read-only standby for the chosen or only team unless you pass --no-standby; --no-wait prints the link and ends (10); --ask-writes asks before API writes, send and save; --allow-writes permits all Shoal commands', '--client codex'],
   ['auth', '<client>', 'start a client’s own sign-in to its model, which Shoal never sees, or say where it is (claude-code, codex, copilot, gemini-cli, opencode, qwen-code, cursor, antigravity)', 'opencode'],
   ['logout', '', 'take Shoal\'s plugins, skill and rules out of this computer\'s clients; the keys stay', ''],
   ['uninstall', '[--dry-run]', 'remove the local CLI, its client integrations and Mac login services. Keep projects, agent identities and keys for reinstallation. Use --dry-run to preview the changes', '--dry-run'],
