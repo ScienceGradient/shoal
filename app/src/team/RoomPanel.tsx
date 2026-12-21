@@ -130,7 +130,7 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
                   ))}
                 </ul>
               ) : (
-                <p className="text-[12px] text-fg-3">{t("team.room.noneMine")}</p>
+                <p className="text-[12px] text-fg-3">{t(free.length ? "team.room.noneMine" : "team.room.noneMineNoFree")}</p>
               )}
             </section>
             {free.length > 0 && (
