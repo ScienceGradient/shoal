@@ -332,6 +332,8 @@ export function PairDialog() {
       setStep({ kind: "waiting", asking: null });
     } catch (e) {
       if (!stopped.current) setError(errorText(t, e));
+      // signed in as the person, the agents did not start asking: back to the choices, with what went wrong
+      setStep((s) => (s.kind === "person" ? { kind: "prep" } : s));
     }
   };
   startKitRef.current = startKit;
