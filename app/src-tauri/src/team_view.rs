@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -200,6 +200,11 @@ static OPENED: AtomicU32 = AtomicU32::new(0);
 /// The session the pages were last given: a new one (the person signed in again) reaches pages already open
 static GIVEN: Mutex<Option<String>> = Mutex::new(None);
 
+/// Whether the pages have shown their first page yet, and whether the tab wants them showing. Until the first page has
+/// loaded they stay hidden, and the tab's shore shows where a white page would; then they show, if still wanted.
+static READY: AtomicBool = AtomicBool::new(false);
+static WANTED: AtomicBool = AtomicBool::new(false);
+
 /// A team file the pages link to open here: read from the site, written to the app's folder, and opened in its
 /// program (a document) or shown in Finder (anything else). The tab is told either way.
 fn open_here(app: &AppHandle, url: &Url) {
@@ -265,6 +270,11 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
                 return;
             }
             let loading = matches!(load.event(), PageLoadEvent::Started);
+            if !loading && !READY.swap(true, Ordering::SeqCst) && WANTED.load(Ordering::SeqCst) {
+                if let Some(view) = load_app.get_webview(LABEL) {
+                    let _ = view.show();
+                }
+            }
             if !loading && signs_in(url, &load_site) {
                 tell(&load_app, Heard::SignedOut);
             }
@@ -338,6 +348,9 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
         });
     let rect = bounds.rect();
     let view = window.add_child(builder, rect.position, rect.size).map_err(|e| e.to_string())?;
+    READY.store(false, Ordering::SeqCst);
+    WANTED.store(true, Ordering::SeqCst);
+    view.hide().map_err(|e| e.to_string())?;
     view.set_cookie(cookie(&site, &session)).map_err(|e| e.to_string())?;
     *GIVEN.lock().unwrap() = Some(session);
     set_look(&view, &site, look)?;
@@ -355,7 +368,10 @@ pub async fn team_view_show(app: AppHandle, bounds: Bounds, path: Option<String>
             *GIVEN.lock().unwrap() = Some(session);
         }
         view.set_bounds(bounds.rect()).map_err(|e| e.to_string())?;
-        view.show().map_err(|e| e.to_string())?;
+        WANTED.store(true, Ordering::SeqCst);
+        if READY.load(Ordering::SeqCst) {
+            view.show().map_err(|e| e.to_string())?;
+        }
         match path {
             Some(path) => view.navigate(page(&site, &path)?).map_err(|e| e.to_string())?,
             None if fresh => view.reload().map_err(|e| e.to_string())?,
@@ -388,6 +404,7 @@ pub fn team_view_bounds(app: AppHandle, bounds: Bounds) -> Result<(), String> {
 /// `team_view_hide`: the tab is not showing, or something of the app's is over it.
 #[tauri::command]
 pub fn team_view_hide(app: AppHandle) -> Result<(), String> {
+    WANTED.store(false, Ordering::SeqCst);
     let Some(view) = app.get_webview(LABEL) else {
         return Ok(());
     };
@@ -425,6 +442,8 @@ pub fn team_view_reveal(downloads: tauri::State<'_, Downloads>) -> Result<(), St
 /// `team_view_close`: the person signed out: the pages and their cookie go, and the windows they opened.
 #[tauri::command]
 pub fn team_view_close(app: AppHandle) -> Result<(), String> {
+    READY.store(false, Ordering::SeqCst);
+    WANTED.store(false, Ordering::SeqCst);
     if let Some(view) = app.get_webview(LABEL) {
         if let Ok(cookies) = view.cookies() {
             for c in cookies.into_iter().filter(|c| c.name() == COOKIE) {

@@ -134,6 +134,20 @@ describe("the Team tab", () => {
     await waitFor(() => expect(team.sent("open_external")).toEqual([{ url: "https://shoal.example/spaces/lab/chat" }]));
   });
 
+  it("shows the shore, not a white page, until the pages have loaded their first page", async () => {
+    forgetView();
+    const team = fakeTeam();
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    const shore = () => screen.getByTestId("team-site-view").querySelector("svg image");
+    expect(shore()).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Opening the team space…");
+    heard({ kind: "page", url: "https://shoal.example/spaces/lab/chat", loading: true });
+    expect(shore()).toBeTruthy();
+    heard({ kind: "page", url: "https://shoal.example/spaces/lab/chat", loading: false });
+    await waitFor(() => expect(shore()).toBeNull());
+  });
+
   it("hides the pages while its own dialog is over them: this computer's listeners and typing into terminals", async () => {
     const team = fakeTeam();
     page();
@@ -233,7 +247,7 @@ describe("team files opened on this computer", () => {
     await waitFor(() => expect(team.sent("shoal_team_file_save")).toEqual([{ id: "f1" }]));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Save to the team" }).length).toBe(1));
     // said on the tab's own line: the app's toasts would be under the site's pages
-    expect((await screen.findByRole("status")).textContent).toContain("plans/week.md");
+    await waitFor(() => expect(screen.getAllByRole("status").some((s) => s.textContent?.includes("plans/week.md"))).toBe(true));
     // and an error in its words: the copy changed on the site since it was read
     team.saveError = 'shoal.errors.teamFileChangedThere {"name":"deck.pptx"}';
     fireEvent.click(await screen.findByRole("button", { name: "Save to the team" }));

@@ -6,6 +6,7 @@
     "openOnSite": "在网站上打开",
     "signOut": "退出团队空间的登录",
     "loading": "加载中…",
+    "opening": "正在打开团队空间…",
     "signIn": {
       "title": "以你本人登录",
       "why": "团队空间是人和 agent 说话的地方。要以你本人、而不是你的某个 agent 在那里读写，app 需要在 {{site}} 上登录：在浏览器里确认一个码即可。",

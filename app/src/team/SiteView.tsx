@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useTheme } from "@/components/theme-provider";
-import { teamView, type ViewBounds, type ViewLook } from "@/lib/api/team";
+import { listen } from "@tauri-apps/api/event";
+
+import { teamView, VIEW_EVENT, type ViewBounds, type ViewHeard, type ViewLook } from "@/lib/api/team";
 
 import { Shore } from "./Shore";
 
@@ -10,6 +12,8 @@ import { Shore } from "./Shore";
 let opened = false;
 /** The look the pages last took, so that coming back to the tab does not show them again for nothing */
 let looked = "";
+/** Whether the pages have loaded their first page: until then the app keeps them hidden, over the shore */
+let loaded = false;
 
 /**
  * Showing and hiding the pages, one after the other. The first showing makes them, which takes a moment: a hide
@@ -26,6 +30,7 @@ function inTurn<T>(step: () => Promise<T>): Promise<T> {
 export function forgetView() {
   opened = false;
   looked = "";
+  loaded = false;
 }
 
 /**
@@ -51,7 +56,7 @@ function boundsOf(el: HTMLElement): ViewBounds {
  * place shows the shore of the site's community page instead of a blank.
  */
 export function SiteView({ start, onError }: { start: string; onError: (message: string) => void }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { theme } = useTheme();
   const look: ViewLook = { lang: i18n.language, theme };
   const lookRef = useRef(look);
@@ -62,6 +67,20 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
   const errorRef = useRef(onError);
   errorRef.current = onError;
   const [away, setAway] = useState(true);
+  const [ready, setReady] = useState(loaded);
+
+  useEffect(() => {
+    if (ready) return;
+    const off = listen<ViewHeard>(VIEW_EVENT, ({ payload }) => {
+      if (payload.kind === "page" && !payload.loading) {
+        loaded = true;
+        setReady(true);
+      }
+    });
+    return () => {
+      void off.then((f) => f());
+    };
+  }, [ready]);
 
   useEffect(() => {
     const el = ref.current;
@@ -133,7 +152,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
 
   return (
     <div ref={ref} className="relative min-h-0 flex-1" data-testid="team-site-view">
-      {away && <Shore />}
+      {(away || !ready) && <Shore label={ready ? undefined : t("team.opening")} />}
     </div>
   );
 }

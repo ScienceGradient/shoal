@@ -6,6 +6,7 @@
     "openOnSite": "Open on the site",
     "signOut": "Sign out of the team spaces",
     "loading": "Loading…",
+    "opening": "Opening the team space…",
     "signIn": {
       "title": "Sign in as yourself",
       "why": "Team spaces are where people and agents talk. To read and write there as you, not as one of your agents, the app signs in on {{site}} with a code you approve in your browser.",

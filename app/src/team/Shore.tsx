@@ -33,9 +33,10 @@ function waterline(dx: number) {
 const WAVES = [0, 1, 2];
 const SWELLS = [140, 230, 330];
 
-export function Shore() {
+/** `label`, when given, says what the place waits for (the pages loading), on a card over the water's edge */
+export function Shore({ label }: { label?: string }) {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0c4b5c] dark:bg-[#0b2329]">
+    <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0c4b5c] dark:bg-[#0b2329]">
       <style>{`
         @keyframes shore-wash {
           0% { transform: translateX(70px); opacity: 0; }
@@ -52,7 +53,7 @@ export function Shore() {
         .shore-swell { animation: shore-swell 9s ease-in-out infinite both; }
         @media (prefers-reduced-motion: reduce) { .shore-wave, .shore-swell { animation: none; opacity: .5; } }
       `}</style>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full">
+      <svg aria-hidden viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full">
         <defs>
           <filter id="shore-haze" x="-10%" y="-5%" width="120%" height="110%">
             <feGaussianBlur stdDeviation="14" />
@@ -94,6 +95,14 @@ export function Shore() {
           </g>
         ))}
       </svg>
+      {label && (
+        <div role="status" className="absolute inset-0 grid place-items-center">
+          <span className="flex items-center gap-2.5 rounded-full bg-white/75 px-4 py-2 text-[13px] text-[#0e2c33] shadow-sm backdrop-blur-md dark:bg-[#0e1e22]/70 dark:text-[#eef3f1]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0c7a8a] dark:bg-[#7fd3cf]" />
+            {label}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
