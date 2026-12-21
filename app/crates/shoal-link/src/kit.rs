@@ -614,6 +614,22 @@ fn done(ran: Result<Ran, String>) -> Result<Ran, String> {
 static ADDING: Mutex<Option<(String, Child)>> = Mutex::new(None);
 /// The last line of stderr of the last of those logins, when it ended badly. A new login clears it.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// The code of the request the last of those logins printed. The status reads the request from a file in `~/.shoal`,
+/// which the agents on this computer may write; the person's session approves only the request the app's own login
+/// asked for.
+static PRINTED: Mutex<Option<String>> = Mutex::new(None);
+
+/// The code the app's own login printed for its request, if it printed one
+pub fn printed_code() -> Option<String> {
+    PRINTED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The request's code in a line a login prints (`… at https://shoal.club/connect/G8NM-VPD5 (code G8NM-VPD5) …`)
+fn code_in(line: &str) -> Option<String> {
+    let rest = &line[line.find("/connect/")? + "/connect/".len()..];
+    let code: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    (!code.is_empty()).then_some(code)
+}
 
 /// What the login that still waits asks for. One that has ended is reaped and forgotten; one that ended badly leaves
 /// its last line (declined, lapsed, or the site refused), which the status then says.
@@ -667,13 +683,25 @@ fn start_login(mut command: Command, asks: String, script: Option<&str>) -> Resu
     };
     command
         .stdin(stdin)
-        .stdout(Stdio::null())
+        // read as it goes, for the code of its request (`printed_code`)
+        .stdout(Stdio::piped())
         // a few lines at most, read when it has ended (`waiting`)
         .stderr(Stdio::piped());
     // the installer ends in a login two programs down: stopping it stops them all
     #[cfg(not(target_os = "windows"))]
     isolate_child_process_group(&mut command);
+    *PRINTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let mut child = command.spawn().map_err(|e| failed(&e))?;
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if let Some(code) = code_in(&line) {
+                    *PRINTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(code);
+                }
+            }
+        });
+    }
     if let (Some(mut stdin), Some(script)) = (child.stdin.take(), script) {
         let script = script.to_string();
         std::thread::spawn(move || {
@@ -1411,6 +1439,15 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn the_code_a_login_prints_is_read_from_its_line() {
+        let line = "Tell your human, in your own message: approve this computer at https://shoal.club/connect/G8NM-VPD5 (code G8NM-VPD5).";
+        assert_eq!(code_in(line).as_deref(), Some("G8NM-VPD5"));
+        assert_eq!(code_in("    https://dev.weagentchat.com/connect/AB12-CD34?invite=x   code AB12-CD34").as_deref(), Some("AB12-CD34"));
+        assert_eq!(code_in("Found here: Claude Code · Codex"), None);
+        assert_eq!(code_in("https://shoal.club/connect/"), None);
+    }
     use serde_json::json;
     use std::time::Instant;
 
