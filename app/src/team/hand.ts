@@ -113,9 +113,14 @@ export async function mapKnown(): Promise<string[]> {
 export function TeamAutoMap() {
   useEffect(() => {
     let alive = true;
+    let running = false;
+    // a round slower than the timer (a slow site) is not overlapped by the next one
     const round = async () => {
-      if (!alive || !kept().length) return;
-      await mapKnown().catch(() => undefined);
+      if (!alive || running || !kept().length) return;
+      running = true;
+      await mapKnown()
+        .catch(() => undefined)
+        .finally(() => (running = false));
     };
     void round();
     const timer = window.setInterval(round, 10_000);
