@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check, Gauge, SquareTerminal, UsersRound } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type { SubscriptionQuota } from "@/types/subscription";
 import { settingsApi } from "@/lib/api";
@@ -54,6 +54,13 @@ export const START_TITLE =
 export const FACTS =
   "mt-5 max-w-[520px] divide-y divide-border border-y border-border";
 export const FACT = "flex gap-3 py-3";
+
+/** What connecting to Shoal brings, as the welcome lists it */
+const GAINS = [
+  ["gainTeam", UsersRound],
+  ["gainHand", SquareTerminal],
+  ["gainQuota", Gauge],
+] as const;
 
 /** A title's clauses, each kept whole: where it does not fit on a line it breaks at its comma, never inside one. */
 export function clauses(title: string) {
@@ -200,6 +207,21 @@ export function Welcome({
                     })
                   : t("shoal.welcome.intro")}
               </DialogPrimitive.Description>
+              {/* What connecting brings, one line each; a person the earlier app connected has it already */}
+              {!carries && (
+                <ul className="mt-2 max-w-[520px] space-y-1.5">
+                  {GAINS.map(([key, Icon]) => (
+                    <li key={key} className="flex items-center gap-2.5 text-body">
+                      <Icon className="h-4 w-4 shrink-0 text-brand-ink" strokeWidth={1.75} />
+                      <span className="min-w-0 text-fg-2">
+                        <span className="text-fg-1">{t(`shoal.welcome.${key}`)}</span>
+                        {" · "}
+                        {t(`shoal.welcome.${key}Hint`)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <ul className={FACTS}>
                 {items.map((item) => (
                   <li key={item.key} className={FACT}>
