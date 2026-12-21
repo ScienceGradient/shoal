@@ -188,8 +188,9 @@ pub fn shoal_open_workspace(login: &str) -> Result<PathBuf, String> {
 /// `shoal_kit_status`: what the `shoal` command says of this computer. Not installed and no Node.js are fields of
 /// it, not errors. `checked` asks the site and the clients ("Check again"), which takes seconds; without it the
 /// answer is from this computer's files, at once.
-pub fn shoal_kit_status(checked: bool) -> KitStatus {
-    computer_kit().status(checked)
+pub fn shoal_kit_status(checked: bool, own: Option<PathBuf>) -> KitStatus {
+    let newest = own.as_deref().and_then(kit::copy_version);
+    computer_kit().status_against(checked, newest.as_deref())
 }
 
 /// Signs this computer in, or asks for agents for more clients: `shoal login` in the background, which returns at
@@ -200,10 +201,18 @@ pub async fn shoal_kit_login(login: Login, own: Option<PathBuf>) -> Result<(), S
     login_with(blocking(computer_kit).await?, login, own).await
 }
 
-/// The command where it is here; else the app's own copy, since today's sites do not all hand the command out; else
-/// the site's install line.
+/// The command where it is here and no older than the app's own copy; else the app's own copy, since today's sites
+/// do not all hand the command out (an older command is replaced by it: it writes its launcher in the older one's
+/// place); else the site's install line.
 async fn login_with(kit: Kit, login: Login, own: Option<PathBuf>) -> Result<(), String> {
-    if kit.program().is_some() {
+    let newest = own.as_deref().and_then(kit::copy_version);
+    let (kit, current) = blocking(move || {
+        let current = kit.program().is_some()
+            && !kit::stale(kit.status(false).cli.as_deref(), newest.as_deref());
+        (kit, current)
+    })
+    .await?;
+    if current || (own.is_none() && kit.program().is_some()) {
         return blocking(move || kit.login(&login)).await?;
     }
     if let Some(own) = own {

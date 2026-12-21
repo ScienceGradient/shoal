@@ -448,6 +448,18 @@ pub fn in_app(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The version of a copy of the command, its package's folder (`cli/`): `0.5.0`.
+pub fn copy_version(copy: &Path) -> Option<String> {
+    let text = std::fs::read(copy.join("package.json")).ok()?;
+    let package: Value = serde_json::from_slice(&text).ok()?;
+    package["version"].as_str().map(str::to_string)
+}
+
+/// Whether the command here (`cli`, its version) is older than the app's own copy of it (`newest`).
+pub fn stale(cli: Option<&str>, newest: Option<&str>) -> bool {
+    matches!((cli, newest), (Some(cli), Some(newest)) if older(cli, newest))
+}
+
 /// Where a Node.js the app fetched for the command is kept, a folder for each version: `~/.shoal/node/22.23.5/`.
 pub fn node_home(home: &Path) -> PathBuf {
     home.join(".shoal").join("node")
@@ -891,6 +903,33 @@ impl Kit {
         })
     }
 
+    /// The clients here as a first sign-in would ask for them, found as the command finds them.
+    fn clients_here(&self) -> Vec<String> {
+        link::CLIENTS
+            .iter()
+            .filter(|c| self.client(c.bin).is_some())
+            .map(|c| c.id.to_string())
+            .collect()
+    }
+
+    /// `status`, where `newest` is the version of the app's own copy of the command. A command older than it (one
+    /// the person installed long ago, on the PATH) does not know every client the app does, such as the Codex inside
+    /// ChatGPT's app: the clients it found are joined by those the app finds, in the app's order. A sign-in then runs
+    /// the app's copy (`login_with`), which puts itself in the older one's place.
+    pub fn status_against(&self, checked: bool, newest: Option<&str>) -> KitStatus {
+        let status = self.status(checked);
+        if !status.installed || !stale(status.cli.as_deref(), newest) {
+            return status;
+        }
+        let here = self.clients_here();
+        let found = link::CLIENTS
+            .iter()
+            .map(|c| c.id.to_string())
+            .filter(|id| status.found.contains(id) || here.contains(id))
+            .collect();
+        KitStatus { found, ..status }
+    }
+
     /// What the command says of this computer. `checked` asks the site about each agent's key and each client about
     /// its plugin, which takes seconds; without it the command reads its files alone.
     pub fn status(&self, checked: bool) -> KitStatus {
@@ -907,11 +946,7 @@ impl Kit {
                 earlier,
                 // what a first sign-in would ask for: the clients here, found as the command finds them (Codex inside ChatGPT's
                 // app too)
-                found: link::CLIENTS
-                    .iter()
-                    .filter(|c| self.client(c.bin).is_some())
-                    .map(|c| c.id.to_string())
-                    .collect(),
+                found: self.clients_here(),
                 ..KitStatus::default()
             };
         };
@@ -1303,6 +1338,40 @@ esac
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_command_older_than_the_apps_own_finds_the_clients_the_app_finds() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, apps) = (dir.path().join("home"), dir.path().join("apps"));
+        std::fs::create_dir_all(&home).unwrap();
+        let codex = apps.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+        std::fs::write(&codex, "").unwrap();
+        let kit = testing::stand_in(&home, "https://shoal.example/");
+        let kit = Kit {
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), apps.to_string_lossy().into_owned()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+            ..kit
+        };
+        // an old command that found Claude Code alone
+        let old = LOCAL.replace(r#""found": ["codex"]"#, r#""found": ["claude-code"]"#);
+        std::fs::write(home.join("local.json"), old).unwrap();
+        assert_eq!(kit.status(false).found, ["claude-code"]);
+        let newer = kit.status_against(false, Some("0.5.0"));
+        assert_eq!(newer.found, ["claude-code", "codex"]);
+        // the same version as the app's, or no copy in the app: as the command says
+        assert_eq!(kit.status_against(false, Some("0.1.0")).found, ["claude-code"]);
+        assert_eq!(kit.status_against(false, None).found, ["claude-code"]);
+        assert!(stale(Some("0.3.0"), Some("0.5.0")));
+        assert!(!stale(Some("0.5.0"), Some("0.5.0")) && !stale(None, Some("0.5.0")));
+        let copy = dir.path().join("cli");
+        std::fs::create_dir_all(&copy).unwrap();
+        let package = r#"{"name": "@shoalclub/cli", "version": "0.5.0"}"#;
+        std::fs::write(copy.join("package.json"), package).unwrap();
+        assert_eq!(copy_version(&copy).as_deref(), Some("0.5.0"));
+    }
 
     #[test]
     fn codex_inside_chatgpts_app_is_found_on_no_path() {

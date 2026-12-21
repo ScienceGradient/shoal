@@ -271,8 +271,9 @@ pub async fn shoal_report_now(app: AppHandle) -> Result<Vec<ReportEntry>, String
 /// What the `shoal` command says of this computer: from its files at once, or `checked` with the site and the
 /// clients ("Check again"), which takes seconds.
 #[tauri::command]
-pub async fn shoal_kit_status(checked: Option<bool>) -> Result<KitStatus, String> {
-    blocking(move || shoal::shoal_kit_status(checked.unwrap_or(false))).await
+pub async fn shoal_kit_status(app: AppHandle, checked: Option<bool>) -> Result<KitStatus, String> {
+    let own = own_copy(&app);
+    blocking(move || shoal::shoal_kit_status(checked.unwrap_or(false), own)).await
 }
 
 /// Signs this computer in (or asks for agents for more clients), in the background; where the command is not here
