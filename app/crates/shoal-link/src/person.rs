@@ -195,12 +195,21 @@ struct Waiting {
     site: String,
     device_code: Secret,
     until: Instant,
+    asked: Asked,
 }
 
 static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 
 /// Asks the site for a sign-in for this computer (`device`, the name the `shoal` command gave it).
+/// A code still waiting on the person, with a few minutes left, is shown again rather than asked anew: the site
+/// counts the asks from one address, and each click asking again would spend them.
 pub async fn ask(client: &Client, device: &str, app: &str) -> Result<Asked, String> {
+    if let Some(w) = WAITING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let left = w.until.saturating_duration_since(Instant::now());
+        if w.site == client.site() && left > Duration::from_secs(180) {
+            return Ok(Asked { expires_in: left.as_secs(), ..w.asked.clone() });
+        }
+    }
     let device = if device.is_empty() { "computer" } else { device };
     let v = client
         .post_json("/api/desktop/connect", Some(&json!({ "device": device, "app": app })))
@@ -208,16 +217,14 @@ pub async fn ask(client: &Client, device: &str, app: &str) -> Result<Asked, Stri
         .map_err(|e| e.message().to_string())?;
     let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
     let expires_in = v.get("expires_in").and_then(Value::as_u64).unwrap_or(900);
+    let asked = Asked { user_code: text("user_code"), verification_uri: text("verification_uri"), expires_in };
     *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Waiting {
         site: client.site().to_string(),
         device_code: Secret::new(text("device_code")),
         until: Instant::now() + Duration::from_secs(expires_in),
+        asked: asked.clone(),
     });
-    Ok(Asked {
-        user_code: text("user_code"),
-        verification_uri: text("verification_uri"),
-        expires_in,
-    })
+    Ok(asked)
 }
 
 /// Asks whether the person answered; once approved, the session is kept in `store` and the wait ends.
@@ -457,5 +464,22 @@ mod tests {
         assert!(site.seen()[0].body.contains("\"device\":\"computer\""));
         assert_eq!(poll(&client, &store).await.unwrap(), Answer::Declined);
         assert_eq!(person(client.site(), &store).login, None);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_code_still_waiting_is_shown_again_without_asking() {
+        let site = Site::start(|s| match s.path.as_str() {
+            "/api/desktop/connect" => Reply::json(201, json!({ "user_code": "C", "verification_uri": "v", "device_code": "d", "expires_in": 900 })),
+            _ => Reply::json(200, json!({ "status": "pending" })),
+        })
+        .await;
+        let client = site.client(None);
+        let first = ask(&client, "", "Shoal Workbench").await.unwrap();
+        let again = ask(&client, "", "Shoal Workbench").await.unwrap();
+        assert_eq!((again.user_code.as_str(), again.verification_uri.as_str()), ("C", "v"));
+        assert!(again.expires_in <= first.expires_in);
+        assert_eq!(site.seen().iter().filter(|s| s.path == "/api/desktop/connect").count(), 1);
+        *WAITING.lock().unwrap() = None;
     }
 }
