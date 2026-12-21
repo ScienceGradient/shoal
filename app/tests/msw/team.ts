@@ -18,11 +18,13 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     agents: start.agents ?? ["ada-claude"],
     delivery: false,
     prefs: { usage: true, notify: true },
-    /** The team's messages for the person not yet read (`team_attention`) */
+    /** The site ended the session the app keeps: asking who it is answers nobody, while the app still holds it */
+    ended: false,
     /** Team files opened on this computer (`team_files::Shown`) */
     filesHere: [] as { id: string; space: string; name: string; path: string; changed: boolean }[],
     /** What saving a team file answers when it fails (the app's error, worded as the back end says it) */
     saveError: null as string | null,
+    /** The team's messages for the person not yet read (`team_attention`) */
     attention: [] as { id: number; space: string; group: number; room: string; by: string; text: string; why: string }[],
     /** What this computer's sessions used, by session id, as the usage records answer */
     used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
@@ -62,7 +64,7 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
       backend.login = null;
     }),
     answer("shoal_person_me", () =>
-      backend.login
+      backend.login && !backend.ended
         ? {
             login: backend.login,
             avatar_url: "",

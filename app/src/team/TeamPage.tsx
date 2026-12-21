@@ -124,9 +124,9 @@ export function TeamPage() {
         else tell(t("team.files.opened", { name: payload.name.split("/").pop() }));
         void qc.invalidateQueries({ queryKey: filesHereKey });
       } else if (payload.kind === "signed_out") {
-        // the session the app kept ended on the site: the tab signs in again
-        forgetView();
-        signOut.mutate(undefined, { onSettled: () => qc.invalidateQueries({ queryKey: personKey }) });
+        // the pages went to the site's sign-in: asking who the app is signed in as says whether its session ended
+        // (then the tab signs in again, below), or only a link there was followed
+        void qc.invalidateQueries({ queryKey: meKey });
       } else {
         setDownload(payload);
       }
@@ -135,6 +135,12 @@ export function TeamPage() {
   }, []);
 
   const out = !signedIn || me === null;
+  // the site ended the session the app kept: the pages and the session go, and the tab signs in again
+  useEffect(() => {
+    if (!signedIn || me !== null) return;
+    forgetView();
+    signOut.mutate(undefined, { onSettled: () => qc.invalidateQueries({ queryKey: personKey }) });
+  }, [signedIn, me]);
   const room = pageUrl ? roomOf(pageUrl) : null;
   // the pages change rooms in place (`history.replaceState`), with no page load: the tab follows their address
   useEffect(() => {
@@ -261,7 +267,7 @@ export function TeamPage() {
       <>
         {header}
         <p className={meError ? "p-6 text-body text-danger" : "p-6 text-body text-fg-3"} role={meError ? "alert" : undefined}>
-          {meError ? String((meError as Error).message) : t("team.loading")}
+          {meError ? errorText(t, meError) : t("team.loading")}
         </p>
       </>
     );

@@ -9,6 +9,17 @@ let opened = false;
 /** The look the pages last took, so that coming back to the tab does not show them again for nothing */
 let looked = "";
 
+/**
+ * Showing and hiding the pages, one after the other. The first showing makes them, which takes a moment: a hide
+ * asked meanwhile waits for it instead of finding nothing to hide, and a second showing finds them made.
+ */
+let chain: Promise<unknown> = Promise.resolve();
+function inTurn<T>(step: () => Promise<T>): Promise<T> {
+  const run = chain.then(step, step);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
 /** The pages went (the person signed out): the next time the tab shows, they open at its start again */
 export function forgetView() {
   opened = false;
@@ -64,7 +75,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
       if (covered || area.width < 2 || area.height < 2) {
         if (shown) {
           shown = false;
-          void teamView.hide().catch(() => undefined);
+          void inTurn(teamView.hide).catch(() => undefined);
         }
         return;
       }
@@ -73,7 +84,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
         shown = true;
         const path = opened ? undefined : startRef.current;
         const look = lookRef.current;
-        teamView.show(bounds, look, path).then(
+        inTurn(() => teamView.show(bounds, look, path)).then(
           () => {
             opened = true;
             looked ||= JSON.stringify(look);
@@ -103,7 +114,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
       sized.disconnect();
       changed.disconnect();
       window.removeEventListener("resize", soon);
-      void teamView.hide().catch(() => undefined);
+      void inTurn(teamView.hide).catch(() => undefined);
     };
   }, []);
 

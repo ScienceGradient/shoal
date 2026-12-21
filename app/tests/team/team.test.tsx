@@ -180,9 +180,20 @@ describe("the Team tab", () => {
     const team = fakeTeam();
     page();
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    team.ended = true;
     heard({ kind: "signed_out" });
     expect(await screen.findByRole("button", { name: "Sign in with the browser" })).toBeTruthy();
     expect(team.sent("team_view_close").length).toBe(1);
+  });
+
+  it("stays signed in when a link to the site's sign-in was only followed", async () => {
+    const team = fakeTeam();
+    page();
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    heard({ kind: "signed_out" });
+    await waitFor(() => expect(team.sent("shoal_person_me").length).toBeGreaterThan(1));
+    expect(team.sent("team_view_close").length).toBe(0);
+    expect(team.sent("shoal_person_sign_out").length).toBe(0);
   });
 });
 

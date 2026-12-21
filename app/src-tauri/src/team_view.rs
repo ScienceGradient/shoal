@@ -58,15 +58,13 @@ fn tell(app: &AppHandle, heard: Heard) {
     let _ = app.emit_to("main", EVENT, heard);
 }
 
-/// Whether a page the webview is asked to go to stays in it: the site's own pages, and what is not a web address
-/// (`about:blank`, `blob:`, `data:`) that the pages make themselves.
-/// Whether the pages go to an address themselves: the site's own, and what is no address elsewhere (`about:`,
-/// `blob:`, `data:`). The app's own links (`shoal://`) are the app's to take, never the page's to load.
+/// Whether the pages go to an address themselves: the site's own, and what the pages make themselves (`about:`,
+/// `blob:`, `data:`). Anything else is left to `leave`.
 fn stays(url: &Url, site: &Url) -> bool {
     match url.scheme() {
-        "shoal" => false,
         "http" | "https" => url.origin() == site.origin(),
-        _ => true,
+        "about" | "blob" | "data" => true,
+        _ => false,
     }
 }
 
@@ -199,8 +197,9 @@ pub struct Downloads {
 
 static OPENED: AtomicU32 = AtomicU32::new(0);
 
-/// An address the pages leave for: a `shoal://` link is the app's own (a message handed to an agent, a task sent), taken
-/// here as one from outside is, which only opens its confirmation; any other opens in the system's browser.
+/// The session the pages were last given: a new one (the person signed in again) reaches pages already open
+static GIVEN: Mutex<Option<String>> = Mutex::new(None);
+
 /// A team file the pages link to open here: read from the site, written to the app's folder, and opened in its
 /// program (a document) or shown in Finder (anything else). The tab is told either way.
 fn open_here(app: &AppHandle, url: &Url) {
@@ -224,13 +223,19 @@ fn open_here(app: &AppHandle, url: &Url) {
     });
 }
 
+/// An address the pages leave for. A `shoal://` link is the app's own (a team file, a message handed to an agent, a
+/// task sent), taken here as one from outside is, which only opens its confirmation; a web page, a mail or a call opens
+/// in the system's program for it; anything else (`file:`, another program's scheme) goes nowhere.
 fn leave(app: &AppHandle, url: &Url) {
-    if url.scheme() == "shoal" && url.path() == "/team-file" {
-        open_here(app, url);
-    } else if url.scheme() == "shoal" {
-        crate::deeplink::handle_url(app, url.as_str(), false, "the team pages");
-    } else {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    match url.scheme() {
+        "shoal" if url.host_str() == Some("v1") && url.path() == "/team-file" => open_here(app, url),
+        "shoal" => {
+            crate::deeplink::handle_url(app, url.as_str(), false, "the team pages");
+        }
+        "http" | "https" | "mailto" | "tel" => {
+            let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        }
+        other => log::info!("team view: a link to a {other}: address is not followed"),
     }
 }
 
@@ -321,6 +326,9 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
                     if success {
                         *downloads.last.lock().unwrap() = Some(to.clone());
                     }
+                    if success {
+                        shoal_link::team_files::quarantine(&to);
+                    }
                     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     tell(&dl_app, Heard::Download { name, path: to.to_string_lossy().into_owned(), done: true, ok: success });
                     true
@@ -331,6 +339,7 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
     let rect = bounds.rect();
     let view = window.add_child(builder, rect.position, rect.size).map_err(|e| e.to_string())?;
     view.set_cookie(cookie(&site, &session)).map_err(|e| e.to_string())?;
+    *GIVEN.lock().unwrap() = Some(session);
     set_look(&view, &site, look)?;
     view.navigate(at).map_err(|e| e.to_string())
 }
@@ -340,10 +349,17 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
 pub async fn team_view_show(app: AppHandle, bounds: Bounds, path: Option<String>, look: Look) -> Result<(), String> {
     let (site, session) = signed_in()?;
     if let Some(view) = app.get_webview(LABEL) {
+        let fresh = GIVEN.lock().unwrap().as_deref() != Some(session.as_str());
+        if fresh {
+            view.set_cookie(cookie(&site, &session)).map_err(|e| e.to_string())?;
+            *GIVEN.lock().unwrap() = Some(session);
+        }
         view.set_bounds(bounds.rect()).map_err(|e| e.to_string())?;
         view.show().map_err(|e| e.to_string())?;
-        if let Some(path) = path {
-            view.navigate(page(&site, &path)?).map_err(|e| e.to_string())?;
+        match path {
+            Some(path) => view.navigate(page(&site, &path)?).map_err(|e| e.to_string())?,
+            None if fresh => view.reload().map_err(|e| e.to_string())?,
+            None => {}
         }
         return Ok(());
     }
@@ -417,6 +433,7 @@ pub fn team_view_close(app: AppHandle) -> Result<(), String> {
         }
         view.close().map_err(|e| e.to_string())?;
     }
+    *GIVEN.lock().unwrap() = None;
     for (label, w) in app.webview_windows() {
         if label.starts_with("team-site-") {
             let _ = w.close();
@@ -439,6 +456,8 @@ mod tests {
         assert!(stays(&url("https://shoal.club/spaces/lab/chat"), &site));
         assert!(stays(&url("about:blank"), &site));
         assert!(stays(&url("blob:https://shoal.club/1f"), &site));
+        assert!(!stays(&url("mailto:ada@example.com"), &site), "a mail goes to the mail program");
+        assert!(!stays(&url("file:///etc/hosts"), &site));
         assert!(!stays(&url("https://github.com/ada/tsp"), &site));
         assert!(!stays(&url("http://shoal.club/spaces"), &site), "another scheme is another origin");
         assert!(!stays(&url("https://shoal.club.evil.example/"), &site));
