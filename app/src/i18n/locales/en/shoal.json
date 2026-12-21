@@ -476,6 +476,7 @@
       "teamSignedOut": "Sign in to the team spaces in the Team tab first.",
       "teamFileOtherSite": "This file is on {{site}}, not on the site this app is signed in to.",
       "teamFileLink": "This link names no file of a team space.",
+      "teamFileGone": "This file is no longer kept on this computer: open it from the team files again.",
       "teamFileChangedHere": "{{name}} was changed on this computer and not saved: save it back or let it go first.",
       "teamFileChangedThere": "{{name}} changed in the team since you opened it. Your copy stays on this computer: open the team's version to compare.",
       "teamNoRoom": "That room is not in the space, or you cannot see it.",

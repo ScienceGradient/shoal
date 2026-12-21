@@ -109,6 +109,7 @@ pub async fn shoal_room_share(space: String, group: u64, text: String, record: O
 /// Starts one of the person's agents on a message of a team group they handed it (the sheet a `shoal://v1/team` link
 /// opens), in a terminal of the app: the command prepares its folder and first words, as for a task sent from the site.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn shoal_team_hand(
     app: tauri::AppHandle,
     login: String,

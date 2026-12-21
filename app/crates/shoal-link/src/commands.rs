@@ -407,7 +407,7 @@ pub fn shoal_team_files() -> Vec<crate::team_files::Shown> {
 /// file changed in the team since, the copy staying here.
 pub async fn shoal_team_file_save(id: String) -> Result<(), String> {
     let kept = team_files_kept();
-    let opened = kept.get(&id).ok_or_else(|| say("teamFileLink", &[]))?;
+    let opened = kept.get(&id).ok_or_else(|| say("teamFileGone", &[]))?;
     let bytes = std::fs::read(&opened.path).map_err(|e| e.to_string())?;
     let client = person_client();
     let store = person_store();

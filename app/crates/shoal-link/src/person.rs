@@ -339,7 +339,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let site = "http://127.0.0.1:59997";
-        let file = Store::file(&dir.path().to_path_buf(), site);
+        let file = Store::file(dir.path(), site);
         std::fs::write(&file, "{}").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         Store::Folder(dir.path().to_path_buf()).write(site, &Kept { login: "ada".into(), session: Secret::new("s") }).unwrap();

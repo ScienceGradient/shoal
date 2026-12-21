@@ -8,8 +8,8 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { teamApi, type AttentionItem } from "@/lib/api/team";
 
-export const ATTENTION_EVENT = "team-attention";
-export const attentionKey = ["team", "attention"] as const;
+const ATTENTION_EVENT = "team-attention";
+const attentionKey = ["team", "attention"] as const;
 
 /** The unread items, oldest first, as the backend says them */
 export function useTeamAttention() {

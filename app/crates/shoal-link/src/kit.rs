@@ -1180,11 +1180,7 @@ impl Kit {
     /// `on` installs and starts it, read-only unless the person chose full trust; `off` takes it away. The command's
     /// envelope's `data`, or its own words of what went wrong.
     pub fn standby(&self, space: &str, action: &str, client: &str, trust: Option<&str>) -> Result<serde_json::Value, String> {
-        let named = !space.is_empty()
-            && space.len() <= 39
-            && space.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && !space.starts_with('-');
-        if !named
+        if !crate::room::valid_space(space)
             || !["status", "on", "off"].contains(&action)
             || !["codex", "claude-code"].contains(&client)
             || trust.is_some_and(|t| !["read-only", "full"].contains(&t))
@@ -1262,9 +1258,7 @@ impl Kit {
         }
         plan_of(&ran.out).ok_or_else(|| failed(&"it did not say what to start"))
     }
-}
 
-impl Kit {
     /// `shoal run team:<space>/<group>#<message> --print`: what the command would start on a message of a team group
     /// handed to an agent (the person's own words leading what it is told), and the folder it made for it. Nothing
     /// is started: the app starts it in a terminal of its own.
@@ -1373,6 +1367,7 @@ esac
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn a_command_older_than_the_apps_own_finds_the_clients_the_app_finds() {
@@ -1438,7 +1433,6 @@ mod tests {
             "only the clients known to come in an app"
         );
     }
-    use super::*;
 
     #[test]
     fn the_code_a_login_prints_is_read_from_its_line() {

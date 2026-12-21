@@ -175,7 +175,8 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `team_view_go` | `lib/api/team.ts` | `{ to }`: a path on the site, or `back`, `forward`, `reload` | `void` |
 | `team_view_hide` | `lib/api/team.ts` | — | `void` |
 | `team_view_reveal` | `lib/api/team.ts` | — | `void`: the last download in Finder |
-| `team_view_show` | `lib/api/team.ts` | `{ bounds, path: string \| null }` | `void`: the site's pages, made the first time with the person's session; `path` to go to |
+| `team_view_look` | `lib/api/team.ts` | `{ look: { lang, theme } }` | `void`: the pages take the app's language and theme, and show again |
+| `team_view_show` | `lib/api/team.ts` | `{ bounds, look: { lang, theme }, path: string \| null }` | `void`: the site's pages, made the first time with the person's session (a new one reaches pages already open); `path` to go to |
 | `team_view_url` | `lib/api/team.ts` | — | `string \| null`: the page the view shows |
 | `update_model_pricing_batch` | `lib/api/usage.ts` | `{ entries }` | `number` |
 | `update_provider` | `lib/api/providers.ts` | `{ provider, app: appId }` | `boolean` |
@@ -195,7 +196,7 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal-said` | `shoal/story.ts` | the line an agent left (`SaidLine`); the page then reads what was said again |
 | `shoal-terminals-changed` | `shoal/terminal.ts` | none: the page then calls `shoal_terminals` |
 | `shoal-terminal-waiting` | `shoal/terminal.ts` | the waiting terminal's id (`string`) |
-| `team-view` | `team/TeamPage.tsx` | `ViewHeard`: `{ kind: "page", url, loading }`, `{ kind: "signed_out" }` (the site's sign-in page came up) or `{ kind: "download", name, path, done, ok }` |
+| `team-view` | `team/TeamPage.tsx` | `ViewHeard`: `{ kind: "page", url, loading }`, `{ kind: "signed_out" }` (the site's sign-in page came up: the tab asks whether the session ended), `{ kind: "download", name, path, done, ok }` or `{ kind: "file", name, error }` (a team file opened on this computer) |
 | `tray-navigate` | `hooks/useTrayNavigation.ts` | none: the page then calls `take_tray_navigation` |
 | `tray-panel-show`, `tray-panel-changed` | `tray-panel/TrayPanel.tsx` | none: the panel then calls `tray_panel_placement` / `tray_panel_state` |
 | `usage-cache-updated` | `hooks/useUsageCacheBridge.ts` | `{ kind: "subscription", appType, data: SubscriptionQuota }` or `{ kind: "script", appType, providerId, data: UsageResult }` |

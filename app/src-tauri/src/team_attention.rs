@@ -128,7 +128,7 @@ fn notify(app: &AppHandle, came: &[Item]) {
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
     let on = shoal::shoal_team_prefs().notify;
-    log::info!("team: {} new for the person (window in front: {in_front}, notifications on: {on})", came.len());
+    log::debug!("team: {} new for the person (window in front: {in_front}, notifications on: {on})", came.len());
     if in_front || !on {
         return;
     }

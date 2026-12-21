@@ -25,13 +25,10 @@ export type SignInAnswer =
   | { state: "declined" }
   | { state: "lapsed" };
 
-/** The person, their team spaces and each space's agents, as `GET /api/desktop/me` says */
+/** The person, their team spaces and each space's agents, as `GET /api/desktop/me` says (what the tab reads of it) */
 export interface Me {
   login: string;
-  avatar_url: string;
-  html_url: string;
-  spaces: { login: string; description: string; role: string; avatar_url: string; agents: string[] }[];
-  invitations: { login: string; description: string; role: string }[];
+  spaces: { login: string; agents: string[] }[];
 }
 
 /** What `shoal standby SPACE status --json` says of a listener on this computer */
@@ -94,7 +91,6 @@ export interface RoomMessage {
   by: string;
   text: string;
   group: string;
-  project: string | null;
 }
 
 /** A message handed to one of the person's agents from its room on the site (`shoal://v1/team`, `shoal_link::room::TeamLink`) */
@@ -108,7 +104,6 @@ export interface TeamLink {
   url: string;
 }
 
-/** What the app does for the person's team spaces on its own; both on until turned off */
 /** A message in the person's team spaces that is for them (`team_attention::Item`) */
 export interface AttentionItem {
   id: number;
@@ -120,6 +115,7 @@ export interface AttentionItem {
   why: "mention" | "everyone" | "reply";
 }
 
+/** What the app does for the person's team spaces on its own; both on until turned off */
 export interface TeamPrefs {
   /** report the usage of this computer's sessions in team rooms */
   usage: boolean;

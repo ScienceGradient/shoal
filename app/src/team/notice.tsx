@@ -1,12 +1,12 @@
-import { X } from "lucide-react";
-import { useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
-
 /**
  * What the Team tab has to say about something the person did (a file opened or saved, a session shared, an error),
  * on a line under its header. The app's toasts are drawn at the window's foot, under the site's pages, where they
  * would not be seen. One at a time; it goes by itself, an error after longer.
  */
+import { X } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { useTranslation } from "react-i18next";
+
 type Said = { text: string; bad: boolean; n: number };
 
 let said: Said | null = null;
@@ -22,7 +22,7 @@ export function tell(text: string, bad = false) {
   changed();
 }
 
-export function clearTold() {
+function clearTold() {
   clearTimeout(timer);
   said = null;
   changed();

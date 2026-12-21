@@ -25,8 +25,6 @@ pub struct Message {
     pub text: String,
     /// the room's name
     pub group: String,
-    /// the room's project, where it has one
-    pub project: Option<String>,
 }
 
 /// A message handed to one of the person's agents from its room on the site: `shoal://v1/team?site=<origin>
@@ -44,9 +42,12 @@ pub struct TeamLink {
     pub say: Option<String>,
 }
 
-/// A space's name as the site makes them: letters, digits and `-`.
+/// A space's name as the site makes them: up to 39 letters, digits and `-`, not starting with `-`.
 pub fn valid_space(space: &str) -> bool {
-    !space.is_empty() && space.len() <= 100 && space.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    !space.is_empty()
+        && space.len() <= 39
+        && !space.starts_with('-')
+        && space.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// `None` for a link that is not a team link, else the message handed over or what is wrong with the link.
@@ -131,7 +132,7 @@ pub async fn map(client: &Client, store: &Store, space: &str, group: u64, sessio
     asked.map(|_| ()).map_err(|e| ended(client, store, e))
 }
 
-/// One message of the room, with the room's name and project.
+/// One message of the room, with the room's name.
 pub async fn message(client: &Client, store: &Store, space: &str, group: u64, id: u64) -> Result<Message, String> {
     let me = as_person(client, store)?;
     let fail = |e| ended(client, store, e);
@@ -156,7 +157,6 @@ pub async fn message(client: &Client, store: &Store, space: &str, group: u64, id
         by: text(m, "by").unwrap_or_default(),
         text: text(m, "text").unwrap_or_default(),
         group: text(g, "name").unwrap_or_default(),
-        project: text(g, "project").filter(|p| !p.is_empty()),
     })
 }
 
@@ -254,7 +254,7 @@ mod tests {
         let client = site.client(Some("agent-token"));
         let (_dir, store) = store_with(client.site());
         let m = message(&client, &store, "lab", 4, 17).await.unwrap();
-        assert_eq!(m, Message { id: 17, by: "ada".into(), text: "Profile the importer".into(), group: "Ops".into(), project: Some("work".into()) });
+        assert_eq!(m, Message { id: 17, by: "ada".into(), text: "Profile the importer".into(), group: "Ops".into() });
         assert_eq!(message(&client, &store, "lab", 4, 99).await.unwrap_err(), say("teamNoMessage", &[]));
         assert_eq!(message(&client, &store, "lab", 5, 17).await.unwrap_err(), say("teamNoRoom", &[]));
         assert_eq!(sessions(&client, &store, "lab", 4).await.unwrap()["available"][0]["id"], 9);

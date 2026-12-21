@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -90,8 +90,6 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
     setSharing(all.find((s) => s.sessionId === id) ?? null);
   };
 
-  useEffect(() => setSharing(undefined), [space, group]);
-
   const mine = (room.data?.sessions ?? []).filter((s) => s.hash);
   const others = (room.data?.sessions ?? []).filter((s) => !s.hash);
   const free = (room.data?.available ?? []).filter((s) => here(s.hash));
@@ -167,7 +165,6 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
   );
 }
 
-/** What a session of this computer used, as its own logs count it: the numbers the app reports to the team */
 // The sessions' records are read into the usage records by a scan (the Usage page runs it too): one at a time, shared
 // by every session line that asks while it runs.
 let scanning: Promise<unknown> | null = null;
@@ -179,6 +176,7 @@ const scanned = () =>
       scanning = null;
     }));
 
+/** What a session of this computer used, as its own logs count it: the numbers the app reports to the team */
 function Used({ app, id }: { app: string; id: string }) {
   const { t, i18n } = useTranslation();
   const { moneyCompact } = useMoneyFormat();

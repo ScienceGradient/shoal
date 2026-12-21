@@ -51,7 +51,7 @@ export function useTeamHandRequests(handler: () => void) {
 const MAPS_KEY = "shoal.team.maps";
 const GIVE_UP = 30 * 60_000;
 
-export interface ToMap {
+interface ToMap {
   terminal: string;
   space: string;
   group: number;
