@@ -12,8 +12,7 @@
 //!   site counts it in that space's "Team and usage"; nobody sees the session itself.
 //!
 //! A session on no task and in no room is not reported here, and no report carries a conversation, a key or a local
-//! path. The last
-//! 20 reports are kept in memory and can be seen under Settings · Accounts.
+//! path. The last 20 reports are kept in memory and can be seen under Settings · Accounts.
 
 use crate::link::{self, Link, LinkedAgent};
 use crate::site::Client;
@@ -157,10 +156,7 @@ fn sid(id: &str) -> String {
 /// The site's name for a session in a room: the SHA-256 of its id, in hex, as the listener's report is kept.
 pub fn session_hash(id: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(id.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(id.as_bytes()))
 }
 
 /// For each agent (its login), the team spaces it is in, as the person's own `GET /api/desktop/me` says them.
@@ -301,9 +297,9 @@ async fn report_one(
     result.is_ok()
 }
 
-/// One round of reports: for each agent with a key, the cost of its sessions on tasks that have ended. `sessions`
-/// are every client's on this computer; `usage` says what one used, none for a session the usage records do not
-/// have. What was reported is remembered in the app's data folder, so that only a change is reported again.
+/// One round of reports: for each agent with a key, the cost of its sessions on tasks that have ended, and of its
+/// sessions in the rooms of its team spaces (`team`, by agent), also while they work. `sessions` are every client's on
+/// this computer; `usage` says what one used, none for a session the usage records do not have. What was reported is remembered in the app's data folder, so that only a change is reported again.
 pub async fn report_once(
     http: &reqwest::Client,
     home: &Path,

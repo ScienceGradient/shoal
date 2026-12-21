@@ -87,13 +87,19 @@ fn page(site: &Url, path: &str) -> Result<Url, String> {
     site.join(path).map_err(|e| e.to_string())
 }
 
-/// The session as the site's own cookie: what its sign-in would have set in a browser
-fn cookie(site: &Url, session: &str) -> Cookie<'static> {
-    let mut c = Cookie::new(COOKIE, session.to_string());
+/// A cookie of the site's, for all its pages
+fn site_cookie(site: &Url, name: &'static str, value: &str) -> Cookie<'static> {
+    let mut c = Cookie::new(name, value.to_string());
     c.set_domain(site.host_str().unwrap_or_default().to_string());
     c.set_path("/");
-    c.set_http_only(true);
     c.set_same_site(tauri::webview::cookie::SameSite::Lax);
+    c
+}
+
+/// The session as the site's own cookie: what its sign-in would have set in a browser
+fn cookie(site: &Url, session: &str) -> Cookie<'static> {
+    let mut c = site_cookie(site, COOKIE, session);
+    c.set_http_only(true);
     c.set_secure(site.scheme() == "https");
     c
 }
@@ -109,10 +115,7 @@ pub struct Look {
 /// speaks Chinese or English, and a theme that follows the system is no `theme` cookie (the second is then to go).
 fn look_cookies(site: &Url, look: &Look) -> (Cookie<'static>, Cookie<'static>, bool) {
     let make = |name: &'static str, value: &str| {
-        let mut c = Cookie::new(name, value.to_string());
-        c.set_domain(site.host_str().unwrap_or_default().to_string());
-        c.set_path("/");
-        c.set_same_site(tauri::webview::cookie::SameSite::Lax);
+        let mut c = site_cookie(site, name, value);
         c.set_max_age(tauri::webview::cookie::time::Duration::days(365));
         c
     };
@@ -125,11 +128,7 @@ fn look_cookies(site: &Url, look: &Look) -> (Cookie<'static>, Cookie<'static>, b
 /// app does, such as handing a message to one of the person's agents here. It says where the page is shown, nothing
 /// more, and goes with the site's own cookies alone.
 fn workbench_cookie(site: &Url) -> Cookie<'static> {
-    let mut c = Cookie::new("workbench", "1");
-    c.set_domain(site.host_str().unwrap_or_default().to_string());
-    c.set_path("/");
-    c.set_same_site(tauri::webview::cookie::SameSite::Lax);
-    c
+    site_cookie(site, "workbench", "1")
 }
 
 fn set_look(view: &tauri::Webview, site: &Url, look: &Look) -> Result<(), String> {
@@ -210,19 +209,16 @@ static MADE: AtomicU32 = AtomicU32::new(0);
 /// down, the network gone) is better seen, with the header's reload, than an endless wait.
 const FIRST_PAGE: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The first page has loaded, or the wait for it is over: the pages show if the tab still wants them, and the tab
-/// hears so (its shore stops saying it is opening).
-fn first_page_done(app: &AppHandle) {
+/// The first page has loaded, or the wait for it is over: the pages show if the tab still wants them. False when they
+/// had already.
+fn first_page_done(app: &AppHandle) -> bool {
     if READY.swap(true, Ordering::SeqCst) {
-        return;
+        return false;
     }
-    let Some(view) = app.get_webview(LABEL) else { return };
-    if WANTED.load(Ordering::SeqCst) {
+    if let Some(view) = app.get_webview(LABEL).filter(|_| WANTED.load(Ordering::SeqCst)) {
         let _ = view.show();
     }
-    if let Ok(url) = view.url() {
-        tell(app, Heard::Page { url: url.to_string(), loading: false });
-    }
+    true
 }
 
 /// A team file the pages link to open here: read from the site, written to the app's folder, and opened in its
@@ -290,14 +286,9 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
                 return;
             }
             let loading = matches!(load.event(), PageLoadEvent::Started);
-            if !loading && !READY.load(Ordering::SeqCst) {
+            if !loading {
                 // shown before this page's own word goes out, so the tab hears of a page that is there
-                READY.store(true, Ordering::SeqCst);
-                if WANTED.load(Ordering::SeqCst) {
-                    if let Some(view) = load_app.get_webview(LABEL) {
-                        let _ = view.show();
-                    }
-                }
+                first_page_done(&load_app);
             }
             if !loading && signs_in(url, &load_site) {
                 tell(&load_app, Heard::SignedOut);
@@ -359,8 +350,6 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
                     let to = downloads.going.lock().unwrap().remove(url.as_str()).or(path).unwrap_or_default();
                     if success {
                         *downloads.last.lock().unwrap() = Some(to.clone());
-                    }
-                    if success {
                         shoal_link::team_files::quarantine(&to);
                     }
                     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -379,8 +368,12 @@ fn build(app: &AppHandle, site: Url, session: String, at: Url, bounds: Bounds, l
     let wait_app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_PAGE).await;
-        if MADE.load(Ordering::SeqCst) == made {
-            first_page_done(&wait_app);
+        // and the tab hears so: its shore stops saying the space is opening
+        let url = wait_app.get_webview(LABEL).and_then(|v| v.url().ok());
+        if MADE.load(Ordering::SeqCst) == made && first_page_done(&wait_app) {
+            if let Some(url) = url {
+                tell(&wait_app, Heard::Page { url: url.to_string(), loading: false });
+            }
         }
     });
     view.set_cookie(cookie(&site, &session)).map_err(|e| e.to_string())?;

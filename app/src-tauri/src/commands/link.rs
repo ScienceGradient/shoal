@@ -34,10 +34,10 @@ pub fn setup(app: &AppHandle) {
     tauri::async_runtime::spawn(shoal::report_run(sessions, usage_of(app.clone())));
 }
 
-/// The rule for task links (`shoal://v1/send?…`, `shoal://v1/run?…`, and a team group's message, `shoal://v1/team?…`,
-/// which is `{"kind": "team", "site", "space", "group", "message", "client", "say", "url"}`): what is handed over, for the confirmation
-/// sheet, `{"kind": "send", "site", "repository", "number", "client", "url", "hand", "say"}`, or what is wrong with
-/// the link, in the page's words. `hand` is which of the three it is (`take`, `review`, `propose`; a propose has no
+/// The rule for task links (`shoal://v1/send?…`, `shoal://v1/run?…`): what is handed over, for the confirmation sheet,
+/// `{"kind": "send", "site", "repository", "number", "client", "url", "hand", "say"}`, or what is wrong with the link,
+/// in the page's words. A team room's message (`shoal://v1/team?…`) is handed over as
+/// `{"kind": "team", "site", "space", "group", "message", "client", "say", "url"}`. `hand` is which of the three it is (`take`, `review`, `propose`; a propose has no
 /// `number`) and `say` the person's own words from the box beside it on the site. Its parts are checked as the
 /// `shoal` command checks them (`send_link`), from the link alone, since it is answered on the thread the link came
 /// on. Whether it is this computer's site the page says, as before; the command's own answer for it (who would take

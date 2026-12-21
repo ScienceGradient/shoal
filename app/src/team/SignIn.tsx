@@ -42,7 +42,7 @@ export function SignIn({ site }: { site: string }) {
                 {t("team.signIn.openAgain")}
               </Button>
               <Button variant="quiet" size="compact" onClick={cancel}>
-                {t("common.cancel", { defaultValue: "Cancel" })}
+                {t("common.cancel")}
               </Button>
             </div>
             <p className="mt-3 text-[12px] text-fg-3" role="status">

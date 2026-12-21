@@ -57,11 +57,8 @@ pub struct FileLink {
 
 /// `None` for a link of another kind, else the file it names or what is wrong with it.
 pub fn file_link(url: &str) -> Option<Result<FileLink, String>> {
-    let url = url::Url::parse(url).ok()?;
-    if url.scheme() != "shoal" || url.host_str() != Some("v1") || url.path() != "/team-file" {
-        return None;
-    }
-    let param = |k: &str| url.query_pairs().find(|(key, _)| key == k).map(|(_, v)| v.into_owned());
+    let url = crate::link::app_link(url, "/team-file")?;
+    let param = |k: &str| crate::link::param(&url, k);
     let space = param("space").filter(|s| crate::room::valid_space(s));
     let name = param("name").filter(|n| relative(n).is_some());
     Some(match (param("site"), space, name) {
@@ -150,10 +147,7 @@ impl Files {
 
     /// The copy's place: by site (with its port), space and the file's own path
     fn place(&self, site: &str, space: &str, name: &str) -> Result<PathBuf, String> {
-        let host: String = crate::link::site_authority(site)
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
-            .collect();
+        let host = crate::link::site_folder(site);
         if host.is_empty() {
             return Err("No site.".into());
         }

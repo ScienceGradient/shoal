@@ -120,7 +120,7 @@ export function HandSheet({ link, agents, onClose }: { link: TeamLink; agents: s
           )}
           <div className="flex justify-end gap-2">
             <Button variant="neutral" onClick={onClose} disabled={start.isPending}>
-              {t("team.hand.cancel")}
+              {t("common.cancel")}
             </Button>
             <Button onClick={() => start.mutate()} disabled={!login || !message.data || start.isPending}>
               {start.isPending ? t("team.hand.starting") : t("team.hand.start")}

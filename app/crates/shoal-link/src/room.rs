@@ -52,11 +52,8 @@ pub fn valid_space(space: &str) -> bool {
 
 /// `None` for a link that is not a team link, else the message handed over or what is wrong with the link.
 pub fn team_link(url: &str) -> Option<Result<TeamLink, String>> {
-    let url = url::Url::parse(url).ok()?;
-    if url.scheme() != "shoal" || url.host_str() != Some("v1") || url.path() != "/team" {
-        return None;
-    }
-    let param = |k: &str| url.query_pairs().find(|(key, _)| key == k).map(|(_, v)| v.into_owned());
+    let url = crate::link::app_link(url, "/team")?;
+    let param = |k: &str| crate::link::param(&url, k);
     let id = |k: &str| param(k).and_then(|n| n.parse::<u64>().ok()).filter(|n| *n > 0);
     let client = param("client");
     if let Some(unknown) = client.as_deref().filter(|c| crate::link::client(c).is_none()) {
@@ -84,7 +81,7 @@ pub(crate) fn as_person(client: &Client, store: &Store) -> Result<Client, String
 }
 
 pub(crate) fn ended(client: &Client, store: &Store, e: SiteError) -> String {
-    if person::ended(&e) {
+    if e.is_unauthorized() {
         store.forget(client.site());
         return say("teamSignedOut", &[]);
     }
@@ -145,7 +142,7 @@ pub async fn message(client: &Client, store: &Store, space: &str, group: u64, id
     let feed = me
         .get_json(&format!("{}/messages", room(space, group)), &[("before", &before)])
         .await
-        .map_err(|e| ended(client, store, e))?;
+        .map_err(fail)?;
     let m = feed
         .get("messages")
         .and_then(Value::as_array)

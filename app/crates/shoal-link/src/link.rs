@@ -82,6 +82,24 @@ pub fn site_authority(site: &str) -> String {
     rest.split('/').next().unwrap_or(rest).to_string()
 }
 
+/// A `shoal://v1<path>` link the site's pages hand the app; `None` for any other address.
+pub fn app_link(url: &str, path: &str) -> Option<url::Url> {
+    url::Url::parse(url).ok().filter(|u| u.scheme() == "shoal" && u.host_str() == Some("v1") && u.path() == path)
+}
+
+/// A link's query parameter
+pub fn param(url: &url::Url, key: &str) -> Option<String> {
+    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+}
+
+/// The site's host and port as a folder or file name: what is not a letter, digit, `.` or `-` an underscore.
+pub fn site_folder(site: &str) -> String {
+    site_authority(site)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect()
+}
+
 /// The site's host, without its port; none for what is no site.
 pub fn site_host(site: &str) -> Option<String> {
     url::Url::parse(site)

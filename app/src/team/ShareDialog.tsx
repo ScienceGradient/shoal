@@ -26,7 +26,7 @@ const LINE_MAX = 8000;
 const NOTE_MAX = 1000;
 const LAST = [1, 3, 5] as const;
 
-/** The session's turns as Markdown: the last `last` of them for the line, all of them for the file */
+/** The line for the room, or the record's file (`file`): the note, the session's title and its turns, cut to fit a line */
 export function shareText(note: string, title: string, excerpt: string, file: boolean): string {
   const head = note.trim() ? `${note.trim()}\n\n` : "";
   const what = `**${title}**`;
@@ -215,7 +215,7 @@ export function ShareDialog({
             <p className="text-[12px] text-fg-3">{t("team.share.as")}</p>
             <div className="flex gap-2">
               <Button variant="neutral" onClick={onClose} disabled={share.isPending}>
-                {t("team.hand.cancel")}
+                {t("common.cancel")}
               </Button>
               <Button onClick={() => share.mutate()} disabled={!made?.total || share.isPending}>
                 {share.isPending ? t("team.share.sharing") : t("team.share.share")}

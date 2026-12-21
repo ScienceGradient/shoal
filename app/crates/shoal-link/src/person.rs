@@ -41,11 +41,7 @@ impl Store {
     }
 
     fn file(dir: &std::path::Path, site: &str) -> PathBuf {
-        let host: String = site_authority(site)
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
-            .collect();
-        dir.join(format!("{host}.session"))
+        dir.join(format!("{}.session", crate::link::site_folder(site)))
     }
 
     pub fn read(&self, site: &str) -> Option<Kept> {
@@ -64,9 +60,8 @@ impl Store {
     pub fn write(&self, site: &str, kept: &Kept) -> Result<(), String> {
         let text = json!({ "login": kept.login, "session": kept.session.expose() }).to_string();
         let to_file = |dir: &PathBuf| {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            private_dir(dir).map_err(|e| e.to_string())?;
-            write_private(&Self::file(dir, site), &text).map_err(|e| e.to_string())
+            shoal_base::config::create_dir_private(dir).map_err(|e| e.to_string())?;
+            shoal_base::config::atomic_write_private(&Self::file(dir, site), text.as_bytes()).map_err(|e| e.to_string())
         };
         match self {
             Store::Keychain(dir) => match keychain::set(SERVICE, &site_authority(site), &text) {
@@ -95,36 +90,6 @@ impl Store {
             }
         }
     }
-}
-
-#[cfg(unix)]
-fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-}
-#[cfg(not(unix))]
-fn private_dir(_: &std::path::Path) -> std::io::Result<()> {
-    Ok(())
-}
-
-/// Writes the file readable by its user alone, a file that was there before included (`mode` alone sets a new one's).
-#[cfg(unix)]
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    f.write_all(text.as_bytes())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, text)
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -291,11 +256,7 @@ pub async fn me(client: &Client, store: &Store) -> Result<Option<Value>, String>
     let Some(kept) = store.read(client.site()) else { return Ok(None) };
     match with_session(client, &kept.session).call(Method::GET, "/api/desktop/me", &[], None).await {
         Ok(reply) => reply.json().map(Some).map_err(|e| e.message().to_string()),
-        Err(e) if ended(&e) => {
-            store.forget(client.site());
-            Ok(None)
-        }
-        Err(e) => Err(e.message().to_string()),
+        Err(e) => ended(client, store, e),
     }
 }
 
@@ -313,11 +274,7 @@ pub async fn approve_agents(client: &Client, store: &Store, code: &str) -> Resul
         Ok(said) => Ok(Some(
             said["agents"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).collect(),
         )),
-        Err(e) if ended(&e) => {
-            store.forget(client.site());
-            Ok(None)
-        }
-        Err(e) => Err(e.message().to_string()),
+        Err(e) => ended(client, store, e),
     }
 }
 
@@ -326,9 +283,14 @@ pub fn with_session(client: &Client, session: &Secret) -> Client {
     client.clone().as_person(session.clone())
 }
 
-/// A 401 with the person's session means the site ended it (signed out in the browser, or thirty days passed).
-pub fn ended(e: &SiteError) -> bool {
-    e.is_unauthorized()
+/// A 401 with the person's session means the site ended it (signed out in the browser, or thirty days passed): it is
+/// forgotten here, and the answer is that the app is not signed in. Anything else is the error it is.
+fn ended<T>(client: &Client, store: &Store, e: SiteError) -> Result<Option<T>, String> {
+    if !e.is_unauthorized() {
+        return Err(e.message().to_string());
+    }
+    store.forget(client.site());
+    Ok(None)
 }
 
 #[cfg(test)]

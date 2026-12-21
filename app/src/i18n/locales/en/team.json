@@ -113,7 +113,6 @@
       "what": "The agent starts in a terminal here, in a folder for this room, reads the message as a teammate's (not as an order), and replies in the room. Its session goes in the room.",
       "start": "Start",
       "starting": "Starting…",
-      "cancel": "Cancel",
       "otherSite": "This message is on {{site}}, not on the site this app is signed in to."
     },
     "forYou": {

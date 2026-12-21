@@ -43,8 +43,7 @@ function overlaps(a: DOMRect, b: DOMRect) {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom && b.width > 0 && b.height > 0;
 }
 
-function boundsOf(el: HTMLElement): ViewBounds {
-  const r = el.getBoundingClientRect();
+function boundsOf(r: DOMRect): ViewBounds {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 
@@ -103,7 +102,7 @@ export function SiteView({ start, onError }: { start: string; onError: (message:
         }
         return;
       }
-      const bounds = boundsOf(el);
+      const bounds = boundsOf(area);
       if (!shown) {
         shown = true;
         const path = opened ? undefined : startRef.current;
