@@ -172,12 +172,12 @@ describe("the Team tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Listen" }));
     await waitFor(() => expect(team.sent("shoal_standby")).toContainEqual({ space: "lab", action: "on", client: "claude-code", trust: "read-only" }));
     fireEvent.click(screen.getByRole("switch", { name: /Type the team's prompts/ }));
-    await waitFor(() => expect(team.delivery).toBe(true));
+    await waitFor(() => expect(team.prefs.delivery).toBe(true));
     // what the app does for the team on its own: on until the person turns it off
     const usage = screen.getByRole("switch", { name: /Report what this computer's sessions in rooms used/ });
     expect(usage.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(usage);
-    await waitFor(() => expect(team.sent("shoal_set_team_prefs")).toEqual([{ prefs: { usage: false, notify: true } }]));
+    await waitFor(() => expect(team.sent("shoal_set_team_prefs").at(-1)).toEqual({ prefs: { usage: false, notify: true, delivery: true } }));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(2));
   });
@@ -308,8 +308,8 @@ describe("the room beside its page", () => {
     const team = fakeTeam();
     const hash = await sessionHash("sess-a");
     team.room.sessions = [
-      { id: 7, agent: "ada-claude", agent_id: 1, client: "claude-code", model: null, label: "Importer speed", branch: null, state: "working", last_active_at: 1, online: true, owner: "ada", hash },
-      { id: 8, agent: "bo-codex", agent_id: 2, client: "codex", model: null, label: "Docs", branch: null, state: "idle", last_active_at: 1, online: true, owner: "bo" },
+      { id: 7, agent: "ada-claude", label: "Importer speed", state: "working", online: true, owner: "ada", hash },
+      { id: 8, agent: "bo-codex", label: "Docs", state: "idle", online: true, owner: "bo" },
     ];
     team.terminals = [{ id: "t1", app: "claude", title: "ada-claude", startedAt: 1, session: "sess-a", activity: "waiting", asking: ask }];
     team.used["sess-a"] = { input: 1200, output: 300, cacheRead: 48_500, cost: "0.42" };
@@ -342,9 +342,9 @@ describe("the room beside its page", () => {
 
   it("puts a session of this computer in the room, and takes it out", async () => {
     const team = fakeTeam();
-    team.room.available = [{ id: 9, agent: "ada-claude", client: "claude-code", model: null, label: "Profiling", state: "idle", last_active_at: 1, hash: await sessionHash("sess-b") }];
+    team.room.available = [{ id: 9, agent: "ada-claude", label: "Profiling", hash: await sessionHash("sess-b") }];
     // one of the person's sessions on another computer: nothing to put in from here
-    team.room.available.push({ id: 10, agent: "ada-claude", client: "claude-code", model: null, label: "Elsewhere", state: "idle", last_active_at: 1, hash: "ff" });
+    team.room.available.push({ id: 10, agent: "ada-claude", label: "Elsewhere", hash: "ff" });
     team.terminals = [{ id: "t2", app: "claude", title: "ada-claude", startedAt: 1, session: "sess-b" }];
     page();
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
@@ -424,7 +424,7 @@ describe("a message handed to an agent", () => {
 describe("the room the pages show", () => {
   it("follows the pages to another room they open in place", async () => {
     const team = fakeTeam();
-    team.room.sessions = [{ id: 7, agent: "ada-claude", agent_id: 1, client: "claude-code", model: null, label: "Importer speed", branch: null, state: "idle", last_active_at: 1, online: true, owner: "ada", hash: "aa" }];
+    team.room.sessions = [{ id: 7, agent: "ada-claude", label: "Importer speed", state: "idle", online: true, owner: "ada", hash: "aa" }];
     page();
     await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
     expect(screen.queryByText("Importer speed")).toBeNull();
@@ -443,7 +443,7 @@ describe("a session started on a message", () => {
     expect(await mapKnown()).toEqual([]);
     team.terminals[0].session = "sess-h";
     expect(await mapKnown()).toEqual([]);
-    team.room.available = [{ id: 11, agent: "ada-claude", client: "claude-code", model: null, label: "", state: "idle", last_active_at: 1, hash: await sessionHash("sess-h") }];
+    team.room.available = [{ id: 11, agent: "ada-claude", label: "", hash: await sessionHash("sess-h") }];
     expect(await mapKnown()).toEqual(["t-hand"]);
     expect(team.sent("shoal_room_map")).toEqual([{ space: "lab", group: 4, session: 11, on: true }]);
     expect(JSON.parse(localStorage.getItem("shoal.team.maps") ?? "[]")).toEqual([]);

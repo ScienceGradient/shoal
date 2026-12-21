@@ -2,36 +2,15 @@
 //!
 //! `shoal standby` delivers a room's mentions into the session mapped to the room, one at a time. A session that runs
 //! in one of the app's terminals cannot be pasted into through tmux or resumed beside itself, so the app says which
-//! sessions its terminals run (`~/.shoal/run/app/terminals.json`, again every few seconds) and takes the prompts the
+//! sessions its terminals run (`~/.shoal/run/app/terminals.json`, again every second) and takes the prompts the
 //! listener leaves for them (`run/app/prompts/<id>.json`): it types each into its terminal and answers beside it
 //! (`<id>.ack.json`). The listener takes a prompt back when no answer comes. Only while the person lets the app take
-//! them: off by default, as nothing is started from the app on its own.
+//! them (`team_prefs::delivery`).
 
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Whether the person lets the app type the team's prompts into its terminals, kept in the app's data folder
-pub fn is_on(data: &Path) -> bool {
-    fs::read_to_string(data.join(SWITCH))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Switch>(&s).ok())
-        .is_some_and(|s| s.on)
-}
-
-pub fn set_on(data: &Path, on: bool) -> Result<(), String> {
-    fs::create_dir_all(data).map_err(|e| e.to_string())?;
-    let text = serde_json::to_string(&Switch { on }).map_err(|e| e.to_string())?;
-    write_atomic(&data.join(SWITCH), &text)
-}
-
-const SWITCH: &str = "team-delivery.json";
-
-#[derive(Serialize, Deserialize)]
-struct Switch {
-    on: bool,
-}
 
 /// One session in one of the app's terminals: the client's own session id, the terminal and the client
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -127,29 +106,12 @@ fn now_ms() -> i64 {
 }
 
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+    shoal_base::config::atomic_write_private(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_switch_is_off_until_the_person_turns_it_on() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!is_on(dir.path()));
-        set_on(dir.path(), true).unwrap();
-        assert!(is_on(dir.path()));
-        set_on(dir.path(), false).unwrap();
-        assert!(!is_on(dir.path()));
-    }
 
     #[test]
     fn the_app_says_its_sessions_and_answers_the_prompts_left_for_them() {

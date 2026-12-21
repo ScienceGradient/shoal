@@ -1,6 +1,7 @@
 //! The person's switches for what the app does for their team spaces on its own, kept in the app's data folder:
-//! telling the site what this computer's sessions in team rooms used, and a notification when a teammate mentions
-//! them or answers them. Both are on until the person turns them off.
+//! telling the site what this computer's sessions in team rooms used and a notification when a teammate mentions
+//! them or answers them (both on until the person turns them off), and typing a room's prompts into the sessions
+//! the app's terminals run (off until the person turns it on, as nothing is started from the app on its own).
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -14,11 +15,13 @@ pub struct TeamPrefs {
     pub usage: bool,
     /// a system notification for a message that mentions or answers the person (`attention`)
     pub notify: bool,
+    /// type a room's prompts into the sessions the app's terminals run (`deliver`)
+    pub delivery: bool,
 }
 
 impl Default for TeamPrefs {
     fn default() -> Self {
-        TeamPrefs { usage: true, notify: true }
+        TeamPrefs { usage: true, notify: true, delivery: false }
     }
 }
 
@@ -41,12 +44,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_are_on_until_turned_off_and_a_switch_missing_from_the_file_is_on() {
+    fn a_switch_missing_from_the_file_takes_its_default() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read(dir.path()), TeamPrefs { usage: true, notify: true });
-        write(dir.path(), TeamPrefs { usage: false, notify: true }).unwrap();
-        assert_eq!(read(dir.path()), TeamPrefs { usage: false, notify: true });
+        assert_eq!(read(dir.path()), TeamPrefs { usage: true, notify: true, delivery: false });
+        write(dir.path(), TeamPrefs { usage: false, notify: true, delivery: true }).unwrap();
+        assert_eq!(read(dir.path()), TeamPrefs { usage: false, notify: true, delivery: true });
         std::fs::write(dir.path().join(FILE), r#"{"notify":false}"#).unwrap();
-        assert_eq!(read(dir.path()), TeamPrefs { usage: true, notify: false });
+        assert_eq!(read(dir.path()), TeamPrefs { usage: true, notify: false, delivery: false });
     }
 }

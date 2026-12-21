@@ -45,16 +45,6 @@ pub async fn shoal_standby(space: String, action: String, client: String, trust:
 }
 
 #[tauri::command]
-pub fn shoal_team_delivery() -> bool {
-    shoal::shoal_team_delivery()
-}
-
-#[tauri::command]
-pub fn shoal_set_team_delivery(on: bool) -> Result<bool, String> {
-    shoal::shoal_set_team_delivery(on)
-}
-
-#[tauri::command]
 pub fn shoal_team_prefs() -> shoal_link::team_prefs::TeamPrefs {
     shoal::shoal_team_prefs()
 }
@@ -148,7 +138,7 @@ pub fn setup(app: &tauri::AppHandle) {
         let mut was_on = false;
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            if !deliver::is_on(&data) {
+            if !shoal_link::team_prefs::read(&data).delivery {
                 if was_on {
                     handoff.withdraw();
                 }

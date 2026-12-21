@@ -3,7 +3,8 @@ import type { TerminalInfo } from "./shoal";
 
 /**
  * The person signed in through the app, and this computer's part in their team spaces. The spaces themselves are the
- * site's own pages (`teamView` below); the app asks the site only who the person is (`GET /api/desktop/me`).
+ * site's own pages (`teamView` below); the app reads from the site, as the person, only what its own parts show:
+ * who they are, a room's sessions and messages, what is for them, and the team files opened here.
  */
 
 /** Who the app is signed in as on this computer's site, as `shoal_link::person::Person` */
@@ -31,37 +32,26 @@ export interface Me {
   spaces: { login: string; agents: string[] }[];
 }
 
-/** What `shoal standby SPACE status --json` says of a listener on this computer */
+/** What the app reads of `shoal standby SPACE status --json` for a listener on this computer */
 export interface StandbyStatus {
-  name: string;
-  space: string;
-  online: boolean | null;
   running: boolean;
-  pid: number | null;
-  started_at: number | null;
-  client: string;
   trust: "read-only" | "full";
-  busy: boolean | null;
-  current: { type: string; id: number; since: number } | null;
-  prompt: { id: number; session: string; source: string; since: number } | null;
+  /** mentions waiting their turn */
   queued: number;
-  sessions: { uploaded: number; mapped: number };
-  last_error: { message: string; at: number } | null;
-  service: { installed: boolean; loaded: boolean; running: boolean; pid: number | null } | null;
-  here: boolean;
+  sessions: { mapped: number };
+  /** what it works on: a mention, an issue… */
+  current: { type: string } | null;
+  /** a prompt it runs in a session */
+  prompt: object | null;
+  last_error: { message: string } | null;
 }
 
 /** A local session put in a room, as the site lists it to the person (`GET …/groups/:g/sessions`) */
 export interface RoomSession {
   id: number;
   agent: string;
-  agent_id: number;
-  client: "codex" | "claude-code";
-  model: string | null;
   label: string;
-  branch: string | null;
   state: "idle" | "working" | "error";
-  last_active_at: number;
   online: boolean;
   owner: string | null;
   /** sha256 of the session's own id, on the person's own sessions alone: how the app finds it among its terminals */
@@ -72,11 +62,7 @@ export interface RoomSession {
 export interface FreeSession {
   id: number;
   agent: string;
-  client: string;
-  model: string | null;
   label: string;
-  state: string;
-  last_active_at: number;
   hash: string;
 }
 
@@ -115,12 +101,14 @@ export interface AttentionItem {
   why: "mention" | "everyone" | "reply";
 }
 
-/** What the app does for the person's team spaces on its own; both on until turned off */
+/** What the app does for the person's team spaces on its own */
 export interface TeamPrefs {
-  /** report the usage of this computer's sessions in team rooms */
+  /** report the usage of this computer's sessions in team rooms (on until turned off) */
   usage: boolean;
-  /** a system notification when a teammate mentions or answers the person */
+  /** a system notification when a teammate mentions or answers the person (on until turned off) */
   notify: boolean;
+  /** type a room's prompts into the sessions the app's terminals run (off until turned on) */
+  delivery: boolean;
 }
 
 export const teamApi = {
@@ -142,8 +130,6 @@ export const teamApi = {
   standby: (space: string, action: "status" | "on" | "off", client: string, trust?: "read-only" | "full") =>
     invoke<StandbyStatus | { text?: string }>("shoal_standby", { space, action, client, trust: trust ?? null }),
   /** Whether the app types the team's prompts into the sessions its terminals run */
-  delivery: () => invoke<boolean>("shoal_team_delivery"),
-  setDelivery: (on: boolean) => invoke<boolean>("shoal_set_team_delivery", { on }),
   prefs: () => invoke<TeamPrefs>("shoal_team_prefs"),
   setPrefs: (prefs: TeamPrefs) => invoke<TeamPrefs>("shoal_set_team_prefs", { prefs }),
   /** A room's sessions, and the person's own in no room yet */

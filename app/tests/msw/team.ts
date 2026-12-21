@@ -16,10 +16,9 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     login: start.login === undefined ? "ada" : start.login,
     spaces: start.spaces ?? ["lab"],
     agents: start.agents ?? ["ada-claude"],
-    delivery: false,
     /** what `team_view_show` answers: whether the pages have shown their first page */
     viewReady: false,
-    prefs: { usage: true, notify: true },
+    prefs: { usage: true, notify: true, delivery: false },
     /** The site ended the session the app keeps: asking who it is answers nobody, while the app still holds it */
     ended: false,
     /** Team files opened on this computer (`team_files::Shown`) */
@@ -39,7 +38,7 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     /** The room's sessions and the person's own in no room, as the site lists them */
     room: { sessions: [], available: [] } as RoomSessions,
     /** The messages of the rooms, by id */
-    messages: { 17: { id: 17, by: "bo", text: "Can someone profile the importer?", group: "Ops", project: null } } as Record<number, unknown>,
+    messages: { 17: { id: 17, by: "bo", text: "Can someone profile the importer?", group: "Ops" } } as Record<number, unknown>,
     /** The app's terminals, and this computer's sessions with what was said in each */
     terminals: [] as TerminalInfo[],
     sessions: [] as SessionMeta[],
@@ -89,8 +88,6 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     answer("team_view_close", () => {
       backend.viewUrl = null;
     }),
-    answer("shoal_team_delivery", () => backend.delivery),
-    answer("shoal_set_team_delivery", ({ on }) => (backend.delivery = on)),
     answer("shoal_team_files", () => backend.filesHere),
     http.post(`${TAURI}/shoal_team_file_save`, async ({ request }) => {
       const { id } = (await request.json().catch(() => ({}))) as { id: string };
@@ -164,21 +161,12 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
   return backend;
 }
 
-export const aStandby = (): StandbyStatus => ({
-  name: "ada-claude",
-  space: "lab",
-  online: false,
+const aStandby = (): StandbyStatus => ({
   running: false,
-  pid: null,
-  started_at: null,
-  client: "claude-code",
   trust: "read-only",
-  busy: null,
+  queued: 0,
+  sessions: { mapped: 0 },
   current: null,
   prompt: null,
-  queued: 0,
-  sessions: { uploaded: 0, mapped: 0 },
   last_error: null,
-  service: null,
-  here: true,
 });

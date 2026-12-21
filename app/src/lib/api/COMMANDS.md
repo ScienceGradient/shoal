@@ -124,11 +124,10 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal_person_me` | `lib/api/team.ts` | — | `Me \| null`: `{ login, spaces: [{ login, role, agents }], … }` from `GET /api/desktop/me`; null once the site ended the session |
 | `shoal_person_sign_out` | `lib/api/team.ts` | — | — (the site ends the session; it is forgotten here) |
 | `shoal_room_map` | `lib/api/team.ts` | `{ space, group, session, on }` | — |
-| `shoal_room_message` | `lib/api/team.ts` | `{ space, group, message }` | `RoomMessage`: `{ id, by, text, group, project }` |
+| `shoal_room_message` | `lib/api/team.ts` | `{ space, group, message }` | `RoomMessage`: `{ id, by, text, group }` |
 | `shoal_room_sessions` | `lib/api/team.ts` | `{ space, group }` | `RoomSessions`: `{ sessions, available }`, the person's own with `hash` |
 | `shoal_room_share` | `lib/api/team.ts` | `{ space, group, text, record: [name, markdown] \| null }` | `number`: the new message's id |
-| `shoal_set_team_delivery` | `lib/api/team.ts` | `{ on }` | `boolean` |
-| `shoal_team_prefs` | `lib/api/team.ts` | — | `{ usage, notify }` |
+| `shoal_team_prefs` | `lib/api/team.ts` | — | `{ usage, notify, delivery }`: what the app does for the team on its own; `delivery`, typing a room's prompts into the sessions its terminals run, is off until the person turns it on |
 | `shoal_set_team_prefs` | `lib/api/team.ts` | `{ prefs }` | — |
 | `shoal_team_attention` | `lib/api/team.ts` | — | `AttentionItem[]` |
 | `shoal_team_attention_seen` | `lib/api/team.ts` | `{ space?, group? }` | — |
@@ -138,7 +137,6 @@ its TS types (`src/lib/api/*.ts`, `src/types*.ts`). `—` is no arguments.
 | `shoal_team_file_show` | `lib/api/team.ts` | `{ id }` | — |
 | `shoal_standby` | `lib/api/team.ts` | `{ space, action: "status" \| "on" \| "off", client: "codex" \| "claude-code", trust: "read-only" \| "full" \| null }` | `StandbyStatus` for `status`, the command's `data` otherwise |
 | `shoal_team_hand` | `lib/api/team.ts` | `{ login, space, group, message, say, cols, rows }` | `TerminalInfo`: the agent's client started on the message in a terminal of the app |
-| `shoal_team_delivery` | `lib/api/team.ts` | — | `boolean`: whether the app types the team's prompts into its terminals (off until the person turns it on) |
 | `shoal_spaces` | `lib/api/shoal.ts` | — | `ShoalSpace[]` |
 | `shoal_start_job` | `lib/api/shoal.ts` | `{ login, task, budgetMinutes: terms.budgetMinutes ?? null, sandbox: terms.sandbox ?? false, hand: terms.hand ?? "take", say: terms.say?.trim() \|\| null, }` | `{ id: string; brings?: string[] }` |
 | `shoal_task` | `lib/api/shoal.ts` | `{ repository, number, hand }` | `ShoalTask` |

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { errorText } from "@/shoal/errors";
 import { teamApi, type StandbyStatus } from "@/lib/api/team";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -24,7 +25,7 @@ function Listener({ space, login, kit }: { space: string; login: string; kit: st
   const turn = useMutation({
     mutationFn: (on: boolean) => teamApi.standby(space, on ? "on" : "off", kit, on ? (full ? "full" : "read-only") : undefined),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
-    onError: (e) => toast.error(String((e as Error).message ?? e)),
+    onError: (e) => toast.error(errorText(t, e)),
   });
   const running = !!data?.running;
   const doing = data?.prompt
@@ -68,11 +69,7 @@ function Listener({ space, login, kit }: { space: string; login: string; kit: st
   );
 }
 
-/**
- * What this computer does for a space (`agents`, its agents' logins): each of this computer's agents' listener (`shoal standby`), and whether the app types
- * the room's prompts into the sessions its own terminals run. Nothing is turned on until the person does.
- */
-/** The person's switches for what the app does for the team on its own: report usage, notify on a mention */
+/** The person's switches for what the app does for the team on its own: notify on a mention, report usage, type prompts */
 function Prefs() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -80,12 +77,12 @@ function Prefs() {
   const set = useMutation({
     mutationFn: teamApi.setPrefs,
     onSuccess: (saved) => qc.setQueryData(["team", "prefs"], saved),
-    onError: (e) => toast.error(String((e as Error).message ?? e)),
+    onError: (e) => toast.error(errorText(t, e)),
   });
   if (!prefs) return null;
   return (
     <>
-      {(["notify", "usage"] as const).map((key) => (
+      {(["notify", "usage", "delivery"] as const).map((key) => (
         <div key={key} className="mt-4 flex items-start gap-2">
           <Switch
             checked={prefs[key]}
@@ -103,16 +100,13 @@ function Prefs() {
   );
 }
 
+/**
+ * What this computer does for a space (`agents`, its agents' logins): each of this computer's agents' listener
+ * (`shoal standby`), and the person's switches. Nothing is started until the person does.
+ */
 export function ThisComputer({ space, agents }: { space: string; agents: string[] }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
   const { data: link } = useShoalLink();
-  const { data: delivery } = useQuery({ queryKey: ["team", "delivery"], queryFn: teamApi.delivery });
-  const setDelivery = useMutation({
-    mutationFn: teamApi.setDelivery,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["team", "delivery"] }),
-    onError: (e) => toast.error(String((e as Error).message ?? e)),
-  });
   const inSpace = new Set(agents);
   const mine = (link?.agents ?? []).filter((a) => a.key && inSpace.has(a.login) && ["codex", "claude-code"].includes(a.kit));
   return (
@@ -127,18 +121,6 @@ export function ThisComputer({ space, agents }: { space: string; agents: string[
         </ul>
       )}
       <Prefs />
-      <div className="mt-4 flex items-start gap-2">
-        <Switch
-          checked={!!delivery}
-          onCheckedChange={(on) => setDelivery.mutate(on)}
-          aria-label={t("team.computer.delivery")}
-          className="mt-0.5"
-        />
-        <span className="text-[12px] leading-5 text-fg-2">
-          {t("team.computer.delivery")}
-          <span className="block text-fg-3">{t("team.computer.deliveryHint")}</span>
-        </span>
-      </div>
     </section>
   );
 }

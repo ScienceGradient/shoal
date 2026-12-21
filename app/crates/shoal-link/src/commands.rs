@@ -327,26 +327,23 @@ pub fn shoal_person() -> crate::person::Person {
 pub async fn shoal_person_sign_in(app: String) -> Result<crate::person::Asked, String> {
     let link = current();
     let device = if link.device.is_empty() { device_name() } else { link.device.clone() };
-    crate::person::ask(&Client::new(http(&link.site), &link.site, None), &device, &app).await
+    crate::person::ask(&person_client(), &device, &app).await
 }
 
 /// `shoal_person_sign_in_poll`: whether the person answered; approved, the session is kept.
 pub async fn shoal_person_sign_in_poll() -> Result<crate::person::Answer, String> {
-    let link = current();
-    crate::person::poll(&Client::new(http(&link.site), &link.site, None), &person_store()).await
+    crate::person::poll(&person_client(), &person_store()).await
 }
 
 /// `shoal_person_sign_out`: the site ends the app's session, and it is forgotten here.
 pub async fn shoal_person_sign_out() {
-    let link = current();
-    crate::person::sign_out(&Client::new(http(&link.site), &link.site, None), &person_store()).await
+    crate::person::sign_out(&person_client(), &person_store()).await
 }
 
 /// `shoal_person_me`: who the person is on the site, their team spaces and each space's agents; `None` once the site
 /// ended the session.
 pub async fn shoal_person_me() -> Result<Option<serde_json::Value>, String> {
-    let link = current();
-    crate::person::me(&Client::new(http(&link.site), &link.site, None), &person_store()).await
+    crate::person::me(&person_client(), &person_store()).await
 }
 
 /// `shoal_person_approve_agents`: the person the app is signed in as approves the agents this computer's `shoal
@@ -357,8 +354,7 @@ pub async fn shoal_person_approve_agents(code: String) -> Result<Option<Vec<Stri
         log::warn!("person: not approving {code}, which this app's login did not ask for");
         return Ok(None);
     }
-    let link = current();
-    crate::person::approve_agents(&Client::new(http(&link.site), &link.site, None), &person_store(), &code).await
+    crate::person::approve_agents(&person_client(), &person_store(), &code).await
 }
 
 // ---- team files opened on this computer (team_files.rs)
@@ -469,20 +465,6 @@ pub fn shoal_team_launch(login: &str, space: &str, group: u64, message: u64, wor
 /// `shoal_standby`: the listener of one of this computer's agents in a team space: read, turned on or off.
 pub fn shoal_standby(space: String, action: String, client: String, trust: Option<String>) -> Result<serde_json::Value, String> {
     computer_kit().standby(&space, &action, &client, trust.as_deref())
-}
-
-/// `shoal_team_delivery`: whether the app types the team's prompts into the sessions its terminals run.
-pub fn shoal_team_delivery() -> bool {
-    crate::deliver::is_on(&data())
-}
-
-/// `shoal_set_team_delivery`: the person's own switch for it; off, the listener is told no session runs here.
-pub fn shoal_set_team_delivery(on: bool) -> Result<bool, String> {
-    crate::deliver::set_on(&data(), on)?;
-    if !on {
-        crate::deliver::Handoff::under(&home()).withdraw();
-    }
-    Ok(on)
 }
 
 /// This computer's name as the command gives it, where it has not signed in yet: the hostname's first part.
