@@ -1,6 +1,7 @@
 //! The person signed in through the app, and this computer's part in their team spaces: everything is `shoal_link`'s
 //! (person.rs, deliver.rs); here each is a command of the same name. The spaces' pages themselves are team_view.rs.
 
+use shoal_core::terminal_state::Activity;
 use shoal_link::commands as shoal;
 use shoal_link::person::{Answer as SignIn, Asked, Person};
 
@@ -165,11 +166,23 @@ pub fn setup(app: &tauri::AppHandle) {
                 log::warn!("could not say which sessions the app runs: {e}");
                 continue;
             }
+            // a session that waits on its person (a permission, a question) is not typed into: the Enter after the
+            // prompt would answer it
+            let waiting: Vec<String> = terminals
+                .list()
+                .into_iter()
+                .filter(|i| i.asking.is_some() || i.activity == Some(Activity::Waiting))
+                .map(|i| i.id)
+                .collect();
             for prompt in handoff.pending() {
                 let Some(at) = running.iter().find(|r| r.session == prompt.session) else {
                     let _ = handoff.answer(&prompt.id, false, Some("The session is not in a terminal of the app."));
                     continue;
                 };
+                if waiting.contains(&at.terminal) {
+                    let _ = handoff.answer(&prompt.id, false, Some("The session waits for an answer in its terminal."));
+                    continue;
+                }
                 let (paste, enter) = deliver::keystrokes(&prompt.text);
                 let typed = terminals.write(&at.terminal, &paste).and_then(|_| {
                     std::thread::sleep(Duration::from_millis(300));

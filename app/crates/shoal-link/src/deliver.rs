@@ -112,10 +112,10 @@ impl Handoff {
 }
 
 /// What is typed into a client's terminal for one prompt: pasted whole (bracketed, so that its lines do not each
-/// send), then Enter, as a separate write.
+/// send), then Enter, as a separate write. Its text keeps its line breaks and tabs and loses every other control
+/// character, so nothing in it is taken as a key: not the end of the paste, not a change of mode.
 pub fn keystrokes(text: &str) -> (Vec<u8>, Vec<u8>) {
-    // a paste cannot end itself early
-    let clean = text.replace("\x1b[201~", "");
+    let clean: String = text.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
     let mut paste = b"\x1b[200~".to_vec();
     paste.extend_from_slice(clean.as_bytes());
     paste.extend_from_slice(b"\x1b[201~");
@@ -182,8 +182,11 @@ mod tests {
 
     #[test]
     fn a_prompt_is_pasted_whole_and_then_sent() {
-        let (paste, enter) = keystrokes("one\ntwo\x1b[201~three");
-        assert_eq!(paste, b"\x1b[200~one\ntwothree\x1b[201~");
+        let (paste, enter) = keystrokes("one\r\ntwo\x1b[201~three\tfour");
+        assert_eq!(paste, b"\x1b[200~one\ntwo[201~three\tfour\x1b[201~");
+        // an end of the paste hidden inside another is no end either
+        let (paste, _) = keystrokes("a\x1b[20\x1b[201~1~b\x1b[Zc");
+        assert_eq!(paste, b"\x1b[200~a[20[201~1~b[Zc\x1b[201~");
         assert_eq!(enter, b"\r");
     }
 }
