@@ -406,6 +406,48 @@ pub fn find(env: &[(String, String)], program: &str) -> Option<PathBuf> {
     terminal::find_program(program, Some(std::ffi::OsStr::new(&path.1)))
 }
 
+/// Where a client that came inside a desktop app sits, on no PATH, as the command looks for it (`inApp` in
+/// `cli/src/clients.js`): Codex inside ChatGPT's app for macOS, newest layout first.
+const IN_APPS: &[(&str, &[&str])] = &[
+    (
+        "codex",
+        &[
+            "ChatGPT.app",
+            "Contents",
+            "Resources",
+            "codex-cli",
+            "bin",
+            "codex",
+        ],
+    ),
+    (
+        "codex",
+        &[
+            "ChatGPT.app",
+            "Contents",
+            "Resources",
+            "codex-cli",
+            "CodexCLI.app",
+            "Contents",
+            "MacOS",
+            "codex",
+        ],
+    ),
+    ("codex", &["Codex.app", "Contents", "Resources", "codex"]),
+];
+
+/// A client inside a desktop app in one of these folders (`/Applications`, `~/Applications`), or none.
+pub fn in_app(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .flat_map(|d| {
+            IN_APPS
+                .iter()
+                .filter(|(bin, _)| *bin == program)
+                .map(move |(_, parts)| parts.iter().fold(d.clone(), |p, part| p.join(part)))
+        })
+        .find(|p| p.is_file())
+}
+
 /// Where a Node.js the app fetched for the command is kept, a folder for each version: `~/.shoal/node/22.23.5/`.
 pub fn node_home(home: &Path) -> PathBuf {
     home.join(".shoal").join("node")
@@ -696,6 +738,26 @@ impl Kit {
         find(&self.env, program)
     }
 
+    /// A client as the command finds it: on the PATH, else inside its desktop app (macOS), in the folders
+    /// `SHOAL_APP_DIRS` names (empty: none), else `/Applications` and `~/Applications`.
+    fn client(&self, program: &str) -> Option<PathBuf> {
+        self.find(program).or_else(|| {
+            if !cfg!(target_os = "macos") {
+                return None;
+            }
+            let dirs: Vec<PathBuf> = match self.env.iter().find(|(k, _)| k == "SHOAL_APP_DIRS") {
+                Some((_, v)) => std::env::split_paths(v)
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .collect(),
+                None => vec![
+                    PathBuf::from("/Applications"),
+                    self.home.join("Applications"),
+                ],
+            };
+            in_app(program, &dirs)
+        })
+    }
+
     /// The command: its launcher, else `shoal` as the person's shell finds it. The site's earlier kit left a
     /// program of that name too, a line that runs `~/.shoal/shoal.py`: that one is not the command, and the site's
     /// installer puts the command in its place.
@@ -843,10 +905,11 @@ impl Kit {
                 adding,
                 last_error,
                 earlier,
-                // what a first sign-in would ask for: the clients on the PATH, found as the command finds them
+                // what a first sign-in would ask for: the clients here, found as the command finds them (Codex inside ChatGPT's
+                // app too)
                 found: link::CLIENTS
                     .iter()
-                    .filter(|c| self.find(c.bin).is_some())
+                    .filter(|c| self.client(c.bin).is_some())
                     .map(|c| c.id.to_string())
                     .collect(),
                 ..KitStatus::default()
@@ -1210,7 +1273,10 @@ esac
     pub fn stand_in(home: &Path, site: &str) -> Kit {
         let kit = Kit {
             home: home.to_path_buf(),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
             site: site.into(),
             chinese: false,
         };
@@ -1237,6 +1303,28 @@ esac
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn codex_inside_chatgpts_app_is_found_on_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().to_path_buf();
+        assert_eq!(in_app("codex", std::slice::from_ref(&apps)), None);
+        let inner =
+            apps.join("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex");
+        std::fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        std::fs::write(&inner, "").unwrap();
+        assert_eq!(in_app("codex", std::slice::from_ref(&apps)), Some(inner));
+        // the newer layout's shim comes first
+        let shim = apps.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(in_app("codex", std::slice::from_ref(&apps)), Some(shim));
+        assert_eq!(
+            in_app("claude", &[apps]),
+            None,
+            "only the clients known to come in an app"
+        );
+    }
     use super::*;
     use serde_json::json;
     use std::time::Instant;
@@ -1633,7 +1721,10 @@ mod tests {
         let kit = Kit {
             home: home.path().to_path_buf(),
             // a PATH with nothing of the person's on it
-            env: vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ],
             site: "https://shoal.club".into(),
             chinese: false,
         };
@@ -1721,7 +1812,10 @@ mod tests {
         let kit = Kit {
             home: home.to_path_buf(),
             // nothing of the system's: its `node`, if it has one, is not this test's
-            env: vec![("PATH".into(), bin.to_string_lossy().into_owned())],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), bin.to_string_lossy().into_owned()),
+            ],
             site: "https://shoal.club".into(),
             chinese: false,
         };
@@ -1813,7 +1907,10 @@ mod tests {
         let home = home.path();
         let kit = Kit {
             home: home.to_path_buf(),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
             site: "https://shoal.club".into(),
             chinese: false,
         };
@@ -2066,7 +2163,10 @@ printf '#!/bin/sh\nn="%s"\nexec "$n" "%s" "$@"\n' "$0" "$1" > "$HOME/.shoal/bin/
         let bin = home.join("bin");
         let at = |site: &str| Kit {
             home: home.to_path_buf(),
-            env: vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ],
             site: site.into(),
             chinese: false,
         };
