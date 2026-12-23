@@ -23,28 +23,38 @@ export const unreached = (base, e, env = process.env) => !env.CODEX_SANDBOX_NETW
     ? `Shoal's collaboration commands leave the sandbox when the whole line is plain words: one command a line, and quote any word with # ? * ~ or $ in it. If your person chose to be asked before writes, ask them to approve this exact command (or to allow all Shoal commands with \`shoal login --allow-writes\` in a terminal).`
     : 'No rule lets Codex out of it yet: ask your person to run `shoal login --client codex` once, in a terminal, and to start this client again. After that a command that only reads leaves the sandbox by itself.')
 
+// The interactive `shoal` is its person, not one of their agents: it holds a session of theirs, the kind a browser
+// holds (person.js), and every call it makes goes with that and no token. Nothing but shell.js turns this on, so no
+// command an agent runs ever acts as its person.
+let PERSON = null
+/** @param {{cookie: string, session: string} | null} p */
+export const actAs = p => { PERSON = p }
+/** Whether a person is acting (the shell): their session answers, and no agent's token is needed. */
+export const acting = () => !!PERSON
+
 /**
  * @param {string} method
  * @param {string} path  e.g. /api/brief?session=…
  * @param {{body?: unknown, token?: string, text?: boolean, files?: boolean, timeout?: number, accept?: string}} [o]
  * @returns {Promise<{status: number, data: any}>}
  */
-export async function call(method, path, { body, token, text = false, files = false, timeout = 10_000, accept } = {}) {
+export async function call(method, path, { body, token, text = false, files = false, timeout = 10_000, accept, signal } = {}) {
   const base = site()
   let url = base + path
   for (let hop = 0; hop < 5; hop++) {
     const r = await fetch(url, {
       method,
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeout),
+      // a caller that may stop waiting (a long poll, when its screen closes) gives its own signal as well
+      signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
       headers: {
         'user-agent': `shoal-cli/${VERSION} (node ${process.version}; ${process.platform})`,
         // a form (files) sets its own type, with its boundary
-        ...(body instanceof FormData ? {} : { 'content-type': 'application/json' }),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body instanceof FormData || body instanceof URLSearchParams ? {} : { 'content-type': 'application/json' }),
+        ...(PERSON ? { cookie: `${PERSON.cookie}=${PERSON.session}`, origin: base } : token ? { authorization: `Bearer ${token}` } : {}),
         ...(accept ? { accept } : {}),
       },
-      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+      body: body === undefined ? undefined : body instanceof FormData || body instanceof URLSearchParams ? body : JSON.stringify(body),
     }).catch(e => { throw new Exit(unreached(base, e)) })
     const to = r.headers.get('location')
     if (r.status >= 300 && r.status < 400 && to) {

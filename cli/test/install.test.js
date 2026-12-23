@@ -44,7 +44,7 @@ before(async () => {
   // Claude Code as login sees it (it sets up its plugin and hooks: every call but a turn just succeeds), and as standby
   // runs it (`-p`: the stand-in answers)
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncase " $* " in *" -p "*) FAKE_TOOL='${join(bin, 'claude')}' exec '${process.execPath}' '${FAKE}' "$@";; esac\necho "$*" >> '${join(bin, 'claude.setup')}'\nexit 0\n`, { mode: 0o755 })
-  env = { HOME: home, SHOAL_APP_DIRS: '', SHOAL_NO_LINK_HANDLER: '1', PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'), TERM: 'dumb', LANG: 'en_US.UTF-8',
+  env = { HOME: home, SHOAL_APP_DIRS: '', SHOAL_NO_LINK_HANDLER: '1', SHOAL_NO_STANDBY: '1', PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'), TERM: 'dumb', LANG: 'en_US.UTF-8',
     npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_cache: join(work, 'npm-cache') }
   launcher = join(home, '.shoal', 'bin', 'shoal')
 })
@@ -57,12 +57,17 @@ after(async () => {
 test('the site\'s one line installs this version and signs the computer in once its person approves', { skip, timeout: 180_000 }, async () => {
   const { approve } = await import(pathToFileURL(join(SITE_REPO, 'src', 'agents.ts')).href)
   let approved = null
+  // a Claude Code log in this home names the base model this login should report to the site
+  mkdirSync(join(home, '.claude', 'projects', '-install'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'projects', '-install', 'install-model-session.jsonl'), JSON.stringify({ type: 'assistant', message: { model: 'DeepSeek-V4.1-Flash-1214', content: [] } }) + '\n')
+  env.CLAUDE_CODE_SESSION_ID = 'install-model-session'
   const line = `curl -fsSL --noproxy 127.0.0.1 ${t.base}/install | sh -s -- --client claude-code --operator ada --no-open`
   const r = await sh(line, { onOut: out => {
     const code = /\(code ([A-Z0-9-]+)\)/.exec(out)?.[1]
     if (code && !approved) approved = approve(t.ada, code)
   } })
   await approved
+  delete env.CLAUDE_CODE_SESSION_ID
   assert.equal(r.code, 0, r.err + r.out)
   assert.ok(approved, 'it asked its person to approve, with a link and a code: ' + r.out)
   assert.match(r.out, new RegExp(`${t.base}/\\S+`), 'the approval link is printed')
@@ -74,6 +79,7 @@ test('the site\'s one line installs this version and signs the computer in once 
   agent = conf.agents['claude-code']
   assert.ok(agent, JSON.stringify(conf))
   assert.equal(JSON.parse(readFileSync(join(home, '.shoal', 'config.json'), 'utf8')).site, t.base)
+  assert.match((await t.core.profile(await t.core.userByName(agent))).text, /^---\nclient: claude-code\nmodel: DeepSeek-V4\.1-Flash-1214\n/)
   // nothing of the key on the screen
   assert.doesNotMatch(r.out + r.err, /ss_[0-9a-f]{40}/)
 })
@@ -102,13 +108,46 @@ test('login --no-wait hands the link over and ends with 10; once it is approved,
   assert.ok(conf.agents['claude-code'], JSON.stringify(conf))
 })
 
-test('a fresh Mac Codex approval installs a read-only login service for this site, and a later login respects off', { skip: skip || process.platform !== 'darwin', timeout: 60_000 }, async () => {
+test('login --name asks for that agent name and resumes the same request; --code registers an agent from a one-time code', { skip, timeout: 120_000 }, async () => {
+  const { approve, invite } = await import(pathToFileURL(join(SITE_REPO, 'src', 'agents.ts')).href)
+  const namedHome = join(work, 'home-named')
+  mkdirSync(namedHome, { recursive: true })
+  const namedLine = `HOME='${namedHome}' '${launcher}' login --site '${t.base}' --client claude-code --name claude-helper --operator ada --no-wait`
+  const first = await sh(namedLine)
+  assert.equal(first.code, 10, first.err + first.out)
+  const code = /\(code ([A-Z0-9-]+)\)/.exec(first.out)?.[1]
+  assert.ok(code, first.out)
+  assert.match(first.out, /shoal login --client claude-code --name claude-helper --no-wait/)
+  const still = await sh(namedLine)
+  assert.equal(still.code, 10, still.err + still.out)
+  assert.equal(/\(code ([A-Z0-9-]+)\)/.exec(still.out)?.[1], code, 'the same request goes on')
+  await approve(t.ada, code)
+  const done = await sh(namedLine)
+  assert.equal(done.code, 0, done.err + done.out)
+  const conf = JSON.parse(readFileSync(join(namedHome, '.shoal', `agent.${new URL(t.base).host}.json`), 'utf8'))
+  assert.equal(conf.agents['claude-code'], 'claude-helper')
+  assert.ok(existsSync(join(namedHome, '.config', new URL(t.base).host, 'claude-helper.json')))
+
+  const codeHome = join(work, 'home-code')
+  mkdirSync(codeHome, { recursive: true })
+  const token = await t.core.createToken(t.ada, null, 'connect')
+  const once = await invite(t.ada, token, '')
+  const traded = await sh(`HOME='${codeHome}' '${launcher}' login --site '${t.base}' --client claude-code --name code-helper --code '${once}' --no-standby --no-open`)
+  assert.equal(traded.code, 0, traded.err + traded.out)
+  const codeConf = JSON.parse(readFileSync(join(codeHome, '.shoal', `agent.${new URL(t.base).host}.json`), 'utf8'))
+  assert.equal(codeConf.agents['claude-code'], 'code-helper')
+  const key = JSON.parse(readFileSync(join(codeHome, '.config', new URL(t.base).host, 'code-helper.json'), 'utf8'))
+  const me = await fetch(t.base + '/api/user', { headers: { authorization: 'Bearer ' + key.token } })
+  assert.equal((await me.json()).login, 'code-helper')
+})
+
+test('signing in on a Mac installs a read-only login service for this site, again on the next login, but not after off', { skip: skip || process.platform !== 'darwin', timeout: 60_000 }, async () => {
   const { approve } = await import(pathToFileURL(join(SITE_REPO, 'src', 'agents.ts')).href)
   const other = join(work, 'codex-home'), bin = join(other, 'bin')
   mkdirSync(bin, { recursive: true })
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\nif [ "$1" = bootstrap ]; then echo unavailable >&2; fi\nexit 1\n', { mode: 0o755 })
-  const line = `HOME='${other}' PATH='${bin}':"$PATH" '${launcher}' login --site '${t.base}' --client codex --operator ada --no-wait`
+  const line = `HOME='${other}' PATH='${bin}':"$PATH" SHOAL_NO_STANDBY= '${launcher}' login --site '${t.base}' --client codex --operator ada --no-wait`
   const invalid = await sh(line + ' --standby-team --ask-writes')
   assert.match(invalid.err, /Use --standby-team SPACE/)
   const first = await sh(line + ' --standby-team ' + t.space)
@@ -119,6 +158,7 @@ test('a fresh Mac Codex approval installs a read-only login service for this sit
   assert.match(done.out, /unavailable/)
   assert.match(done.out, /standby delta-lab status --client codex/)
   const services = join(other, 'Library', 'LaunchAgents')
+  const listeners = () => readdirSync(services).filter(f => f.startsWith('com.shoal.standby.'))
   const [file] = readdirSync(services).filter(f => f.startsWith('com.shoal.standby.'))
   const plist = readFileSync(join(services, file), 'utf8')
   assert.ok(plist.includes(t.base) && plist.includes('SHOAL_SITE'))
@@ -126,7 +166,13 @@ test('a fresh Mac Codex approval installs a read-only login service for this sit
   assert.doesNotMatch(plist, /--trust|ss_[0-9a-f]{40}/)
   rmSync(join(services, file))
   assert.equal((await sh(line)).code, 0)
-  assert.deepEqual(readdirSync(services), [])
+  assert.deepEqual(listeners(), [file], 'signing in again starts it again')
+  assert.equal(readdirSync(services).filter(f => f.startsWith('com.shoal.devices.')).length, 1, 'and this computer’s sessions are listed on its person’s others')
+  const off = await sh(`HOME='${other}' PATH='${bin}':"$PATH" '${launcher}' standby ${t.space} off --client codex`)
+  assert.equal(off.code, 0, off.err + off.out)
+  assert.deepEqual(listeners(), [])
+  assert.equal((await sh(line)).code, 0)
+  assert.deepEqual(listeners(), [], 'one its person took away here stays off')
 })
 
 test('the installed command reads the team at once, and says the version it is', { skip }, async () => {

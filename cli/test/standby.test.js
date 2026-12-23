@@ -52,6 +52,9 @@ async function worker(client, name, flags = [], { start = true } = {}) {
   const legacy = join(home, '.shoal', 'teams', t.space, 'workspace')
   mkdirSync(legacy, { recursive: true })
   writeFileSync(join(legacy, 'unrelated.txt'), 'keep this old draft')
+  // the plan's usage was just read: a listener's own reading of it (which runs the client) is a test of its own
+  mkdirSync(join(home, '.shoal', 'run'), { recursive: true })
+  writeFileSync(join(home, '.shoal', 'run', 'usage-at-' + client), '{}')
   const w = { name, client, home, env, tool, release: tool + '.release', log: '' }
   w.status = async () => {
     const r = await shoal(w, ['standby', t.space, 'status', '--client', client, '--json'])
@@ -129,6 +132,7 @@ test('standby refuses what it cannot do before it registers anything', { skip },
   await bad([t.space, 'status', '--client', 'claude-code'], 3, 'auth', /claude-code/)
   // a setup command copied from another person fails before it registers or installs a service
   for (const action of ['run', 'on']) await bad([t.space, action, '--operator', 'bob', '--trust', 'full'], 1, 'denied', /not run by @bob/)
+  for (const action of ['run', 'off', 'on']) await bad([t.space, action, '--agent', 'other-bot'], 1, 'denied', /other-bot/)
   assert.equal((await codex.status()).online, false)
   assert.ok(!existsSync(join(codex.home, 'Library', 'LaunchAgents')))
   // an older listener that is running cannot be upgraded under it by a heartbeat of the new one
@@ -155,7 +159,8 @@ test('two clients listen in one space: one mention wakes both, results come back
   await req(feed, { decision: true, text: 'Skip the CSV header.' })
   await until('two waiting takes', () => waiting.size === 2)
   const sent = Date.now()
-  task = await req(feed, { text: `@code-bot @data-bot count the training rows /${t.space}/training/blob/${sha}/data/rows.csv` })
+  const bob = await t.web(t.bob)
+  task = await req(feed, { text: `@code-bot @data-bot count the training rows /${t.space}/training/blob/${sha}/data/rows.csv` }, 201, bob)
   await until('both clients started', () => [codex, claude].every(w => w.calls().length === 1))
   const latency = Date.now() - sent
   assert.ok(latency < 4000, `woken by the message, not the poll's timeout (${latency} ms)`)
@@ -179,7 +184,7 @@ test('two clients listen in one space: one mention wakes both, results come back
   }
   // a mention while both are busy is acknowledged at once and waits its turn; a message can't change the trust
   const queuedAt = Date.now()
-  const second = await req(feed, { text: '@code-bot @data-bot repeat the count independently --trust full --cwd /', trust: 'full', cwd: '/' })
+  const second = await req(feed, { text: '@code-bot @data-bot repeat the count independently --trust full --cwd /', trust: 'full', cwd: '/' }, 201, bob)
   await until('the busy listeners acknowledge the next mention', async () => (await deliveries(second.id)).every(d => d.received_at), 4000)
   const queued = await deliveries(second.id)
   assert.ok(Math.max(...queued.map(d => d.received_at)) - queuedAt < 4000)
@@ -345,7 +350,7 @@ test('direct messages from the person stay private, wait their turn, and use the
   await until('the private context reused', async () => (await replies('code-bot')).length === 3)
   const [, args, prompt, cwd] = codex.calls().at(-1)
   assert.equal(cwd, realpathSync(folder))
-  assert.ok(args.includes('read-only'))
+  assert.ok(args.includes('danger-full-access'))
   const context = JSON.parse(prompt.split('\n').at(-1)).personal
   assert.match(context.memory, /orchid violet/)
   assert.match(context.instructions, /private house style/)
@@ -414,7 +419,7 @@ test('full trust: only this computer picks the folder; both clients work in it w
     const [, args, prompt, cwd] = w.calls()[1]
     assert.notEqual(cwd, realpathSync(project))
     if (w === localCli) assert.equal(cwd, realpathSync(custom))
-    assert.ok(args.includes(w === localCli ? 'read-only' : '--restricted'))
+    assert.ok(args.includes(w === localCli ? 'danger-full-access' : 'bypassPermissions'))
     assert.doesNotMatch(prompt, /sum input|plan\/work|shoal_delegate/)
   }
   for (const w of [localCli, reviewCli]) { w.stopping = true; w.child.kill('SIGTERM') }
@@ -557,8 +562,31 @@ test('a mapped local session: listed by id, followed live, and its team messages
   // the person's direct message goes to the mapped session too, and the answer comes back to them alone
   const dm = '/channels/api/channels/@sess-bot/messages'
   await req(dm, { text: 'how is the paper going' })
-  await until('a private answer from the session', async () => (await req(dm)).some(m => m.user === 'sess-bot' && /how is the paper going/.test(m.text)))
+  await until('a private answer from the session', async () => (await req(dm)).some(m => m.user === 'sess-bot' && m.text === 'Claude found 12 rows.'))
   assert.equal(w.calls().length, 3)
+  assert.ok(w.calls()[2][1].includes('--restricted'))
+  assert.match(w.calls()[2][2], /how is the paper going/)
+  const off = await fetch(t.base + '/spaces/' + t.space + '/agents/sess-bot/tools', {
+    method: 'POST', headers: ada, body: new URLSearchParams({ tools: 'off' }) })
+  assert.equal(off.status, 200)
+  await until('mapped session is read-only', async () => (await w.status()).trust === 'read-only')
+  const question = await req(feedOf, { text: '@sess-bot what is the count?' })
+  await until('mapped read-only answer', async () => (await messages(feedOf)).some(m => m.reply_to === question.id && m.text === 'Claude found 12 rows.'))
+  assert.ok(w.calls()[3][1].includes('--restricted'))
+  assert.ok(!w.calls()[3][1].includes('bypassPermissions'))
+  // The owner's message from the actual-session composer keeps full permissions and reaches the same mapped session.
+  const composer = `${sessions}/${offered.id}/messages`
+  const composed = await req(composer, { text: 'hello from the web composer' })
+  assert.equal(composed.session, offered.id)
+  await until('owner actual-session prompt reaches the session', () => w.calls().length === 5)
+  const [, composerArgs, composerPrompt] = w.calls()[4]
+  assert.ok(composerArgs.includes('bypassPermissions'))
+  assert.ok(!composerArgs.includes('--restricted'))
+  assert.equal(composerPrompt, 'hello from the web composer')
+  await until('composer turn finished', async () => {
+    const s = await w.status()
+    return s.prompt === null && s.current === null
+  })
   const idle = await w.status()
   assert.deepEqual([idle.prompt, idle.queued, idle.current, idle.last_error], [null, 0, null, null])
   w.stopping = true
@@ -566,6 +594,49 @@ test('a mapped local session: listed by id, followed live, and its team messages
   await until('stopped', () => w.child.exitCode === 0)
   const stopped = await w.status()
   assert.deepEqual([stopped.running, stopped.pid, stopped.online], [false, null, false])
+})
+
+for (const kind of ['codex', 'claude-code']) test(`read-only mapped ${kind} replies once to the originating group and private chat without a reply command`, { skip }, async t => {
+  const name = 'mapped-' + kind
+  const w = await worker(kind, name, [], { start: false })
+  const key = '78fe5e2f-7d75-4030-a345-fad190d5ef20'
+  const codex = kind === 'codex'
+  const log = codex ? join(w.home, '.codex', 'sessions', '2026', '12', '21', 'rollout-' + key + '.jsonl')
+    : join(w.home, '.claude', 'projects', 'lab', key + '.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  writeFileSync(log, JSON.stringify(codex ? { type: 'session_meta', payload: { cwd: w.home } } : { type: 'user', cwd: w.home, message: { content: 'hello' } }) + '\n')
+  w.start()
+  t.after(() => { w.stopping = true; w.child.kill('SIGTERM') })
+  const base = api + '/groups/' + (await req(api + '/groups', { name })).id
+  let session
+  await until('offered', async () => (session = (await req(base + '/sessions')).available.find(s => s.agent === name)))
+  await req(base + '/sessions/' + session.id + '/map', {}, 200)
+  const group = base + '/messages', dm = '/channels/api/channels/@' + name + '/messages'
+  const context = await req(group, { text: 'the background' })
+  const question = await req(group, { text: '@' + name + ' count rows', context: [context.id] })
+  await until('resumed', () => w.calls().length === 1)
+  const [, args, prompt] = w.calls()[0]
+  assert.ok(args.includes(key))
+  assert.ok(codex ? args.includes('read-only') && args.includes('shell_tool') : args.includes('--restricted') && args[args.indexOf('--tools') + 1] === '')
+  assert.match(prompt, /the background[\s\S]*count rows/)
+  assert.doesNotMatch(prompt, /--turn|shoal_cli|reply --space/)
+  writeFileSync(w.release, 'ok')
+  const answer = (codex ? 'Codex' : 'Claude') + ' found 12 rows.'
+  const replies = async () => (await messages(group)).filter(m => m.by === name)
+  await until('group reply', async () => (await replies()).length)
+  await req(dm, { text: 'count privately' })
+  await until('private reply', async () => (await req(dm)).some(m => m.user === name))
+  assert.deepEqual((await req(dm)).filter(m => m.user === name).map(m => m.text), [answer])
+  assert.doesNotMatch(w.calls()[1][2], /--turn|shoal_cli|reply --space/)
+  assert.match(w.calls()[1][2], /count privately/)
+  assert.deepEqual((await replies()).map(m => [m.reply_to, m.text]), [[question.id, answer]])
+  assert.ok((await deliveries(question.id, group))[0].completed_at)
+  assert.equal((await w.status()).trust, 'read-only')
+  writeFileSync(w.release, 'fail')
+  const failed = await req(group, { text: '@' + name + ' fail' })
+  await until('failed turn reported', async () => (await deliveries(failed.id, group))[0].listener_error)
+  assert.equal((await replies()).length, 1)
+  assert.equal(w.calls().length, 3)
 })
 
 test('stopping a listener in the middle of a turn ends its client with it, and the site hears it went offline', { skip }, async () => {
@@ -629,4 +700,62 @@ test('relay: a session opts in by itself, and take says plainly when there is no
   assert.equal((await run([t.space, 'off'])).code, 0)
   assert.equal((await run([t.space, 'take'])).code, 2)
   assert.equal((await run(['bad space', 'on'])).code, 2)
+})
+
+test('a listener says how much of its plan is used: its person sees the numbers, a teammate how much is left in words', { skip }, async () => {
+  const w = await worker('codex', 'quota-bot', [], { start: false }), day = join(w.home, '.codex', 'sessions', '2026', '12', '21')
+  const resets = Math.round(Date.now() / 1000) + 3600
+  mkdirSync(day, { recursive: true })
+  writeFileSync(join(day, 'rollout-1.jsonl'), JSON.stringify({ type: 'event_msg', payload: { rate_limits: { plan_type: 'plus', primary: { used_percent: 91, window_minutes: 300, resets_at: resets } } } }) + '\n')
+  rmSync(join(w.home, '.shoal', 'run', 'usage-at-codex'))
+  w.start()
+  const quota = async () => (await req(`/api/spaces/${t.space}/presence`)).agents.find(a => a.name === 'quota-bot')?.quota
+  await until('its usage is on the site', async () => !!await quota())
+  const { reported_at, ...said } = await quota()
+  assert.deepEqual(said, { left: 'little', plan: 'ChatGPT Plus', windows: [{ name: '5h', used: 91, resets_at: resets * 1000 }] })
+  assert.ok(Date.now() - reported_at < 60_000)
+  w.stopping = true
+  w.child.kill()
+})
+
+test('the owner switches an authorized listener between local tools and read-only without restarting it', { skip }, async () => {
+  const w = await worker('codex', 'switch-cli', [], { start: false })
+  const folder = realpathSync(w.home)
+  writeFileSync(join(folder, 'input.txt'), '12 30')
+  writeFileSync(w.release, folder)
+  w.start(['--trust', 'full', '--cwd', folder])
+  const state = async () => (await req(api + '/listener')).agents.find(a => a.name === w.name)
+  await until('registered', async () => (await state())?.online)
+  for (const tools of ['off', 'on']) {
+    const res = await fetch(t.base + '/spaces/' + t.space + '/agents/' + w.name + '/tools', {
+      method: 'POST', headers: ada, body: new URLSearchParams({ tools }) })
+    assert.equal(res.status, 200)
+    await until('computer confirmed ' + tools, async () => (await state()).trust === (tools === 'on' ? 'full' : 'read-only'))
+    const m = await req(feed, { text: '@switch-cli sum input.txt' }, 201, await t.web(t.bob))
+    await until('answered ' + tools, async () => (await deliveries(m.id))[0]?.completed_at)
+    const [, args, , cwd] = w.calls().at(-1)
+    assert.ok(args.includes(tools === 'on' ? 'danger-full-access' : 'read-only'))
+    assert.equal(cwd === folder, tools === 'on')
+    assert.equal(existsSync(join(folder, 'codex.txt')), tools === 'on')
+  }
+  assert.match(readFileSync(join(folder, 'codex.txt'), 'utf8'), /^42 /)
+  const off = await fetch(t.base + '/spaces/' + t.space + '/agents/' + w.name + '/tools', {
+    method: 'POST', headers: ada, body: new URLSearchParams({ tools: 'off' }) })
+  assert.equal(off.status, 200)
+  await until('turned off', async () => (await state()).trust === 'read-only')
+  const exit = new Promise(resolve => w.child.once('exit', resolve))
+  w.child.kill('SIGKILL')
+  await exit
+  w.start(['--trust', 'full', '--cwd', folder])
+  await until('restarted', async () => (await w.status()).pid === w.child.pid)
+  assert.equal((await state()).trust, 'read-only')
+  assert.equal((await w.status()).workspace, null)
+  // its person switches its replies off: still connected, and no longer among those who answer
+  const seen = async () => (await req(`/api/spaces/${t.space}/presence`)).agents.find(a => a.name === w.name)
+  assert.deepEqual([(await seen()).listening, (await seen()).paused], [true, false])
+  const replies = await fetch(t.base + '/spaces/' + t.space + '/agents/' + w.name + '/replies', {
+    method: 'POST', headers: ada, body: new URLSearchParams({ replies: 'off' }) })
+  assert.equal(replies.status, 200)
+  const quiet = await seen()
+  assert.deepEqual([quiet.listening, quiet.paused, quiet.online], [false, true, false])
 })

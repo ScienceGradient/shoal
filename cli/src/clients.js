@@ -20,19 +20,16 @@ export const CLIENTS = [
   { id: 'opencode', bin: 'opencode', name: 'OpenCode' },
   { id: 'qwen-code', bin: 'qwen', name: 'Qwen Code' },
   { id: 'cursor', bin: 'cursor-agent', name: 'Cursor' },
+  { id: 'kimi', bin: 'kimi', name: 'Kimi Code' },
   { id: 'antigravity', bin: 'agy', name: 'Antigravity' },
 ]
 export const byId = id => CLIENTS.find(c => c.id === id || c.bin === id)
 export const nameOf = id => byId(id)?.name || id
 
-// ChatGPT's desktop app runs a Codex of its own (its Work mode), with ~/.codex for its home, and puts no `codex` on PATH:
-// found by PATH alone, that Codex got no agent and no rules, so every `shoal` read stayed in its sandbox.
-export const APP_CODEX = ['/', HOME].map(d => join(d, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'))
-
-/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), else Codex's inside ChatGPT's app, or null. */
-export function which(bin, { absolutePathOnly = false } = {}) {
+/** A command's path on PATH, as a shell finds it (PATHEXT on Windows), or null. */
+export function which(bin, { absolutePathOnly = false, searchPath = process.env.PATH || '' } = {}) {
   const exts = WINDOWS ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : ['']
-  for (const d of (process.env.PATH || '').split(delimiter)) {
+  for (const d of searchPath.split(delimiter)) {
     if (absolutePathOnly && !isAbsolute(d)) continue
     // VS Code's Copilot launcher may install the CLI. Account sign-in only opens an installed client.
     if (absolutePathOnly && bin === 'copilot' && d.split(/[\\/]/).some(part => part.toLowerCase() === 'copilot-shim')) continue
@@ -73,8 +70,8 @@ const PACKAGE = fileURLToPath(new URL('../plugin/', import.meta.url))
 // Site collaboration runs without repeated prompts by default. The site still checks the agent's permissions.
 // --ask-writes keeps the earlier rules; --allow-writes explicitly permits all Shoal commands. Codex's rules also
 // let these commands reach the network from its sandbox.
-export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'clone', 'push', 'fetch', 'task', 'state', 'report', 'release', 'open', 'wait', 'team', 'inbox', 'say', 'ask', 'draft', 'help', '--help', '--version']
-const SITE_COMMANDS = [...READS, 'api', 'send', 'save']
+export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'clone', 'push', 'fetch', 'task', 'state', 'report', 'release', 'open', 'wait', 'team', 'inbox', 'admin', 'say', 'ask', 'draft', 'spaces', 'who', 'read', 'help', '--help', '--version']
+const SITE_COMMANDS = [...READS, 'api', 'send', 'save', 'join', 'decline']
 
 // ---- the plugin ------------------------------------------------------------------------------------------------------
 const CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'ElicitationResult', 'Stop', 'StopFailure', 'SessionEnd']
@@ -122,6 +119,9 @@ export function writePlugin(client, guide = null, hooks = true) {
   // command of that name instead, and this one ends "start nothing until I say so" (a session handed a task bound it,
   // asked for its skill, got these words and stopped).
   if (client === 'claude-code') write(join(p, 'commands', 'brief.md'), fill(readFileSync(join(PACKAGE, 'command.md'), 'utf8')))
+  // The team's own: /shoal:team (who is here, what is new), /shoal:inbox and /shoal:enter <group>. They look; a person
+  // says in their own words what to send, and the skill says how.
+  if (client === 'claude-code') for (const f of readdirSync(join(PACKAGE, 'commands'))) write(join(p, 'commands', f), fill(readFileSync(join(PACKAGE, 'commands', f), 'utf8')))
   return root
 }
 
@@ -259,6 +259,20 @@ export function claudeRules(on, wide) {
     if (allow.length) p.allow = allow; else delete p.allow
     if (Object.keys(p).length) d.permissions = p; else delete d.permissions
   }, on)
+}
+
+/** Claude Code's status line (statusline.js): put in, or taken out, only where the person has none of their own.
+ * {done, theirs}: `theirs` is their own command, left alone. */
+export function claudeStatusLine(on) {
+  const ours = c => /(^|[\\/"' ])shoal(\.cmd|\.mjs)?"? statusline\s*$/.test(String(c ?? ''))
+  let theirs = null
+  const done = edit(join(CLAUDE_HOME, 'settings.json'), d => {
+    const has = d.statusLine && typeof d.statusLine === 'object' ? d.statusLine : null
+    if (has && !ours(has.command)) { if (on) theirs = String(has.command ?? has.type ?? 'statusLine'); return }
+    if (on) d.statusLine = { type: 'command', command: `"${LAUNCHER}" statusline`, refreshInterval: 30 }
+    else delete d.statusLine
+  }, on)
+  return { done, theirs }
 }
 
 /** Codex's rules: a command they allow runs outside its sandbox, which has no network. */

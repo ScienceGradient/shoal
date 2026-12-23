@@ -41,7 +41,7 @@ process.stdin.on('end', async () => {
   }
   if (release === 'review-main' && existsSync('unfinished.txt')) process.exit(4)
   const turn = /^(.*) reply --space (\S+) --turn (\S+) --text /m.exec(prompt)
-  if (turn) execFileSync('/bin/sh', ['-c', `${turn[1]} reply --space ${turn[2]} --turn ${turn[3]} --text 'Handled in the session: ${prompt.split('\n').at(-1).replace(/[^\w ]/g, '')}'`], { stdio: 'ignore' })
+  if (turn && !process.argv.includes('--restricted') && !process.argv.includes('read-only')) execFileSync('/bin/sh', ['-c', `${turn[1]} reply --space ${turn[2]} --turn ${turn[3]} --text 'Handled in the session: ${prompt.split('\n').at(-1).replace(/[^\w ]/g, '')}'`], { stdio: 'ignore' })
   if (release === process.cwd()) {
     answer = readFileSync('input.txt', 'utf8').split(/\s+/).filter(Boolean).map(Number).reduce((a, b) => a + b, 0) + (codex ? ' @review-cli' : ' @local-cli')
     writeFileSync(basename(tool) + '.txt', answer)

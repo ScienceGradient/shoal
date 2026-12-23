@@ -49,7 +49,8 @@ export async function teamSite() {
   const data = mkdtempSync(join(tmpdir(), 'shoal-cli-team-'))
   Object.assign(process.env, { DATA_DIR: data, HOST: '127.0.0.1', PG_POOL: '4', SITE_RULES_MS: '0' })
   const server = await load('src/server.ts'), core = await load('src/core.ts'), db = await load('src/db.ts'), forgeDb = await load('swarmforge/src/db.ts')
-  const s = await server.start(0)
+  // a port of its own choosing, or the one SHOAL_TEST_PORT names (the demo, which a launcher has to find again)
+  const s = await server.start(Number(process.env.SHOAL_TEST_PORT) || 0)
   const base = `http://127.0.0.1:${s.address().port}`
   const ada = await core.signup('ada', 'local-test-password'), bob = await core.signup('bob', 'local-test-password')
   const org = await core.createOrg(ada, 'delta-lab', '')

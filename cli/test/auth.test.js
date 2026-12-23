@@ -34,7 +34,7 @@ test('shoal auth starts each registered client’s own model sign-in, or says wh
   // null: the client signs in within a session or its app, and shoal auth says how rather than start one
   const commands = {
     'claude-code': 'auth login', codex: 'login', copilot: 'login', 'gemini-cli': null,
-    opencode: 'auth login', 'qwen-code': null, cursor: 'login', antigravity: null,
+    opencode: 'auth login', 'qwen-code': null, cursor: 'login', kimi: null, antigravity: null,
   }
   assert.deepEqual(Object.keys(commands).sort(), CLIENTS.map(c => c.id).sort())
   for (const { id, bin, name } of CLIENTS) {

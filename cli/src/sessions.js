@@ -54,12 +54,21 @@ const stamp = ms => {
 }
 /** The sessions SHOAL_STANDBY_SESSIONS names: offered even when older than a day. */
 const wantedSessions = () => (process.env.SHOAL_STANDBY_SESSIONS || '').split(',').map(v => v.trim()).filter(v => KEY.test(v))
+/** The session ids that identify this agent's current session: --session/SHOAL_STANDBY_SESSIONS and the client's own
+ * session variable when the listener runs inside it. */
+const currentSessions = kind => {
+  const ids = wantedSessions()
+  const env = kind === 'claude-code' ? process.env.CLAUDE_CODE_SESSION_ID : kind === 'codex' ? process.env.CODEX_THREAD_ID : ''
+  if (env && KEY.test(env) && !ids.includes(env)) ids.unshift(env)
+  return new Set(ids)
+}
 
 /** Recent local sessions, metadata only: their id, a label, whether they work now and when they last did. What is in
  * them is never read here. The 20 newest of the last day, the ones SHOAL_STANDBY_SESSIONS names first. */
 export function localSessions(kind, now = Date.now()) {
   if (!KINDS.includes(kind)) return []
-  const wanted = new Set(wantedSessions()), found = []
+  const current = currentSessions(kind)
+  const wanted = new Set([...wantedSessions(), ...current]), found = []
   for (const path of logFiles(kind)) {
     const at = mtime(path)
     if (at === null) continue
@@ -74,7 +83,7 @@ export function localSessions(kind, now = Date.now()) {
   for (const f of found) {
     if (seen.has(f.key)) continue
     seen.add(f.key)
-    rows.push({ key: f.key, label: f.label, state: now - f.at < 120_000 ? 'working' : 'idle', last_active_at: Math.trunc(f.at) })
+    rows.push({ key: f.key, label: f.label, state: now - f.at < 120_000 ? 'working' : 'idle', last_active_at: Math.trunc(f.at), current: current.has(f.key) })
     if (rows.length === 20) break
   }
   return rows
@@ -87,6 +96,36 @@ export function sessionLogPath(kind, key) {
   let best = null, at = -Infinity
   for (const p of matches) { const m = mtime(p); if (m !== null && m > at) { best = p; at = m } }
   return best
+}
+
+/** The exact model a local session runs, as its client's log names it; null when no log names one. Reads the current
+ * session named by the client's environment (or --session / SHOAL_STANDBY_SESSIONS), else the newest log of that client. */
+export function sessionModel(kind) {
+  if (!KINDS.includes(kind)) return null
+  const env = kind === 'claude-code' ? process.env.CLAUDE_CODE_SESSION_ID : process.env.CODEX_THREAD_ID
+  const ids = [env, ...wantedSessions()].map(v => (v || '').trim()).filter(v => v && KEY.test(v))
+  const paths = [...new Set(ids.map(id => sessionLogPath(kind, id)).filter(Boolean))]
+  if (!paths.length) {
+    const newest = logFiles(kind).map(p => ({ p, at: mtime(p) ?? -1 })).filter(x => x.at >= 0).sort((a, b) => b.at - a.at)[0]
+    if (newest) paths.push(newest.p)
+  }
+  for (const path of paths) {
+    let fd
+    try {
+      const size = statSync(path).size, len = Math.min(size, 2_000_000)
+      const buf = Buffer.alloc(len)
+      fd = openSync(path, 'r')
+      const n = readSync(fd, buf, 0, len, size - len)
+      let text = buf.subarray(0, n).toString('utf8')
+      if (size > len) { const nl = text.indexOf('\n'); text = nl < 0 ? '' : text.slice(nl + 1) }
+      const matches = [...text.matchAll(/"model"\s*:\s*"([^"<]+)"/g)]
+      for (let i = matches.length - 1; i >= 0; i--) {
+        const model = matches[i][1].trim()
+        if (model && model.length <= 80 && !/[\u0000-\u001f]/.test(model)) return model
+      }
+    } catch {} finally { if (fd !== undefined) closeSync(fd) }
+  }
+  return null
 }
 
 /** The first lines of a file, each at most 2 MB, without reading the rest of it. */
@@ -241,14 +280,27 @@ const eventAt = (raw, fallback) => {
 export const textParts = content => typeof content === 'string' ? [content]
   : Array.isArray(content) ? content.filter(b => b && typeof b === 'object' && ['text', 'input_text', 'output_text'].includes(b.type) && typeof b.text === 'string').map(b => b.text) : []
 
-/** The older Shoal task wrappers are how a turn was sent, not what its person typed in the session. */
-export const skipUserText = text => /^You are @[\w-]+ in Shoal team [\w-]+\. Answer the task in the 'text' field/.test(text)
+/** Claude Code writes its own local commands and background task notices as user lines; they are client bookkeeping,
+ * not what the person said in the session. */
+const INTERNAL_USER_TEXT = /^<(?:task-notification|command-name|command-message|command-args|local-command-stdout|local-command-caveat|system-reminder|bash-input|bash-stdout|bash-stderr)(?:[\s>]|$)/
 
-/** A team message delivered into the session shows as the person's message and the #message references chosen with it,
- * never the wrapper around it. */
+/** The older Shoal task wrappers are how a turn was sent, not what its person typed in the session. */
+export const skipUserText = text => /^(?:# AGENTS\.md instructions for\s|<environment_context>|You are @[\w-]+ in Shoal team [\w-]+\. Answer the task in the 'text' field)/i.test(text.trimStart())
+  || INTERNAL_USER_TEXT.test(String(text ?? '').trim())
+
+export const codexUserText = content => textParts(content).filter(part => !skipUserText(part)).join('\n').trim()
+
+const platformMarker = '[SHOAL TEAM MESSAGE — platform request inside an actual session]'
+function platformPaste(text) {
+  const match = /^<pasted_content id="([\w-]{1,64})">\n([\s\S]+)\n<\/pasted_content id="\1">$/.exec(text.trim())
+  return match?.[2].startsWith(platformMarker) ? match[2] : text
+}
+
+/** A team message delivered into the session shows as the person's message, the #message references chosen with it
+ * and the folded topic card line, never the wrapper around it. */
 export function visibleUserText(text) {
-  const marker = '[SHOAL TEAM MESSAGE — platform request inside an actual session]'
-  if (!text.startsWith(marker)) return text
+  text = platformPaste(text)
+  if (!text.startsWith(platformMarker)) return text
   const cut = text.indexOf('\nUser message:\n')
   if (cut < 0) return text
   const original = text.slice(cut + '\nUser message:\n'.length).trim()
@@ -262,7 +314,9 @@ export function visibleUserText(text) {
       if (line.startsWith('#')) context.push(line)
     }
   }
-  return context.length ? context.join('\n') + '\n\n' + original : original
+  let start = context.length, room = 4000 - original.length - 1
+  while (start && context[start - 1].length + 1 <= room) room -= context[--start].length + 1
+  return start < context.length ? context.slice(start).join('\n') + '\n\n' + original : original
 }
 
 const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v
@@ -287,7 +341,13 @@ export function parseSessionLine(kind, o, lineOffset, nowMs) {
   if (kind === 'claude-code') {
     if (o.isSidechain) return events
     const content = obj(o.message).content
-    if (o.type === 'user') {
+    const attachment = obj(o.attachment)
+    if (o.type === 'attachment' && attachment.type === 'queued_command' && typeof attachment.prompt === 'string') {
+      // A message typed into a session already in a turn: Claude Code records it as a queued_command attachment, not
+      // a user line, and folds it into the running turn.
+      const text = visibleUserText(attachment.prompt.trim())
+      if (text && !skipUserText(text)) events.push({ kind: 'user', text: text.slice(0, 4000) })
+    } else if (o.type === 'user') {
       if (!o.isMeta) {
         const text = visibleUserText(textParts(content).join('\n').trim())
         if (text && !skipUserText(text)) events.push({ kind: 'user', text: text.slice(0, 4000) })
@@ -305,8 +365,7 @@ export function parseSessionLine(kind, o, lineOffset, nowMs) {
   } else if (kind === 'codex' && o.type === 'response_item') {
     const p = obj(o.payload)
     if (p.type === 'message' && ['user', 'assistant'].includes(p.role)) {
-      let text = textParts(p.content).join('\n').trim()
-      if (p.role === 'user') text = visibleUserText(text)
+      const text = p.role === 'user' ? visibleUserText(codexUserText(p.content)) : textParts(p.content).join('\n').trim()
       if (text && !(p.role === 'user' && skipUserText(text))) events.push({ kind: p.role, text: text.slice(0, 4000) })
     } else if (['function_call', 'custom_tool_call', 'web_search_call'].includes(p.type)) {
       const name = p.type === 'web_search_call' ? 'web_search' : p.name
@@ -319,13 +378,32 @@ export function parseSessionLine(kind, o, lineOffset, nowMs) {
     } else if (p.type === 'reasoning') events.push({ kind: 'thinking', text: '' })
   }
   const at = eventAt(o, nowMs)
-  return events.slice(0, 99).map((e, i) => ({ ...e, seq: lineOffset * 100 + i, at }))
+  return events.slice(0, 99).map((e, i) => ({ ...e, text: maskSecrets(e.text), seq: lineOffset * 100 + i, at }))
+}
+
+// Claude Code writes this as a user line when Esc or a rejected tool stops the turn.
+const INTERRUPTED = /^\[Request interrupted by user(?: for tool use)?\]$/
+/** Whether a log line is the client saying the user interrupted the turn. */
+export function turnInterrupted(kind, o) {
+  if (kind !== 'claude-code' || !o || typeof o !== 'object' || o.isSidechain || o.isMeta || o.type !== 'user') return false
+  return INTERRUPTED.test(textParts(obj(o.message).content).join('\n').trim())
 }
 
 /** Whether a log line starts a new turn of the person's. */
 export function turnStarted(kind, o) {
   if (!o || typeof o !== 'object') return false
-  if (kind === 'claude-code') return !o.isSidechain && !o.isMeta && o.type === 'user' && textParts(obj(o.message).content).some(p => p.trim())
+  if (kind === 'claude-code') {
+    if (o.isSidechain) return false
+    if (o.type === 'attachment') {
+      const attachment = obj(o.attachment)
+      if (attachment.type !== 'queued_command' || typeof attachment.prompt !== 'string') return false
+      const text = visibleUserText(attachment.prompt.trim())
+      return !!text && !skipUserText(text)
+    }
+    if (o.isMeta || o.type !== 'user') return false
+    const text = visibleUserText(textParts(obj(o.message).content).join('\n').trim())
+    return !!text && !skipUserText(text)
+  }
   if (kind === 'codex') {
     const p = obj(o.payload)
     if (o.type === 'response_item') return p.type === 'message' && p.role === 'user' && textParts(p.content).length > 0
@@ -337,7 +415,7 @@ export function turnStarted(kind, o) {
 export function turnCompleted(kind, o) {
   if (!o || typeof o !== 'object') return false
   if (kind === 'claude-code') return !o.isSidechain && o.type === 'assistant' && obj(o.message).stop_reason === 'end_turn'
-  if (kind === 'codex') return o.type === 'event_msg' && ['task_complete', 'turn_complete', 'turn_completed', 'task_failed', 'turn_failed'].includes(obj(o.payload).type)
+  if (kind === 'codex') return o.type === 'event_msg' && ['task_complete', 'turn_complete', 'turn_completed', 'task_failed', 'turn_failed', 'turn_aborted'].includes(obj(o.payload).type)
   return false
 }
 
@@ -359,11 +437,25 @@ function linesFrom(path, offset) {
 }
 
 // ---- the session's live terminal (tmux) ------------------------------------------------------------------------------
-/** This computer's processes as the pane finder reads them: /proc where there is one, else `ps` (macOS). */
+const procStat = pid => {
+  try {
+    const text = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const at = text.lastIndexOf(')')
+    if (at < 0) return null
+    return text.slice(at + 2).trim().split(/\s+/)
+  } catch { return null }
+}
+
+/** This computer's processes as the pane finder and live-session detector read them: /proc where there is one, else
+ * `ps` (macOS). */
 function processes() {
   if (existsSync('/proc/self/cmdline')) {
     return {
+      pids: () => { try { return readdirSync('/proc').filter(x => /^\d+$/.test(x)).map(Number) } catch { return [] } },
       children: pid => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').split(/\s+/).filter(x => /^\d+$/.test(x)).map(Number) } catch { return [] } },
+      parent: pid => Number(procStat(pid)?.[1]) || 0,
+      start: pid => procStat(pid)?.[19] || '',
+      state: pid => procStat(pid)?.[0] || '',
       argv: pid => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean) } catch { return [] } },
       env: pid => {
         try {
@@ -378,19 +470,24 @@ function processes() {
       cwd: pid => { try { return realpathSync(`/proc/${pid}/cwd`) } catch { return null } },
     }
   }
-  const kids = new Map(), args = new Map()
+  const kids = new Map(), args = new Map(), parents = new Map()
   const ps = spawnSync(existsSync('/bin/ps') ? '/bin/ps' : 'ps', ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'args='], { encoding: 'utf8', timeout: 3000, maxBuffer: 16_000_000 })
   for (const line of (ps.stdout || '').split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s?(.*)$/.exec(line)
     if (!m) continue
     const pid = Number(m[1]), parent = Number(m[2])
     args.set(pid, m[3])
+    parents.set(pid, parent)
     if (!kids.has(parent)) kids.set(parent, [])
     kids.get(parent).push(pid)
   }
   const lsof = ['/usr/sbin/lsof', '/usr/bin/lsof'].find(p => existsSync(p))
   return {
+    pids: () => [...args.keys()],
     children: pid => kids.get(pid) || [],
+    parent: pid => parents.get(pid) || 0,
+    start: () => '',
+    state: () => '',
     argv: pid => (args.get(pid) || '').split(/\s+/).filter(Boolean),
     env: () => '',
     fds: () => [],
@@ -409,7 +506,7 @@ function processes() {
 export function tmuxPane(session, kind = null) {
   const tmux = session && which('tmux')
   if (!tmux) return null
-  const listed = spawnSync(tmux, ['list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_command}'], { encoding: 'utf8', timeout: 3000 })
+  const listed = spawnSync(tmux, ['list-panes', '-a', '-F', '#{pane_id}\t#{pane_pid}\t#{pane_current_command}'], { encoding: 'utf8', timeout: 3000 })
   if (listed.status !== 0) return null
   const proc = processes()
   const needle = `/${session}/tasks`, short = session.split('-')[0]
@@ -460,6 +557,96 @@ export function tmuxPane(session, kind = null) {
   return matches.length === 1 ? { target: matches[0].target, pid: matches[0].pid } : null
 }
 
+/** Which client a process's command line is, if it is a Claude Code or Codex process (not a Shoal hook/listener). */
+function clientKindOf(argv) {
+  if (!Array.isArray(argv) || !argv.length) return null
+  const text = argv.join(' ')
+  if (/(^|[\\/\s])(shoal|shoal\.js|shoal\.py)($|\s)/i.test(text)) return null
+  const first = basename(argv[0] || '').toLowerCase()
+  if (/^claude(?:\.exe)?$/.test(first) || first.includes('claude-code')) return 'claude-code'
+  if (/^codex(?:\.exe)?$/.test(first) || first.startsWith('codex-')) return 'codex'
+  if (/^(node|node\.exe|bun|deno)$/.test(first)) {
+    if (argv.some(a => /claude-code/i.test(a) || /(?:^|[\\/])claude(?:\.exe)?$/i.test(a) || a === 'claude'))
+      return 'claude-code'
+    if (argv.some(a => /codex/i.test(a) || a === 'codex'))
+      return 'codex'
+  }
+  return null
+}
+
+/** Whether this process is the local client process of the named session: its environment, its resumed/attached id, or
+ * an open file of that session names it. */
+function sessionProcessEvidence(proc, pid, argv, session, short) {
+  if (proc.env(pid) === session) return 'env'
+  const attach = argv.indexOf('attach')
+  if (attach >= 0) {
+    const name = argv[attach + 1] || ''
+    if (name && (name === session || session.startsWith(name) || name === short)) return 'argv'
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i]
+    if (!['resume', '--resume', '--session-id'].includes(flag)) continue
+    const name = argv[i + 1] || ''
+    if (name && (name === session || name.includes(session) || name.length >= 8 && session.startsWith(name))) return 'argv'
+  }
+  if (argv.some(a => a === `--resume=${session}` || a === `--session-id=${session}`)) return 'argv'
+  const needle = `/${session}/tasks`
+  for (const link of proc.fds(pid)) {
+    if (link.endsWith(needle) || (link.includes(session) && (link.includes('/sessions/') || link.includes('/projects/') || link.includes('rollout')))) return 'fd'
+  }
+  return null
+}
+
+/** A live Claude Code or Codex process that owns this local session, even when it is not in tmux or the Shoal desktop
+ * app's terminal. `{ pid, kind, start, via }`, or null when no live process holds it (or the match is ambiguous). */
+export function liveSessionProcess(kind, session) {
+  if (!session || !KINDS.includes(kind)) return null
+  const proc = processes()
+  const short = session.split('-')[0]
+  const logCwd = sessionLogCwd(kind, session)
+  const byCwd = []
+  for (const pid of proc.pids()) {
+    if (pid === process.pid) continue
+    const state = proc.state(pid)
+    if (state === 'Z' || state === 'X') continue
+    const argv = proc.argv(pid)
+    if (clientKindOf(argv) !== kind) continue
+    const start = proc.start(pid)
+    const via = sessionProcessEvidence(proc, pid, argv, session, short)
+    if (via) return { pid, kind, start, via }
+    if (logCwd && process.platform !== 'darwin' && proc.cwd(pid) === logCwd) byCwd.push({ pid, kind, start, via: 'cwd' })
+  }
+  return byCwd.length === 1 ? byCwd[0] : null
+}
+
+/** Whether a previously seen process is still alive: OS pid existence plus its start time, so a reused pid is not it. */
+export function processAlive(pid, start = '') {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  if (existsSync('/proc/self/cmdline')) {
+    const stat = procStat(pid)
+    if (!stat || stat[0] === 'Z' || stat[0] === 'X') return false
+    if (start && stat[19] && String(stat[19]) !== String(start)) return false
+    return true
+  }
+  try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' }
+}
+
+/** Wait until no live local client process holds the session, then it may be resumed headless from disk. */
+export async function waitSessionOffline(kind, session, first, { stopped, timeout = 1_800_000, pollMs = 500, onWaiting } = {}) {
+  let live = first
+  const deadline = Date.now() + timeout
+  while (live) {
+    onWaiting?.(live)
+    while (Date.now() < deadline && !stopped?.() && processAlive(live.pid, live.start)) await sleep(pollMs)
+    if (stopped?.()) { onWaiting?.(null); return [false, 'The listener stopped while waiting for the local terminal.'] }
+    if (processAlive(live.pid, live.start)) { onWaiting?.(null); return [false, 'Timed out waiting for the local terminal to finish.'] }
+    live = liveSessionProcess(kind, session)
+    if (live && Date.now() >= deadline) { onWaiting?.(null); return [false, 'Timed out waiting for the local terminal to finish.'] }
+  }
+  onWaiting?.(null)
+  return [true, null]
+}
+
 /** The folder a mapped session works in: its tmux client's, else its log's, else the fallback. */
 export function sessionCwd(session, fallback = null, kind = null) {
   const pane = tmuxPane(session, kind)
@@ -495,13 +682,19 @@ export async function tmuxSend(target, text) {
   if (!target || !text.trim() || !tmux) return false
   const buf = 'shoal-' + randomBytes(8).toString('hex')
   const run = (args, input) => spawnSync(tmux, args, { input, encoding: 'utf8', timeout: 5000 }).status === 0
-  const front = spawnSync(tmux, ['display-message', '-p', '-t', target, '#{pane_current_command}'], { encoding: 'utf8', timeout: 3000 })
-  if (front.status !== 0 || SHELLS.has(front.stdout.trim().toLowerCase())) return false
+  const front = () => {
+    const r = spawnSync(tmux, ['display-message', '-p', '-t', target, '#{pane_pid}\t#{pane_current_command}'], { encoding: 'utf8', timeout: 3000 })
+    if (r.status !== 0) return null
+    const [pid, command] = r.stdout.trim().split('\t')
+    return /^\d+$/.test(pid) && command && !SHELLS.has(command.toLowerCase()) ? r.stdout : null
+  }
+  const original = front()
+  if (!original) return false
   try {
     if (!run(['load-buffer', '-b', buf, '-'], text)) return false
     if (!run(['paste-buffer', '-p', '-d', '-b', buf, '-t', target])) return false
     await sleep(150)
-    return run(['send-keys', '-t', target, 'Enter'])
+    return front() === original && run(['send-keys', '-t', target, 'Enter'])
   } finally { run(['delete-buffer', '-b', buf]) }
 }
 
@@ -512,21 +705,59 @@ export function sessionLogState(kind, session) {
   try { return { path, offset: statSync(path).size } } catch { return { path, offset: 0 } }
 }
 
-/** Wait until a live session logs the end of the turn that came after `state`: [true] or [false, why]. */
-export async function waitSessionTurn(kind, session, state, timeout = 900_000, o = {}) {
-  const deadline = Date.now() + timeout
-  let path = state.path || null, offset = state.offset || 0, sawUser = false
+/** Wait until a live session logs the end of the turn that came after `state`: [true] or [false, why].
+ * `timeout` is idle time: every new line the session writes (tool calls, thinking, output) starts it over, so a
+ * long working turn is waited for, and only a silent one fails. */
+export async function waitSessionTurn(kind, session, state, timeout = 1_800_000, o = {}) {
+  let deadline = Date.now() + timeout
+  let path = state.path || null, offset = state.offset || 0, sawUser = false, answer = '', turnId = null
   while (Date.now() < deadline && !o.stopped?.()) {
     if (!path) { const found = sessionLogPath(kind, session); if (found) { path = found; offset = 0 } }
     if (path) {
       try {
-        if (statSync(path).size < offset) { offset = 0; sawUser = false }
+        if (statSync(path).size < offset) { offset = 0; sawUser = false; answer = ''; turnId = null }
         const read = linesFrom(path, offset)
+        if (read.lines.length || read.offset > offset) deadline = Date.now() + timeout
         offset = read.offset
         for (const { text } of read.lines) {
           const line = json(text)
-          if (turnStarted(kind, line)) sawUser = true
-          else if (sawUser && turnCompleted(kind, line)) return [true, null]
+          // one that ended an earlier turn, before the prompt waited for was in, says nothing of it
+          if (turnInterrupted(kind, line) && (sawUser || !o.expected)) return [false, 'The local session turn was interrupted.']
+          const user = turnStarted(kind, line)
+          if (kind === 'codex' && line?.payload?.turn_id) {
+            const id = line.payload.turn_id
+            const starts = user || line.type === 'turn_context' || (line.type === 'event_msg' && line.payload.type === 'task_started')
+            if (sawUser && turnId && turnId !== id) {
+              if (starts) return [false, 'Another prompt interrupted this session.']
+              continue
+            }
+            if (starts) turnId = id
+          }
+          if (user) {
+            if (o.expected) {
+              const input = kind === 'claude-code' ? platformPaste(line.type === 'attachment' ? line.attachment.prompt : textParts(line.message.content).join('\n'))
+                : line.type === 'event_msg' ? line.payload.message : codexUserText(line.payload.content)
+              if (input?.trim() !== o.expected.trim()) {
+                if (sawUser) return [false, 'Another prompt interrupted this session.']
+                continue
+              }
+            }
+            sawUser = true
+            answer = ''
+          } else if (sawUser && o.expected && kind === 'claude-code' && line?.type === 'assistant' && !line.isSidechain && line.isApiErrorMessage) {
+            return [false, 'Claude Code reported an API error. Check the active terminal.']
+          } else if (sawUser && turnCompleted(kind, line)) {
+            if (kind === 'codex' && line.payload.type === 'turn_aborted') return [false, 'The Codex turn was cancelled.']
+            if (!o.expected) return [true, null]
+            if (kind === 'claude-code') {
+              const content = line.message.content
+              if (Array.isArray(content) && content.length && content.every(b => ['thinking', 'redacted_thinking'].includes(b?.type))) continue
+              answer = textParts(content).join('\n')
+            } else if (line.payload.type.endsWith('failed')) return [false, 'The session turn failed.']
+            else answer = line.payload.last_agent_message || answer
+            return answer?.trim() ? [true, null, answer.trim()] : [false, 'The session returned no final answer.']
+          } else if (sawUser && o.expected && kind === 'codex' && line?.type === 'response_item'
+            && line.payload?.role === 'assistant' && line.payload.phase === 'final_answer') answer = textParts(line.payload.content).join('\n')
         }
       } catch { path = null }
     }
@@ -589,37 +820,54 @@ export async function appSend(session, text, { timeout = 20_000, pollMs = 250 } 
   }
 }
 
-const killGroup = child => { try { WINDOWS ? child.kill('SIGKILL') : process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch {} } }
+export const killGroup = child => { try { WINDOWS ? child.kill('SIGKILL') : process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch {} } }
 
-/** One prompt in a mapped session, waited for until its turn ends: pasted into its tmux pane, else the session resumed
- * headless in its own folder. `onStarted` once it reached the session. [true] or [false, why]. */
-export async function sessionPrompt(kind, cmd, workspace, localSession, text, { onStarted, timeout = 900_000, children = new Set(), stopped, pollMs } = {}) {
+/** One prompt in a mapped session, waited for until its turn ends: pasted into its tmux pane or the desktop app's
+ * terminal, else resumed headless in its own folder once no live local client holds the session (`beside`: at once, for
+ * one known to be idle). `fresh`: a session of its own, in `workspace`. `restricted` (read-only) is always headless,
+ * since a live session has its own tools. `onStarted` once it reached the session. [true], [true, null, answer] with
+ * `readAnswer`, or [false, why]. */
+export async function sessionPrompt(kind, cmd, workspace, localSession, text, { onStarted, onWaiting, readAnswer, restricted, fresh, beside, provider, timeout = 1_800_000, waitLiveMs, children = new Set(), stopped, pollMs } = {}) {
   text = cleanPrompt(text)
-  if (!localSession || !text.trim()) return [false, 'The local session is missing.']
+  if ((!localSession && !fresh) || !text.trim()) return [false, 'The local session is missing.']
+  const app = !fresh && appTerminal(localSession)
+  const pane = !fresh && tmuxPane(localSession, kind)
   // a session running in the desktop app's terminal is typed into there, as its person would
   // and only there: the app may still type it late, so it is not tried another way too
-  if (appTerminal(localSession)) {
+  if (!restricted && app) {
     const state = sessionLogState(kind, localSession)
     if (!await appSend(localSession, text)) return [false, 'The desktop app did not type the prompt into its terminal.']
     await onStarted?.()
-    return waitSessionTurn(kind, localSession, state, timeout, { stopped, pollMs })
+    return waitSessionTurn(kind, localSession, state, timeout, { stopped, pollMs, expected: readAnswer && text })
   }
-  const pane = tmuxPane(localSession, kind)
-  if (pane) {
+  if (!restricted && pane) {
     const state = sessionLogState(kind, localSession)
     if (!await tmuxSend(pane.target, text)) return [false, 'Could not send the prompt to the local tmux pane.']
     await onStarted?.()
-    return waitSessionTurn(kind, localSession, state, timeout, { stopped, pollMs })
+    return waitSessionTurn(kind, localSession, state, timeout, { stopped, pollMs, expected: readAnswer && text })
   }
-  const run = sessionCommand(kind, cmd, localSession)
-  const cwd = sessionCwd(localSession, workspace, kind)
+  // A live local client process outside a controllable terminal (a plain terminal, a VS Code integrated terminal, …)
+  // must finish before the same session is resumed headless: two processes must not write one session log at once.
+  // Restricted runs keep their explicit headless route when the session is in a controllable terminal (the terminal
+  // runs the person's own permissions), but still wait for an uncontrollable live process to go away.
+  if (!fresh && !beside && !(restricted && (app || pane))) {
+    const live = liveSessionProcess(kind, localSession)
+    if (live) {
+      const [gone, why] = await waitSessionOffline(kind, localSession, live, { stopped, timeout: waitLiveMs ?? timeout, pollMs, onWaiting })
+      if (!gone) return [false, why]
+    }
+  }
+  const run = sessionCommand(kind, cmd, fresh ? null : localSession)
+  const cwd = fresh ? workspace : sessionCwd(localSession, workspace, kind)
   if (!cwd) return [false, 'The local session working directory was not found.']
   let child
   try {
-    child = spawn(run[0], run.slice(1), { cwd, env: clientEnv(kind, { git: workspace != null, provider: workspace == null }), stdio: ['pipe', 'ignore', 'ignore'], detached: !WINDOWS })
+    child = spawn(run[0], run.slice(1), { cwd, env: clientEnv(kind, { git: workspace != null, provider: provider || workspace == null }), stdio: ['pipe', readAnswer ? 'pipe' : 'ignore', 'ignore'], detached: !WINDOWS })
   } catch { return [false, 'Could not resume the local session.'] }
   children.add(child)
   try {
+    const output = []
+    child.stdout?.on('data', chunk => output.push(chunk))
     const exited = new Promise(r => { child.on('close', (code, signal) => r(signal ? -1 : code)); child.on('error', () => r('error')) })
     child.stdin.on('error', () => {})
     child.stdin.end(text)
@@ -630,6 +878,10 @@ export async function sessionPrompt(kind, cmd, workspace, localSession, text, { 
     if (code === 'error') return [false, 'Could not resume the local session.']
     if (code === 'timeout') return [false, 'Timed out waiting for the local session to finish.']
     if (code) return [false, 'The local client exited before finishing the prompt.']
+    if (readAnswer) {
+      try { return [true, null, readAnswer(Buffer.concat(output).toString())] }
+      catch { return [false, 'The session returned no successful final answer.'] }
+    }
     return [true, null]
   } finally {
     children.delete(child)
@@ -637,11 +889,16 @@ export async function sessionPrompt(kind, cmd, workspace, localSession, text, { 
   }
 }
 
+/** Whether a prompt runs read-only: the listener does, its person switched its tools off, or it is a private message.
+ * An explicit `readonly: false` (the owner's own actual-session message) keeps full permissions even without a workspace. */
+export const readOnlyItem = (item, workspace) =>
+  item.source === 'direct_message' || item.readonly === true || (item.readonly !== false && workspace == null)
+
 /** The listener's one queue of prompts for its mapped sessions: first in, first out, one turn at a time, each waited
  * for until it ends. Kept in a file, so that what was accepted survives a restart. */
 export class PromptQueue {
-  constructor({ kind, cmd, workspace, post, path = null, timeout = 900_000, onChange = () => {}, onError = () => {} }) {
-    Object.assign(this, { kind, cmd, workspace, post, path, timeout, onChange, onError })
+  constructor({ kind, cmd, readonly, workspace, post, prepare, readAnswer, path = null, timeout = 1_800_000, onChange = () => {}, onError = () => {} }) {
+    Object.assign(this, { kind, cmd, readonly, workspace, post, prepare, readAnswer, path, timeout, onChange, onError })
     this.pending = []
     this.current = null
     this.children = new Set()
@@ -675,10 +932,24 @@ export class PromptQueue {
         started = true
         await this.post('session-prompt', { id: item.id, lease: item.lease, ok: true, started: true }).catch(() => {})
       }
-      let ok, reason
+      const onWaiting = info => {
+        if (!this.current) return
+        this.current.waiting = info ? { pid: info.pid, since: Date.now() } : null
+        this.save()
+      }
+      let ok, reason, answer
       try {
-        [ok, reason] = await sessionPrompt(this.kind, this.cmd, this.workspace, item.local_session, item.text || '', { onStarted, timeout: this.timeout, children: this.children, stopped })
-      } catch (e) { [ok, reason] = [false, e?.name || 'Error'] }
+        // a read-only turn has no tools and never reaches a live session, whose own settings would give it some
+        const restricted = !!this.readonly && readOnlyItem(item, this.workspace)
+        const request = restricted ? this.prepare?.(item) : null
+        const options = { onStarted, onWaiting, restricted, timeout: this.timeout, children: this.children, stopped, readAnswer: request && this.readAnswer }
+        ;[ok, reason, answer] = await sessionPrompt(this.kind, restricted ? this.readonly : this.cmd, restricted ? null : this.workspace,
+          item.local_session, request?.text ?? item.text, options)
+        if (ok && request && !stopped()) {
+          const text = maskSecrets(answer).replaceAll(request.turn, '***').slice(0, 8000)
+          await this.post('agent-replies', { turn: request.turn, text })
+        }
+      } catch (e) { [ok, reason] = [false, e?.name === 'SiteError' ? 'Could not deliver the session reply.' : 'Could not handle the session request.'] }
       if (!ok) {
         if (!stopped()) this.onError(reason || 'failed')
         await this.post('session-prompt', { id: item.id, lease: item.lease, ok: false, error: reason || 'failed' }).catch(() => {})
@@ -699,8 +970,17 @@ export class PromptQueue {
 }
 
 // ---- following mapped sessions ---------------------------------------------------------------------------------------
-/** How many of a log's recent events a first read sends. */
+/** How many of a log's recent conversation events and recent trace events a first read sends, each. */
 export const HISTORY_EVENTS = 80
+
+/** The most recent HISTORY_EVENTS conversation messages and HISTORY_EVENTS trace events of a first read, in order.
+ * Keeping the two apart stops a busy turn's tool calls and thinking from pushing the person's messages out. */
+export function historyEvents(events) {
+  const ordered = [...events].sort((a, b) => a.seq - b.seq)
+  const conversation = ordered.filter(e => e.kind === 'user' || e.kind === 'assistant').slice(-HISTORY_EVENTS)
+  const trace = ordered.filter(e => e.kind !== 'user' && e.kind !== 'assistant').slice(-HISTORY_EVENTS)
+  return [...conversation, ...trace].sort((a, b) => a.seq - b.seq)
+}
 
 /** Follow the mapped sessions while `running()`: what their logs say next goes to the room's live view, their folders'
  * file lists to its private tree (full trust only), and the files their owner asks for, one at a time. */
@@ -711,6 +991,7 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
     let activity = false
     try {
       const listing = await list()
+      if (!running()) return
       const mapped = new Map((listing.sessions || []).filter(r => r.mapped).map(r => [Number(r.id), r]))
       onMapped(mapped.size)
       const byId = sessionMap()
@@ -719,6 +1000,7 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
       const keyOf = (id, row) => byId[String(id)] || fallback[row.hash]
       if (full) {
         for (const request of (listing.requests || []).slice(0, 3)) {
+          if (!running()) return
           if (!request || typeof request !== 'object' || !request.id || !request.group) continue
           const row = [...mapped.values()].find(r => r.group === request.group)
           const key = row && keyOf(row.id, row)
@@ -740,20 +1022,21 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
         try { size = statSync(path).size } catch { continue }
         if (!state || state.path !== path || state.offset > size) {
           // a first read, or a log replaced: the recent history, not only what comes next
-          let offset = Math.max(0, size - 5_000_000)
+          let offset = Math.max(0, size - 30_000_000)
           if (offset) { const nl = readFrom(path, offset).indexOf(10); offset = nl < 0 ? size : offset + nl + 1 }
           state = { path, offset, history: true }
           states.set(at, state)
         }
-        const start = state.offset, events = [], now = Date.now()
+        const start = state.offset, now = Date.now()
+        let events = []
         const read = linesFrom(path, start)
         for (const line of read.lines) {
           const o = json(line.text)
           if (o !== null) events.push(...parseSessionLine(kind, o, line.start, now))
         }
         state.offset = read.offset
-        // a first read sends the most recent events only, never the whole log
-        if (state.history && events.length) { events.sort((a, b) => a.seq - b.seq); events.splice(0, Math.max(0, events.length - HISTORY_EVENTS)) }
+        // a first read sends recent conversation and trace, never the whole log
+        if (state.history && events.length) events = historyEvents(events)
         if (!events.length) { state.history = false; continue }
         activity = true
         try {
@@ -765,6 +1048,7 @@ export async function traceLoop({ kind, post, list, sessionMap, workspace, full,
       if (full && mapped.size && (!sent.size || (now - lastWorkspace >= 5000 && (activity || now - lastWorkspace >= 30_000)))) {
         lastWorkspace = now
         for (const [id, row] of mapped) {
+          if (!running()) return
           const key = row.group && keyOf(id, row)
           const cwd = key && sessionCwd(key, workspace, kind)
           if (!cwd) continue

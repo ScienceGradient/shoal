@@ -25,12 +25,12 @@ regexTarget = "secret"
 regexes = ['''^AKIAABCDEFGHIJKLMNOP$''', '''^ada:pa55word$''']
 
 [[allowlists]]
-description = "Made-up key in the command's standby test"
+description = "Made-up keys in the command's standby test"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''(^|/)cli/test/standby\.test\.js$''']
 regexTarget = "secret"
-regexes = ['''^0d9a7c1e-5b2f-4c3a-9e8d-7f6a5b4c3d2e$''']
+regexes = ['''^0d9a7c1e-5b2f-4c3a-9e8d-7f6a5b4c3d2e$''', '''^78fe5e2f-7d75-4030-a345-fad190d5ef20$''']
 
 [[allowlists]]
 description = "Made-up key in the command's team file test"
@@ -39,3 +39,11 @@ targetRules = ["generic-api-key"]
 paths = ['''(^|/)cli/test/team\.test\.js$''']
 regexTarget = "secret"
 regexes = ['''^sk-live-1234567890abcdef$''']
+
+[[allowlists]]
+description = "Made-up session id in the command's first-screen test"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)cli/test/home-live\.test\.js$''']
+regexTarget = "secret"
+regexes = ['''^01234567-89ab-cdef-0123-456789abcdef$''']

@@ -4,7 +4,7 @@ import { extname, join } from 'node:path'
 import { byId, clientEnv, which } from './clients.js'
 import { Exit, HOME, WINDOWS } from './home.js'
 
-// Each client's own sign-in to its model. Three sign in within a session or their app: for those this says how, since
+// Each client's own sign-in to its model. Four sign in within a session or their app: for those this says how, since
 // a session started from here would have the home folder for its workspace.
 const LOGIN = {
   'claude-code': { args: ['auth', 'login'] },
@@ -16,6 +16,8 @@ const LOGIN = {
   opencode: { args: ['auth', 'login'], hint: 'For a ChatGPT plan, choose OpenAI, then sign in with ChatGPT.' },
   'qwen-code': { inside: 'Qwen Code signs in within a session: start `qwen`, run /auth and choose Qwen Account with Subscription.' },
   cursor: { args: ['login'] },
+  // never `kimi` alone: the last Kimi CLI (1.52) run with no arguments installs Kimi Code unasked
+  kimi: { inside: 'Kimi Code signs in within a session: start `kimi` and run /login.' },
   antigravity: { inside: 'Antigravity signs in within its app: open it and follow the Google sign-in prompt.' },
 }
 

@@ -2,6 +2,7 @@
 // the package (it has no dependencies, so its folder is all of it) to ~/.shoal/cli/<version>/, and ~/.shoal/bin/shoal
 // runs it with the Node.js it was installed with. Hooks name that launcher by its full path, so a client started from
 // a dock icon, with a PATH of its own, still finds it; terminals find it through a link in a folder on their PATH.
+import { t } from './lang.js'
 import { execFileSync } from 'node:child_process'
 import { accessSync, constants, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { userInfo } from 'node:os'
@@ -140,9 +141,9 @@ export function addToRc(bin, shell = basename(process.env.SHELL || ''), loginOnl
   const added = rcs.filter(rc => !/\.local\/bin/.test(read(rc)))
   for (const rc of added) write(rc, read(rc) + RC_BLOCK)
   // a terminal that finds it already: only a login shell's profile could be missing it, and that is said only if added
-  if (loginOnly) return added.length ? [`Added ~/.local/bin to ${added.map(near).join(' and ')} too: agents' clients that run commands in a login shell (Codex) find \`shoal\`.`] : []
-  if (!added.length) return rcs.length ? [`Open a new terminal to find \`shoal\` (it is in ${near(bin)}).`] : []
-  return [`Added ~/.local/bin to your PATH in ${added.map(near).join(' and ')}: terminals opened from now on find \`shoal\`.`]
+  if (loginOnly) return added.length ? [t('Added ~/.local/bin to {files} too, so that Codex finds `shoal`.', { files: added.map(near).join(', ') })] : []
+  if (!added.length) return rcs.length ? [t('Open a new terminal to find `shoal` (it is in {folder}).', { folder: near(bin) })] : []
+  return [t('Added ~/.local/bin to your PATH in {files}: terminals opened from now on find `shoal`.', { files: added.map(near).join(', ') })]
 }
 
 const kitWrappers = () => [['shoal.cmd', `@"${cmdPath(LAUNCHER, HOME) || LAUNCHER}" %*\r\n`],

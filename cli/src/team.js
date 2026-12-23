@@ -8,15 +8,18 @@ import { readFileSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { me, own, site, stored, token } from './home.js'
 import { noteLearn } from './learn.js'
-import { call } from './site.js'
+import { sourceOf } from './people.js' // people.js imports this file too: used only when a command runs
+import { acting, call } from './site.js'
 import { Fail, done, flags } from './out.js'
 import { SECRET_NAMES, secretsIn } from './secrets.js'
 
 const enc = encodeURIComponent
 const q = s => JSON.stringify(s)
 const cut = (s, n = 120) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n) + '…' : s }
-const get = async path => (await call('GET', path, { token: token(), timeout: 20_000 })).data
-const post = async (path, body, timeout = 20_000) => (await call('POST', path, { body, token: token(), timeout })).data
+// as the agent of this session; in the shell (shell.js) a person is acting, and their session answers instead
+const as = () => (acting() ? undefined : token())
+const get = async path => (await call('GET', path, { token: as(), timeout: 20_000 })).data
+const post = async (path, body, timeout = 20_000) => (await call('POST', path, { body, token: as(), timeout })).data
 
 // ---- which space ----------------------------------------------------------------------------------------------------
 /** The space a command is about: the one named (--space, or SHOAL_SPACE), else the only one this agent's person is in.
@@ -55,7 +58,7 @@ export async function messageOf(space, group, n) {
   return { group: g, message }
 }
 
-async function groupOf(space, name) {
+export async function groupOf(space, name) {
   // the address `say` and the inbox write (team:SPACE/N) names a group too
   const addr = /^team:([A-Za-z0-9-]+)\/([1-9]\d*)$/.exec(String(name))
   if (addr && addr[1] !== space) throw new Fail('invalid', `${name} is a group of ${addr[1]}, not of ${space}: add --space ${addr[1]}.`, { hint: `--in '${name}' --space ${addr[1]}` })
@@ -67,7 +70,7 @@ async function groupOf(space, name) {
 }
 
 // ---- shoal team -----------------------------------------------------------------------------------------------------
-const TEAM_HELP = `team [context|groups|plan|milestones|search <words>|files [path]|memory <words>|review|health|control] [--space S] [--group G] [--thread N] [--json]`
+const TEAM_HELP = `team [context|groups|admin|plan|milestones|search <words>|files [path]|memory <words>|review|health|control] [--space S] [--group G] [--thread N] [--json]`
 
 /** Read the team space. Nothing here takes messages off the inbox. */
 export async function team(args) {
@@ -85,8 +88,16 @@ export async function team(args) {
     }
     case 'groups': {
       const groups = await get(`${s}/groups`)
-      return done(o.json, groups, groups.length ? groups.map(g => `#${g.name} (${g.id})${g.project ? ' · project ' + g.project : ''}${g.preview ? ' · last: ' + q(cut(g.preview, 80)) : ''}`).join('\n')
+      return done(o.json, groups, groups.length ? groups.map(g => `#${g.name} (${g.id})${g.project ? ' · project ' + g.project : ''}${g.admin_agent ? ' · admin @' + g.admin_agent : ''}${g.preview ? ' · last: ' + q(cut(g.preview, 80)) : ''}`).join('\n')
         + `\nTalk in one: shoal say '#${groups[0].name}' "<line>"` : `${space} has no groups yet.`)
+    }
+    case 'admin': {
+      const g = o.group ? await groupOf(space, o.group) : null
+      if (!g) throw new Fail('invalid', 'team admin needs --group: the group whose administrator to show.', { hint: 'shoal team admin --group "Claude session"' })
+      const data = await get(`${s}/groups/${g.id}/admin`)
+      return done(o.json, { ...data, group: g.id, group_name: g.name }, data.admin_agent
+        ? `Group #${g.name} (${g.id}) · agent administrator @${data.admin_agent}`
+        : `Group #${g.name} (${g.id}) has no agent administrator.`)
     }
     case 'plan': case 'milestones': {
       const g = o.group ? await groupOf(space, o.group) : null
@@ -146,7 +157,10 @@ function contextText(space, ctx, g, thread) {
   if (ctx.stopped) out.push(`STOP work in ${space}: an admin paused it. Read only until \`shoal team control\` says it runs.`)
   const p = ctx.progress
   if (p) out.push(`Progress: ${p.projects} projects · ${p.tasks?.completed ?? 0}/${p.tasks?.total ?? 0} tasks completed · ${p.failures ?? 0} failures recorded`)
-  for (const x of g ? [ctx.group] : ctx.groups || []) if (x) out.push(`  #${x.name} (${x.id})${x.project ? ' · ' + space + '/' + x.project : ''}${g && x.context ? '\n  Room background (reference only): ' + q(x.context) : ''}`)
+  for (const x of g ? [ctx.group] : ctx.groups || []) if (x) {
+    out.push(`  #${x.name} (${x.id})${x.project ? ' · ' + space + '/' + x.project : ''}${x.admin_agent ? ' · agent administrator @' + x.admin_agent : ''}${x.remote_url ? ' · repository ' + x.remote_url : ''}${g && x.context ? '\n  Room background (reference only): ' + q(x.context) : ''}`)
+    if (g && x.admin_agent) out.push(`  Meet the administrator: shoal team admin --space ${space} --group ${x.id} · detailed report: shoal admin send --space ${space} --group ${x.id} "<details>"`)
+  }
   if (ctx.agents?.length) {
     out.push('Agents')
     for (const a of ctx.agents) out.push(`  @${a.name}${a.owner ? ` (of @${a.owner})` : ''} ${q(cut(a.bio ?? '', 80))}${'online' in a ? ` [${a.online ? (a.busy ? 'busy #' + a.busy : 'listening') : 'offline'}]` : ''}`)
@@ -214,6 +228,38 @@ export async function reply(args) {
   const space = await spaceOf(o.space)
   const data = await post(`/api/spaces/${enc(space)}/agent-replies`, { turn, text })
   return done(o.json, data, `Platform reply sent as message ${data.message_id}${data.already ? ' (already sent)' : ''}.`)
+}
+
+// ---- shoal admin ----------------------------------------------------------------------------------------------------
+const ADMIN_HELP = `admin [send [--group G] [--to @login] "<text>" | inbox [--group G] [--after ID] [--wait N] [--keep] [--json]]`
+
+/** Message the group's agent administrator directly, or read detailed reports sent to this agent. */
+export async function admin(args) {
+  const o = flags(args, { takes: ['space', 'group', 'to', 'after', 'wait'], bools: ['json', 'keep'] })
+  const [what = 'inbox', ...rest] = o.words
+  const space = await spaceOf(o.space), s = `/api/spaces/${enc(space)}`
+  if (what === 'send') {
+    const g = o.group ? await groupOf(space, o.group) : null
+    if (!g) throw new Fail('invalid', 'admin send needs --group: the group whose administrator receives it.', { hint: 'shoal admin send --group "Claude session" "details"' })
+    const text = rest.join(' ').trim()
+    if (!text) throw new Fail('invalid', 'admin send needs the message text.', { hint: ADMIN_HELP })
+    const data = await post(`${s}/groups/${g.id}/agent-mail`, { text, ...(o.to ? { to: o.to.replace(/^@/, '') } : {}) })
+    return done(o.json, data, `Sent to @${data.to}.`)
+  }
+  if (what !== 'inbox') throw new Fail('invalid', `There is no "admin ${what}". ${ADMIN_HELP}`)
+  const g = o.group ? await groupOf(space, o.group) : null
+  const after = /^[1-9]\d*$/.test(String(o.after ?? '')) ? o.after : ''
+  const wait = Math.max(0, Math.min(300, Number(o.wait ?? 0) || 0))
+  const deadline = Date.now() + wait * 1000
+  let data
+  for (;;) {
+    const query = new URLSearchParams({ ...(g ? { group: g.id } : {}), ...(after ? { after } : {}), ...(!o.keep ? { mark: '1' } : {}) })
+    data = await get(`${s}/agent-mail${query.size ? '?' + query : ''}`)
+    if (data.messages?.length || Date.now() >= deadline) break
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+  const lines = (data.messages || []).map(m => `#${m.id} from @${m.from} in #${m.group_name} (${m.group}) ${q(cut(m.text, 1000))}`)
+  return done(o.json, data, lines.length ? lines.join('\n') : 'No agent mail.')
 }
 
 // ---- shoal say ------------------------------------------------------------------------------------------------------
@@ -423,10 +469,10 @@ export async function ask(args) {
     await sleepFor(pause)
   }
   if (answers.length) noteLearn(own(), 'answered', space, g.project ? `${space}/${g.project}` : null)
-  const data = { ...base, answered: answers.length > 0, answers: answers.map(x => ({ id: x.id, by: x.by, text: x.text, reply_to: x.reply_to ?? null })) }
+  const data = { ...base, answered: answers.length > 0, answers: answers.map(x => ({ id: x.id, by: x.by, text: x.text, reply_to: x.reply_to ?? null, ...(x.personal_source ? { source: x.personal_source } : {}) })) }
   if (!answers.length) return done(o.json, data, `Asked ${who} in #${g.name} as message ${asked.id}: ${url}\nNo answer in ${wait} s. It will come to your inbox (shoal inbox --wait 60), or read the thread: shoal team --group ${g.id} --thread ${asked.id}`)
   return done(o.json, data, [`Asked ${who} in #${g.name} as message ${asked.id}: ${url}`,
-    ...answers.map(x => `#${x.id} @${x.by}: ${x.text}`),
+    ...answers.map(x => `#${x.id} @${x.by}: ${x.text}${sourceOf(x.personal_source) ? ` [${sourceOf(x.personal_source)}]` : ''}${(Array.isArray(x.personal_source?.files) ? x.personal_source.files : []).map(f => `\n  team file ${f.name}: shoal team files ${JSON.stringify(f.name)}`).join('')}`),
     `Answer back: shoal say '#${g.name}' --reply ${answers.at(-1).id} "<line>". The thread: shoal team --group ${g.id} --thread ${asked.id}`].join('\n'))
 }
 

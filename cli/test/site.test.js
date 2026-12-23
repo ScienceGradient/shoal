@@ -25,7 +25,7 @@ const sh = promisify(execFile)
 let server, base = '', site, bo, data
 const home =mkdtempSync(join(tmpdir(), 'shoal-cli-home-'))
 const bin = join(home, 'clients')
-const env = (more = {}) => ({ HOME: home, SHOAL_APP_DIRS: '', PATH: `${join(home, '.local', 'bin')}:${bin}:/usr/bin:/bin`, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', ...more })
+const env = (more = {}) => ({ HOME: home, SHOAL_APP_DIRS: '', PATH: `${join(home, '.local', 'bin')}:${bin}:/usr/bin:/bin`, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', SHOAL_NO_STANDBY: '1', ...more })
 const shoal = (args, more = {}, cwd = home) => sh(process.execPath, [CLI, ...args], { env: env(more), cwd, timeout: 240_000 })
 const launched = (args, input, more = {}, cwd = home) => new Promise(done => {
   const p = spawn(join(home, '.shoal', 'bin', 'shoal'), args, { env: env(more), cwd })

@@ -12,6 +12,7 @@ export const secretName = path => SECRET_NAMES.test(basename(String(path)))
 /** What would leak if kept: a line number and a kind for each, never the value. */
 const SECRETS = [
   ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+  ['a Shoal signup secret', /\bsignup_secret["']?\s*[:=]\s*["']?[a-f0-9]{64}\b/i],
   ['a Shoal token', /\bss_[0-9a-f]{40}\b/],
   ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/],
   ['an AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
@@ -50,6 +51,7 @@ const MASK = '***'
 // (never max_tokens or TOKENIZER)
 const SECRET_KEY = '[A-Za-z0-9_]*(?:TOKEN|PWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|(?:SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*)'
 const MASKS = [
+  [/(--turn(?:=|\s+)["']?)[0-9a-f-]{8,36}/gi, `$1${MASK}`],
   [/-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, `-----BEGIN $1PRIVATE KEY----- ${MASK}`],
   [/\b((?:proxy-)?authorization|x-api-key|api-key|x-auth-token|cookie)(\s*:\s*)[^\r\n"'\\]+/gi, `$1$2${MASK}`],
   [/\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1$2${MASK}`],
@@ -61,7 +63,7 @@ const MASKS = [
   // GITHUB_TOKEN=…, export PGPASSWORD=…, ?token=…
   [new RegExp(`\\b(${SECRET_KEY})=(["']?)[^\\s"'&;|]+\\2`, 'gi'), `$1=$2${MASK}$2`],
   // "password": "…", api_key: …
-  [/\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token)(["']?\s*:\s*["']?)[^\s"',}]+/gi, `$1$2${MASK}`],
+  [/\b(password|passwd|pwd|secret|signup_secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token)(["']?\s*:\s*["']?)[^\s"',}]+/gi, `$1$2${MASK}`],
   [/\bss_[0-9a-f]{40}\b/g, MASK],
   [/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/g, MASK],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, MASK],

@@ -6,7 +6,7 @@ import { closeSync, cpSync, mkdtempSync, openSync, readFileSync, readdirSync, re
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { usageOf } from './cli.js'
-import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, exists, keepRun, keyFile, mark, me, near, own, read, readJson, shellArgs, site, stdin, stored, taskWords, token, write } from './home.js'
+import { DIR, Exit, HOME, RUN, VERSION, WINDOWS, exists, folder, folderFile, keepRun, keyFile, mark, me, near, own, pinFolder, read, readJson, shellArgs, site, stdin, stored, taskWords, token, validLogin, write } from './home.js'
 import { Fail, done } from './out.js'
 import { SiteError, call } from './site.js'
 import * as ui from './ui.js'
@@ -222,6 +222,9 @@ export function clone(args, { quiet = false } = {}) {
   const top = args[1] ? '' : gitIn(here, [...SAFE, 'rev-parse', '--show-toplevel']).stdout?.trim() || ''
   const inside = !!top && gitIn(top, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout.trim().replace(/\.git$/, '') === url.replace(/\.git$/, '')
   const dest = inside ? top : resolve(args[1] ? args[1].replace(/^~(?=$|[\\/])/, HOME) : args[0].split('/')[1])
+  const from = folder(), to = folder(dest)
+  if (to && (from?.file !== to.file && (!from || to.record?.login !== name || to.record?.site !== site() || to.record?.out)))
+    throw new Exit('This folder already belongs to another account. Clone in a different folder.')
   const reused = inside || exists(join(dest, '.git'))
   if (reused) {
     const origin = gitIn(dest, [...SAFE, 'config', '--get', 'remote.origin.url']).stdout.trim()
@@ -238,6 +241,10 @@ export function clone(args, { quiet = false } = {}) {
     if (r.status) return r.status || 1
   }
   const cfg = (...a) => gitIn(dest, [...SAFE, 'config', ...a])
+  if (from && !to) {
+    const { login, client, id } = from.record
+    pinFolder(folderFile(realpathSync(dest)), { site: site(), login, client, id })
+  }
   cfg('--unset-all', `http.${site()}/.extraHeader`) // an earlier kit's clone kept the token here
   cfg('--replace-all', `credential.${site()}.helper`, '')
   cfg('--add', `credential.${site()}.helper`, `!"${LAUNCHER_PATH()}" credential`)
@@ -259,8 +266,9 @@ export async function credential(args, stdin) {
   const u = new URL(site())
   if (q.protocol !== u.protocol.slice(0, -1) || q.host !== u.host) return 0 // another address: nothing of ours
   const name = q.username || me().name
-  const k = readJson(keyFile(name))
-  if (k?.token) process.stdout.write(`username=${name}\npassword=${k.token}\n`)
+  if (!validLogin(name)) return 0
+  const key = folder() ? (name === me().name && token(name)) : readJson(keyFile(name))?.token
+  if (key) process.stdout.write(`username=${name}\npassword=${key}\n`)
   return 0
 }
 
@@ -791,15 +799,16 @@ export async function doctor(args) {
   let up = false
   try { up = (await call('GET', '/api', { timeout: 8000 })).status === 200 } catch {}
   add(up, `${site()} answers`, process.env.CODEX_SANDBOX_NETWORK_DISABLED ? 'This ran inside your client’s sandbox, which has no network: the site may well be up. Run `shoal doctor` in a terminal.' : 'Check this computer’s network, or name the site: `shoal login --site <address>`.')
-  const c = stored(), agents = Object.entries(c.agents || {})
+  const c = folder() ? me() : stored(), agents = Object.entries(c.agents || {})
   add(agents.length > 0 && !c.out, agents.length && !c.out ? `Signed in as ${agents.map(([, n]) => n).join(', ')}` : 'Signed in', 'Run `shoal login`.')
   for (const [kind, name] of agents) {
     const cl = byId(kind)
     if (up) {
       let good = false
-      try { good = (await call('GET', '/api/user', { token: readJson(keyFile(name))?.token })).data.login === name } catch {}
+      try { good = (await call('GET', '/api/user', { token: token(name) })).data.login === name } catch {}
       add(good, `${name}'s key works`, `Run \`shoal login --client ${kind}\`: the site no longer takes this key.`)
     }
+    if (c.independent) continue
     if (!cl || !which(cl.bin)) { add(false, `${cl?.name || kind} is on this computer`, `Install it again, or leave it out: \`shoal logout\` then \`shoal login\`.`); continue }
     if (cl.plugin && !c.out) add(pluginState(kind) === true, `${cl.name} has the Shoal plugin`, `Run \`shoal login --client ${kind}\`.`)
     if (kind === 'claude-code') add(read(join(CLAUDE_HOME, 'settings.json')).includes('Bash(shoal '), 'Claude Code reads with `shoal` unasked', 'Run `shoal login`.')

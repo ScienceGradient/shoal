@@ -50,7 +50,7 @@ test('the plugin a client gets: its own events, this computer’s shoal by its f
   assert.match(readFileSync(join(p, 'shoal', 'skills', 'shoal', 'SKILL.md'), 'utf8'), /^---\nname: shoal\n/)
   assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), /shoal brief/)
   // no command shares the skill's name: Claude Code would hand a model asking for the skill the command instead
-  assert.deepEqual(readdirSync(join(p, 'shoal', 'commands')), ['brief.md'])
+  assert.deepEqual(readdirSync(join(p, 'shoal', 'commands')).sort(), ['brief.md', 'dispatch.md', 'enter.md', 'inbox.md', 'recall.md', 'team.md'])
   // and only a person starts it: its last words are "start nothing until I say so", and a model that reached for it by
   // itself when its person had asked for something stopped there ("go and deal with the review on your pull request")
   assert.match(readFileSync(join(p, 'shoal', 'commands', 'brief.md'), 'utf8'), /^---\n[\s\S]*?\ndisable-model-invocation: true\n---/)
@@ -174,10 +174,47 @@ test('the macOS handler for shoal:// is a background applet of its own that hand
   assert.match(script, /on open location u[\s\S]*\.shoal\/bin\/shoal[\s\S]*open-url/)
 })
 
+test('whose command it is: by what started it, not by the variables a client left in a terminal', async () => {
+  const { byPerson, isClient } = await import('../src/whose.js')
+  // [pid, parent, name, arguments]
+  const table = rows => new Map(rows.map(([pid, parent, comm, args = comm]) => [pid, { parent, comm, args }]))
+  const env = { CODEX_THREAD_ID: 't' }, seen = () => [], says = (pid, rows, o = {}) => byPerson(pid, { all: table(rows), seen, env, ...o })
+  const desk = [[9, 1, '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal'], [10, 9, 'login', 'login -pf ada'], [11, 10, '-zsh']]
+  assert.equal(says(11, desk), true, 'a window of the terminal app')
+  assert.equal(says(21, [[20, 1, '/Applications/Claude.app/Contents/MacOS/Claude'], [19, 20, '/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper'], [21, 19, '/bin/zsh']]), true, 'the terminal of a desktop app')
+  assert.equal(says(12, [...desk, [30, 11, '/opt/homebrew/bin/codex', 'codex resume'], [12, 30, '/bin/zsh', '/bin/zsh -lc shoal']]), false, 'run by codex')
+  for (const [comm, args] of [['node', 'node /opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js'], ['node', 'node --no-warnings /opt/homebrew/bin/gemini'], ['python3.12', 'python3.12 /x/bin/kimi'],
+    ['/x/.local/share/claude/versions/2.1.355', 'claude'], ['2.1.355', '/x/.local/share/claude/versions/2.1.355 --resume'], ['/Applications/A B/claude.app/Contents/MacOS/claude', '/Applications/A B/claude.app/Contents/MacOS/claude -p']]) assert.equal(isClient({ comm, args }, {}), true, args)
+  for (const [comm, args] of [['node', 'node /x/bin/npm run codex'], ['vim', 'vim codex'], ['/bin/zsh', '/bin/zsh -c codex'], ['Cursor Helper', 'Cursor Helper']]) assert.equal(isClient({ comm, args }, {}), false, args)
+  assert.equal(isClient({ comm: 'Cursor Helper', args: '' }, { CURSOR_AGENT: '1' }), true, 'its agent works in the editor’s terminals')
+  // tmux: the server has no parent that says anything, whoever looks at the pane does
+  const mux = [...desk, [40, 1, 'tmux', 'tmux new -s w'], [41, 40, '-zsh'], [42, 11, 'tmux', 'tmux attach'], [50, 11, 'claude'], [51, 50, 'tmux', 'tmux attach']]
+  assert.equal(says(41, mux, { seen: () => [42] }), true)
+  assert.equal(says(41, mux), false, 'a session a program made, with nobody looking')
+  assert.equal(says(41, mux, { seen: () => [51] }), false)
+  assert.equal(says(11, []), false, 'processes that cannot be read')
+  assert.equal(says(61, [[60, 1, 'SCREEN'], [61, 60, '-zsh']]), false)
+})
+
 test('an agent may sign its computer in for its person, but never widen what sessions may do', async () => {
   const { login } = await import('../src/login.js')
+  const { devices } = await import('../src/devices.js')
+  const vars = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SANDBOX', 'GEMINI_CLI', 'CURSOR_AGENT', 'OPENCODE_CLIENT'], was = vars.map(v => process.env[v])
+  for (const v of vars) delete process.env[v] // the tests may run in an agent's session themselves
   process.env.CODEX_THREAD_ID = 't-1'
-  try { await assert.rejects(login(['--allow-writes']), /Only your person/) } finally { delete process.env.CODEX_THREAD_ID }
+  try {
+    await assert.rejects(login(['--allow-writes']), /Only your person runs `shoal login --allow-writes`.*CODEX_THREAD_ID is set in it.*open a new window/)
+    process.env.CLAUDECODE = '1'
+    await assert.rejects(devices(['allow']), /Only your person runs `shoal devices allow`.*CLAUDECODE, CODEX_THREAD_ID are set in it/)
+  } finally { delete process.env.CODEX_THREAD_ID; delete process.env.CLAUDECODE }
+  const tty = process.stdout.isTTY
+  try {
+    process.stdout.isTTY = false
+    await assert.rejects(devices(['allow']), /ask them to run it in a terminal of their own/, 'no variable, and no terminal either')
+  } finally {
+    process.stdout.isTTY = tty
+    vars.forEach((v, i) => { if (was[i] !== undefined) process.env[v] = was[i] })
+  }
 })
 
 test('installing itself again from a path that is a link to its own copy never takes that copy away', async () => {
@@ -839,7 +876,7 @@ test('what the command installs runs with the Node.js the command ran with, by i
   if (!existsSync(join(dirname(process.execPath), 'npm'))) return t.diagnostic('no npm beside this Node.js: shoal update was not run')
   lend(pc, 'tar')
   if (process.platform === 'linux') lend(pc, 'gzip') // GNU tar runs gzip for -z; macOS's bsdtar has it built in
-  const r = await pc.shoal(['update'], { env: { SHOAL_CLI_SOURCE: new URL('..', import.meta.url).pathname, SHOAL_NO_LINK_HANDLER: '1', npm_config_offline: 'true', npm_config_update_notifier: 'false' } })
+  const r = await pc.shoal(['update'], { env: { SHOAL_CLI_SOURCE: new URL('..', import.meta.url).pathname, SHOAL_NO_LINK_HANDLER: '1', SHOAL_NO_STANDBY: '1', npm_config_offline: 'true', npm_config_update_notifier: 'false' } })
   assert.equal(r.code, 0, r.err + r.out)
   assert.match(r.out, new RegExp(`shoal ${version.replaceAll('.', '\\.')} is the newest; each client is set up again\\.`))
   const now = readFileSync(launcher, 'utf8')
@@ -853,7 +890,7 @@ test('where the app is installed, the link handler this command made earlier goe
   mkdirSync(join(h, 'Applications', 'Shoal.app'))
   const install = new URL('../src/install.js', import.meta.url).pathname
   const [app, handler] = JSON.parse(execFileSync(process.execPath, ['-e', `import(${JSON.stringify(install)}).then(m => console.log(JSON.stringify([m.theApp(), m.linkHandler({ register: false })])))`],
-    { env: { SHOAL_APP_DIRS: '', HOME: h, USERPROFILE: h, PATH: '/usr/bin:/bin', SHOAL_NO_LINK_HANDLER: '1' }, encoding: 'utf8' }))
+    { env: { SHOAL_APP_DIRS: '', HOME: h, USERPROFILE: h, PATH: '/usr/bin:/bin', SHOAL_NO_LINK_HANDLER: '1', SHOAL_NO_STANDBY: '1' }, encoding: 'utf8' }))
   assert.match(app, /\/Applications\/Shoal( Workbench)?\.app$/)
   assert.equal(handler, null, 'no handler is made beside the app')
   assert.equal(existsSync(made), false, 'and the one made before it came is gone')
@@ -1208,7 +1245,7 @@ test('shoal help <command> says how one command is used, with an example; a comm
   for (const words of [['frob'], ['help', 'frob'], ['frob', '--help']]) {
     const r = await pc.shoal(words)
     assert.deepEqual([r.code, r.out], [2, ''], words.join(' '))
-    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, team, inbox, reply, say, draft, send, ask, standby, relay, save, api, clone, push, fetch, wait, open, status, usage, test, run, update, login, auth, logout, uninstall, help\. `shoal help <command>` shows how one is used\.\n$/)
+    assert.match(r.err, /^shoal: no command "frob"\. Commands: brief, guide, task, report, release, state, get, tasks, team, spaces, who, read, join, decline, shell, statusline, inbox, admin, reply, say, draft, send, ask, sessions, devices, dispatch, race, switch, recall, consult, standby, relay, save, api, clone, push, fetch, wait, open, status, usage, test, run, update, signup, login, auth, logout, uninstall, help\. `shoal help <command>` shows how one is used\.\n$/)
   }
   assert.match((await pc.shoal(['help'])).out, /^shoal \d+\.\d+\.\d+ — [\s\S]*shoal help <command> /, 'alone, every command')
   // the site's manual names `shoal test`: it is `shoal doctor`, the same checks
@@ -1368,4 +1405,37 @@ test('a lesson is due once a session did work worth one, in a team space, and is
   // "self" (a command typed outside any client's session) keeps nothing
   learn.noteLearn('self', 'done')
   assert.equal(await learn.dueAtStop('self', spaces), false)
+})
+
+test('a repository is the same on every computer that cloned it: owner/name of its remote, however it was cloned', async () => {
+  const { remoteNameOf } = await import('../src/project.js')
+  for (const url of ['git@github.com:Tide-Lab/Harbor.git', 'https://github.com/tide-lab/harbor', 'https://someone:secret@github.com/tide-lab/harbor.git/', 'ssh://git@work-alias:2222/tide-lab/harbor.git\n', 'work:tide-lab/harbor'])
+    assert.equal(remoteNameOf(url), 'tide-lab/harbor', url)
+  for (const url of ['', 'harbor', 'https://example.com/'])
+    assert.equal(remoteNameOf(url), null, url)
+})
+
+test('what a listener adds to a session it reports: repository, branch and a title with keys masked, and nothing for a session in no repository', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shoal-origin-')), cfg = join(dir, 'claude'), repo = join(dir, 'harbor'), bare = join(dir, 'notes')
+  const was = process.env.CLAUDE_CONFIG_DIR
+  try {
+    for (const d of [repo, bare, join(cfg, 'projects', 'p')]) mkdirSync(d, { recursive: true })
+    const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' })
+    git('init', '-q'); git('remote', 'add', 'origin', 'git@github.com:Tide-Lab/Harbor.git')
+    const log = (key, cwd, text) => writeFileSync(join(cfg, 'projects', 'p', key + '.jsonl'), JSON.stringify({ type: 'user', cwd, gitBranch: 'tides', message: { role: 'user', content: text } }) + '\n')
+    log('in-repo', repo, 'deploy with --token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 then check the tide table')
+    log('no-repo', bare, 'a private note')
+    process.env.CLAUDE_CONFIG_DIR = cfg
+    const { sessionOrigin, repoId } = await import('../src/project.js')
+    const a = sessionOrigin('claude-code', 'in-repo')
+    assert.equal(a.repo, repoId(repo))
+    assert.match(a.repo, /^[0-9a-f]{64}$/)
+    assert.equal(a.branch, 'tides')
+    assert.match(a.title, /^deploy with --token \*\*\* then check the tide table$/)
+    assert.deepEqual(sessionOrigin('claude-code', 'no-repo'), { branch: 'tides' }, 'no title leaves for a folder that is no repository')
+    assert.deepEqual(sessionOrigin('claude-code', 'missing'), {})
+  } finally {
+    if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

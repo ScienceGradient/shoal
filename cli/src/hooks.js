@@ -11,7 +11,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, closeSync, openSync, readdirSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { DIR, ENTRY, Exit, HOME, KIT, RUN, WINDOWS, age, exists, gone, keepRun, mark, markName, me, readJson, save, sid, site, stored, taskMark, taskWords, token } from './home.js'
+import { DIR, ENTRY, Exit, HOME, KIT, RUN, WINDOWS, age, exists, folder, gone, keepRun, mark, markName, me, readJson, save, sid, site, stored, taskMark, taskWords, token } from './home.js'
 import { Fail, done } from './out.js'
 import { call } from './site.js'
 
@@ -123,6 +123,7 @@ const onSite = here => projectAt(here) !== null
  * of its projects. Of any other session of the person's nothing is read and nothing sent. */
 export function worksHere(session, d) {
   const here = resolve(d.cwd || process.cwd())
+  if (folder(here) || folder()) return false
   for (let x = here; ; x = dirname(x)) {
     if (x !== HOME && exists(join(x, '.shoal', 'shoal.py'))) return false // a folder set up as an agent of its own speaks for itself
     if (dirname(x) === x) break
@@ -196,6 +197,29 @@ export async function listen(argv, stdin) {
   save(me_, String(process.pid)) // one listener a session: the next Stop's takes this one's place
   const mine = () => readJson(me_) === String(process.pid)
   const pid = Number(process.env.CLAUDE_PID || 0)
+  // work it gave to another of its person's computers (dispatch.js): the answer wakes it whatever else is listened for
+  const back = await givenFrom(session)
+  let over = false
+  const answered = !back ? Promise.resolve(0) : (async () => {
+    while (!over && Date.now() / 1000 - since < LISTEN_S && mine() && alive(pid)) {
+      const m = readJson(mark(session)) || {}
+      if ((m.state === 'working' || m.state === 'ended') && (m.at ?? 0) > since + 1) break
+      const got = back.resultsFor(session)
+      if (got.text) {
+        gone(me_) // whatever is being asked of the site is left for this session's next listener
+        await new Promise(r => process.stderr.write(got.text + '\n', r))
+        got.ack()
+        process.exit(2) // at once: a question to the site may still be open
+      }
+      await sleep(1000)
+    }
+    return 0
+  })()
+  const code = await listening(session, { since, mine, pid })
+  if (code) over = true
+  return code || await answered
+}
+async function listening(session, { since, mine, pid }) {
   const watch = binding(session).task ? (await import('./watch.js')).delivery : null
   let hears = true // whether its person speaks to sessions from the site
   let team = true // whether the site keeps a team inbox for it (one that refuses it is not asked again)
@@ -266,6 +290,24 @@ export async function listen(argv, stdin) {
 }
 
 // ---- the brief, and what happened on the site meanwhile --------------------------------------------------------------
+export async function readBrief(session, input) {
+  if (input === undefined) return brief(session, null, false)
+  let target = input.trim()
+  const base = site()
+  if (target === base || target.startsWith(base + '/') || target.startsWith(base + '?') || target.startsWith(base + '#')) {
+    const [path, hash] = target.slice(base.length).split('#')
+    const [page] = path.split('?')
+    if (!page || page === '/') return brief(session, null, false)
+    target = page.replace(/\/$/, '')
+    if (/^\/[^/]+\/[^/]+$/.test(target) && /^\d/.test(hash)) target += '#' + hash
+  }
+  if (!/^\/?[\w-]+\/[\w-]+(?:(?:\/(?:issues|pull)\/|#)[1-9]\d*)?\/?$/.test(target)) {
+    throw new Exit(`shoal brief takes a project, issue or PR link on ${base}, or 'owner/repo#n'.`)
+  }
+  const { data } = await call('GET', '/api/brief?' + new URLSearchParams({ target }), { token: token(), text: true })
+  return data
+}
+
 /** The agent's brief. Given a session, the site notes that it read it; at its start it also hears that the session
  * started (idle): a start is one call. Read by hand later (start=false), the session's state stays as it is. */
 export async function brief(session = '', model = null, start = true, cwd = null) {
@@ -356,6 +398,12 @@ async function teamMail(o) {
   } catch { return null }
 }
 
+/** The records of work this session gave to another computer, where it has some it has not heard the end of; else null. */
+async function givenFrom(session) {
+  if (!exists(join(DIR, 'terminal', 'sent'))) return null
+  try { const s = await import('./sent.js'), { ended, open } = s.waitingFor(session); return ended.length || open.length ? s : null } catch { return null }
+}
+
 /** The ask for a lesson, once a session, when its work was worth one (learn.js); '' when not. */
 const lessonFor = async (session, here) => (await import('./learn.js')).takeLesson(session, () =>
   String(binding(session).task ?? '').split('#')[0] || (here ? projectAt(here) : null))
@@ -425,8 +473,10 @@ export async function hook(argv, stdin) {
     const n = await news(session, e)
     // a lesson due since the last turn's end comes with the person's next prompt, before anything else
     const lesson = e === 'userpromptsubmit' && ['codex', 'claude-code'].includes(me().client) ? await lessonFor(session, here) : ''
-    const text = [lesson, n.text].filter(Boolean).join('\n\n')
+    const back = newsEvent(e) ? (await givenFrom(session))?.resultsFor(session) : null
+    const text = [lesson, back?.text, n.text].filter(Boolean).join('\n\n')
     if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: newsEvent(e), additionalContext: text } }) + '\n')
+    back?.ack()
     n.ack()
   }
   // what the session used, when a turn or the session ends (meter.js); at a start, whatever moved since it was last read

@@ -16,7 +16,7 @@ let t, general, research, adaHome, bobHome
 /** Run shoal as a process: its code, stdout and stderr. */
 function shoal(home, args, { input = '', env = {} } = {}) {
   return new Promise(done => {
-    const p = spawn(process.execPath, [CLI, ...args], { env: { HOME: home, SHOAL_APP_DIRS: '', PATH: '/usr/bin:/bin', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', ...env }, cwd: home })
+    const p = spawn(process.execPath, [CLI, ...args], { env: { HOME: home, SHOAL_APP_DIRS: '', PATH: '/usr/bin:/bin', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', SHOAL_NO_STANDBY: '1', ...env }, cwd: home })
     const chunks = []
     let err = ''
     p.stdout.on('data', b => { chunks.push(b) }); p.stderr.on('data', b => { err += b })

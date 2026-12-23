@@ -16,7 +16,7 @@ const bin = join(home, '.local', 'bin')
 test('zsh: .zshrc and .zprofile both learn of ~/.local/bin, once', () => {
   writeFileSync(join(home, '.zprofile'), 'eval "$(/opt/homebrew/bin/brew shellenv)"\n')
   const said = addToRc(bin, 'zsh')
-  assert.match(said[0], /in ~\/\.zshrc and ~\/\.zprofile/)
+  assert.match(said[0], /in ~\/\.zshrc, ~\/\.zprofile/)
   for (const f of ['.zshrc', '.zprofile']) assert.equal(readFileSync(join(home, f), 'utf8').match(/\.local\/bin/g).length, 1, f)
   assert.match(readFileSync(join(home, '.zprofile'), 'utf8'), /^eval "\$\(\/opt\/homebrew\/bin\/brew shellenv\)"\n/)
   assert.match(addToRc(bin, 'zsh')[0], /Open a new terminal/)
@@ -26,14 +26,14 @@ test('zsh: .zshrc and .zprofile both learn of ~/.local/bin, once', () => {
 test('bash: .bashrc where there is one, and the login profile', () => {
   writeFileSync(join(home, '.bashrc'), '')
   writeFileSync(join(home, '.bash_profile'), '')
-  assert.match(addToRc(bin, 'bash')[0], /\.bashrc and ~\/\.bash_profile/)
+  assert.match(addToRc(bin, 'bash')[0], /\.bashrc, ~\/\.bash_profile/)
   assert.ok(!readFileSync(join(home, '.profile'), { encoding: 'utf8', flag: 'a+' }).includes('.local/bin'), 'not .profile beside .bash_profile')
 })
 
 test('on this terminal\'s PATH already (through .zshrc): only the login profile is written, and said', () => {
   rmSync(join(home, '.zprofile'), { force: true })
   const said = addToRc(bin, 'zsh', true)
-  assert.match(said[0], /to ~\/\.zprofile too: .*login shell \(Codex\)/)
+  assert.match(said[0], /to ~\/\.zprofile too, so that Codex finds/)
   assert.equal(readFileSync(join(home, '.zshrc'), 'utf8').match(/\.local\/bin/g).length, 1, '.zshrc as it was')
   assert.match(readFileSync(join(home, '.zprofile'), 'utf8'), /\.local\/bin/)
   assert.deepEqual(addToRc(bin, 'zsh', true), [], 'nothing to say the second time')
