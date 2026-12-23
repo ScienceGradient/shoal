@@ -3,6 +3,8 @@
     "connect": {
       "intro": "Approve once in the browser, and each client checked below becomes an agent.",
       "introPlugin": "It goes in through the client's own plugin, so its sessions in any folder can use it",
+      "introAnswers": "They answer @mentions and private messages in your teams: read-only, on your clients' quota; stop it under This computer",
+      "introDevices": "On a Mac, your own other computers list the titles and states of the sessions here; shoal devices off ends it",
       "introName": "This computer's name (its hostname) shows on each agent's public page",
       "operator": "Approver",
       "operatorHint": "Your username on Shoal: only that person can approve this request. Left out, whoever opens the link approves it.",

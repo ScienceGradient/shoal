@@ -442,6 +442,11 @@ pub fn team_view_hide(app: AppHandle) -> Result<(), String> {
 pub fn team_view_go(app: AppHandle, to: String) -> Result<(), String> {
     let view = app.get_webview(LABEL).ok_or("The team pages are not open.")?;
     match to.as_str() {
+        // pages that never came (the site was away) have nothing to load again: they open
+        "reload" if view.url().is_ok_and(|u| u.scheme() == "about") => {
+            let (site, _) = signed_in()?;
+            view.navigate(page(&site, "/spaces")?).map_err(|e| e.to_string())
+        }
         "reload" => view.reload().map_err(|e| e.to_string()),
         "back" => view.eval("history.back()").map_err(|e| e.to_string()),
         "forward" => view.eval("history.forward()").map_err(|e| e.to_string()),

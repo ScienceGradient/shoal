@@ -6,6 +6,7 @@ import { server } from "./server";
 
 const TAURI = "http://tauri.local";
 const SITE = "https://shoal.example";
+const UNREACHABLE = 'shoal.errors.unreachable {"site":"shoal.example","error":"timed out"}';
 
 /**
  * A stand-in for the shell's person and their team spaces: who is signed in (`login`, null while nobody is), their
@@ -31,6 +32,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     used: {} as Record<string, { input: number; output: number; cacheRead: number; cost: string }>,
     standby: null as StandbyStatus | null,
     signIn: "pending" as "pending" | "approved",
+    /** The site does not answer: what every ask of the person's then fails with (`shoal.errors.unreachable`) */
+    unreachable: false,
     /** What approving the agents this computer asked for answers, as the person (`shoal_person_approve_agents`) */
     approveAgents: (_code: string) => ["ada-claude"] as string[] | null,
     /** The page the app's view of the site shows, as `team_view_url` answers */
@@ -50,12 +53,17 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     http.post(`${TAURI}/${command}`, async ({ request }) => {
       const args = await request.json().catch(() => ({}));
       backend.calls.push([command, args]);
-      return HttpResponse.json((work(args) ?? null) as never);
+      try {
+        return HttpResponse.json((work(args) ?? null) as never);
+      } catch (e) {
+        return new HttpResponse((e as Error).message, { status: 500 });
+      }
     });
   server.use(
     answer("shoal_person", () => ({ site: SITE, login: backend.login })),
     answer("shoal_person_sign_in", () => ({ userCode: "WXYZ-1234", verificationUri: `${SITE}/desktop/WXYZ-1234`, expiresIn: 900 })),
     answer("shoal_person_sign_in_poll", () => {
+      if (backend.unreachable) throw new Error(UNREACHABLE);
       if (backend.signIn !== "approved") return { state: "pending" };
       backend.login = "ada";
       return { state: "approved", login: "ada" };
@@ -64,8 +72,9 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
     answer("shoal_person_sign_out", () => {
       backend.login = null;
     }),
-    answer("shoal_person_me", () =>
-      backend.login && !backend.ended
+    answer("shoal_person_me", () => {
+      if (backend.unreachable) throw new Error(UNREACHABLE);
+      return backend.login && !backend.ended
         ? {
             login: backend.login,
             avatar_url: "",
@@ -73,8 +82,8 @@ export function fakeTeam(start: { login?: string | null; spaces?: string[]; agen
             spaces: backend.spaces.map((login) => ({ login, description: "", role: "admin", avatar_url: "", agents: backend.agents })),
             invitations: [],
           }
-        : null,
-    ),
+        : null;
+    }),
     answer("team_view_show", ({ path }) => {
       if (path) backend.viewUrl = `${SITE}${path}`;
       return backend.viewReady;

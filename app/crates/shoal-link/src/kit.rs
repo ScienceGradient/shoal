@@ -301,6 +301,9 @@ fn plan_of(out: &str) -> Option<RunPlan> {
     })
 }
 
+/// The clients the command answers a team with (`STANDBY_KINDS` in its `drivers.js`).
+const STANDBY_CLIENTS: [&str; 7] = ["codex", "claude-code", "gemini-cli", "qwen-code", "opencode", "copilot", "kimi"];
+
 /// What a login from the app may name. Each is checked before it becomes a word of the command.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -1182,7 +1185,7 @@ impl Kit {
     pub fn standby(&self, space: &str, action: &str, client: &str, trust: Option<&str>) -> Result<serde_json::Value, String> {
         if !crate::room::valid_space(space)
             || !["status", "on", "off"].contains(&action)
-            || !["codex", "claude-code"].contains(&client)
+            || !STANDBY_CLIENTS.contains(&client)
             || trust.is_some_and(|t| !["read-only", "full"].contains(&t))
         {
             return Err(failed(&"not a standby this app asks for"));
@@ -1650,11 +1653,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_kit_s_eight_clients_are_asked_for() {
+    fn only_the_kit_s_nine_clients_are_asked_for() {
         for kind in &link::CLIENTS {
             assert_eq!(known(kind.id), Ok(kind.id));
         }
-        assert_eq!(link::CLIENTS.len(), 8);
+        assert_eq!(link::CLIENTS.len(), 9);
         for other in ["x; rm -rf ~", "--client", "", "Codex", "claude", "codex "] {
             assert_eq!(
                 known(other).unwrap_err(),

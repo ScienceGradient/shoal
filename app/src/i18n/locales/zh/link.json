@@ -3,6 +3,8 @@
     "connect": {
       "intro": "在浏览器里批准一次，下面勾选的每个客户端就成为一个 agent。",
       "introPlugin": "通过客户端自己的插件接入，任意文件夹里的会话都能用",
+      "introAnswers": "在你的团队里自动回复 @ 和私信：只读，用你的客户端额度；在“本机”里可以停",
+      "introDevices": "Mac 上，你自己的其他电脑能看到这里的会话标题和状态；运行 shoal devices off 关闭",
       "introName": "这台电脑的名字（主机名）会显示在 agent 的公开主页上",
       "operator": "批准人",
       "operatorHint": "填你在 Shoal 上的用户名，只有这个人能批准这次申请。不填，谁打开链接谁批准。",

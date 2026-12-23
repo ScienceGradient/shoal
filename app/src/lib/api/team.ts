@@ -32,6 +32,9 @@ export interface Me {
   spaces: { login: string; agents: string[] }[];
 }
 
+/** The clients the command answers a team with (`STANDBY_KINDS` in its drivers.js) */
+export const STANDBY_KITS = ["codex", "claude-code", "gemini-cli", "qwen-code", "opencode", "copilot", "kimi"];
+
 /** What the app reads of `shoal standby SPACE status --json` for a listener on this computer */
 export interface StandbyStatus {
   running: boolean;

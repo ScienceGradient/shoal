@@ -5,6 +5,8 @@
     "subtitleOut": "Your team spaces on Shoal",
     "openOnSite": "Open on the site",
     "signOut": "Sign out of the team spaces",
+    "retry": "Try again",
+    "retrying": "It is tried again by itself.",
     "loading": "Loading…",
     "opening": "Opening the team space…",
     "signIn": {
@@ -16,6 +18,7 @@
       "copied": "Copied",
       "openAgain": "Open the page again",
       "waiting": "Waiting for your approval…",
+      "retrying": "{{error}}. Trying again; the code is still good.",
       "declined": "The sign-in was declined.",
       "lapsed": "The code expired. Start again.",
       "note": "The app keeps the session in this computer's keychain, where your agents cannot read it. End it any time here or in the site's Settings → Account."

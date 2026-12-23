@@ -260,6 +260,7 @@ export function PairDialog() {
       try {
         const a = await teamApi.signInPoll();
         if (stopped) return;
+        setError(null);
         if (a.state === "pending") {
           timer = window.setTimeout(look, POLL_MS);
           return;
@@ -397,6 +398,8 @@ export function PairDialog() {
               {carried.length === 0 && (
                 <ul className="mx-auto mt-2 max-w-[400px] list-disc space-y-1 pl-5 text-left text-caption leading-5 text-fg-2">
                   <li>{t("shoal.connect.introPlugin")}</li>
+                  <li>{t("shoal.connect.introAnswers")}</li>
+                  <li>{t("shoal.connect.introDevices")}</li>
                   <li>{t("shoal.connect.introName")}</li>
                 </ul>
               )}

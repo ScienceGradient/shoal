@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { useTranslation } from "react-i18next";
 
 import { teamApi, teamView, type SignInAsked } from "@/lib/api/team";
+import { errorText } from "@/shoal/errors";
 
 export const personKey = ["team", "person"] as const;
 export const meKey = ["team", "me"] as const;
+/** How often a sign-in asks whether its person approved it */
+const POLL_MS = 3000;
 
 /** Who the app is signed in as on this computer's site */
 export function usePerson() {
@@ -24,14 +29,20 @@ export function useMe(enabled: boolean) {
     enabled,
     staleTime: 60_000,
     retry: 1,
+    // a site that did not answer is asked again until it does: the tab comes back by itself
+    refetchInterval: ({ state }) => (state.status === "error" ? 5000 : false),
   });
 }
 
 /**
  * Signing the app in as its person: a code to show, then asking every few seconds whether it was approved in the
- * browser. `start` asks for a code; the hook stops asking once it is answered or lapses.
+ * browser. `start` asks for a code; the hook stops asking once it is answered or lapses. A look that fails (the
+ * network blinked) says so and asks again: the code is good for fifteen minutes, and the person may have approved it.
  */
 export function useSignIn() {
+  const { t } = useTranslation();
+  const say = useRef(t);
+  say.current = t;
   const qc = useQueryClient();
   const [asked, setAsked] = useState<SignInAsked | null>(null);
   const [state, setState] = useState<"idle" | "waiting" | "declined" | "lapsed" | "failed">("idle");
@@ -39,27 +50,31 @@ export function useSignIn() {
   useEffect(() => {
     if (!asked) return;
     let stop = false;
+    let timer = 0;
     const tick = async () => {
-      if (stop) return;
       try {
         const a = await teamApi.signInPoll();
         if (stop) return;
-        if (a.state === "pending") return void setTimeout(tick, 3000);
+        setError(null);
+        if (a.state === "pending") {
+          timer = window.setTimeout(tick, POLL_MS);
+          return;
+        }
         setAsked(null);
         if (a.state === "approved") {
           setState("idle");
           await qc.invalidateQueries({ queryKey: ["team"] });
         } else setState(a.state);
       } catch (e) {
-        setAsked(null);
-        setState("failed");
-        setError(String(e));
+        if (stop) return;
+        setError(errorText(say.current, e));
+        timer = window.setTimeout(tick, POLL_MS);
       }
     };
-    const first = setTimeout(tick, 3000);
+    timer = window.setTimeout(tick, POLL_MS);
     return () => {
       stop = true;
-      clearTimeout(first);
+      window.clearTimeout(timer);
     };
   }, [asked, qc]);
   const start = async () => {
@@ -71,12 +86,13 @@ export function useSignIn() {
       return a;
     } catch (e) {
       setState("failed");
-      setError(String(e));
+      setError(errorText(t, e));
       return null;
     }
   };
   const cancel = () => {
     setAsked(null);
+    setError(null);
     setState("idle");
   };
   return { asked, state, error, start, cancel };

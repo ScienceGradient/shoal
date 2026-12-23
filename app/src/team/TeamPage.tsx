@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, AtSign, Download, ExternalLink, House, LoaderCircle, LogOut, Monitor, PanelRight, RotateCw, UsersRound } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
@@ -90,7 +90,7 @@ export function TeamPage() {
   const qc = useQueryClient();
   const { data: person, isPending } = usePerson();
   const signedIn = !!person?.login;
-  const { data: me, error: meError } = useMe(signedIn);
+  const { data: me, error: meError, refetch: refetchMe } = useMe(signedIn);
   const signOut = useSignOut();
   const [space, setSpace] = useState<string | null>(() => localStorage.getItem(SPACE_KEY));
   const [loading, setLoading] = useState(false);
@@ -183,6 +183,20 @@ export function TeamPage() {
   }, [waiting, me, person?.login]);
   const spaces = me?.spaces.map((s) => s.login) ?? [];
   const start = wanted && spaces.includes(wanted.space) ? roomPath(wanted.space, wanted.group) : startOf(spaces, space);
+  // the site was away and is back: pages that never came are opened now; one that did is left as it is, with what
+  // its person was writing
+  const down = !!meError;
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (down) wasDown.current = true;
+    else if (wasDown.current && me) {
+      wasDown.current = false;
+      void teamView
+        .url()
+        .then((url) => (url?.startsWith("about:") ? teamView.go(start) : undefined))
+        .catch(() => undefined);
+    }
+  }, [down, !!me]);
   const header = (
     <AppPageHeader
       icon={<UsersRound className="h-4 w-4" strokeWidth={1.5} />}
@@ -266,18 +280,28 @@ export function TeamPage() {
     return (
       <>
         {header}
-        <p className={meError ? "p-6 text-body text-danger" : "p-6 text-body text-fg-3"} role={meError ? "alert" : undefined}>
-          {meError ? errorText(t, meError) : t("team.loading")}
-        </p>
+        <div className="p-6 text-body">
+          <p className={meError ? "text-danger" : "text-fg-3"} role={meError ? "alert" : undefined}>
+            {meError ? errorText(t, meError) : t("team.loading")}
+          </p>
+          {meError && (
+            <div className="mt-3 flex items-center gap-3">
+              <Button variant="neutral" size="compact" onClick={() => void refetchMe()}>
+                {t("team.retry")}
+              </Button>
+              <span className="text-[12px] text-fg-3">{t("team.retrying")}</span>
+            </div>
+          )}
+        </div>
       </>
     );
   }
   return (
     <>
       {header}
-      {failed && (
+      {(failed || meError) && (
         <p className="border-b border-border px-5 py-2 text-[12px] text-danger" role="alert">
-          {failed}
+          {failed ?? `${errorText(t, meError)} ${t("team.retrying")}`}
         </p>
       )}
       <Told />

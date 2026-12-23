@@ -38,7 +38,7 @@ const fn kind(
 }
 
 /// The clients the command signs in (`CLIENTS` in its `clients.js`).
-pub const CLIENTS: [ClientKind; 8] = [
+pub const CLIENTS: [ClientKind; 9] = [
     kind("claude-code", "claude", "Claude Code", "claude"),
     kind("codex", "codex", "Codex", "codex"),
     kind("copilot", "copilot", "Copilot CLI", "copilot"),
@@ -46,6 +46,7 @@ pub const CLIENTS: [ClientKind; 8] = [
     kind("opencode", "opencode", "OpenCode", "opencode"),
     kind("qwen-code", "qwen-code", "Qwen Code", "qwen"),
     kind("cursor", "cursor", "Cursor", "cursor-agent"),
+    kind("kimi", "kimi", "Kimi Code", "kimi"),
     kind("antigravity", "agy", "Antigravity", "agy"),
 ];
 

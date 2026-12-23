@@ -46,7 +46,7 @@ export function SignIn({ site }: { site: string }) {
               </Button>
             </div>
             <p className="mt-3 text-[12px] text-fg-3" role="status">
-              {t("team.signIn.waiting")}
+              {error ? t("team.signIn.retrying", { error }) : t("team.signIn.waiting")}
             </p>
           </div>
         ) : (

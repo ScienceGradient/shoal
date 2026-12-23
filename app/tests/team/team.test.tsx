@@ -88,6 +88,33 @@ describe("the Team tab", () => {
     });
   }, 10_000);
 
+  it("keeps the code while the site does not answer, says so in words, and signs in once it does", async () => {
+    const team = fakeTeam({ login: null });
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with the browser" }));
+    await screen.findByText("WXYZ-1234");
+    team.unreachable = true;
+    expect(await screen.findByText(/^Cannot reach shoal\.example.*the code is still good\.$/, undefined, { timeout: 6000 })).toBeTruthy();
+    expect(screen.getByText("WXYZ-1234")).toBeTruthy();
+    expect(screen.queryByText(/shoal\.errors/)).toBeNull();
+    team.unreachable = false;
+    team.signIn = "approved";
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1), { timeout: 6000 });
+    expect(team.sent("shoal_person_sign_in").length).toBe(1);
+  }, 15_000);
+
+  it("opens by itself, or at a click, once a site that did not answer does", async () => {
+    const team = fakeTeam();
+    team.unreachable = true;
+    page();
+    const again = await screen.findByRole("button", { name: "Try again" }, { timeout: 5000 });
+    expect(screen.getByRole("alert").textContent).toMatch(/^Cannot reach shoal\.example/);
+    team.unreachable = false;
+    fireEvent.click(again);
+    await waitFor(() => expect(team.sent("team_view_show").length).toBe(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 10_000);
+
   it("shows the pages in the app's language and theme, and again when either changes", async () => {
     const team = fakeTeam();
     page();

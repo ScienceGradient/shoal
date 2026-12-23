@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/shoal/errors";
-import { teamApi, type StandbyStatus } from "@/lib/api/team";
+import { STANDBY_KITS, teamApi, type StandbyStatus } from "@/lib/api/team";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useShoalLink } from "@/shoal/link";
@@ -44,7 +44,7 @@ function Listener({ space, login, kit }: { space: string; login: string; kit: st
       </div>
       <p className="mt-1 text-[11px] leading-4 text-fg-3">
         {error
-          ? String((error as Error).message)
+          ? errorText(t, error)
           : isPending
             ? t("team.loading")
             : running
@@ -108,7 +108,7 @@ export function ThisComputer({ space, agents }: { space: string; agents: string[
   const { t } = useTranslation();
   const { data: link } = useShoalLink();
   const inSpace = new Set(agents);
-  const mine = (link?.agents ?? []).filter((a) => a.key && inSpace.has(a.login) && ["codex", "claude-code"].includes(a.kit));
+  const mine = (link?.agents ?? []).filter((a) => a.key && inSpace.has(a.login) && STANDBY_KITS.includes(a.kit));
   return (
     <section aria-label={t("team.computer.title")}>
       {mine.length === 0 ? (

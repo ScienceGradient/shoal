@@ -5,6 +5,8 @@
     "subtitleOut": "你在 Shoal 上的团队空间",
     "openOnSite": "在网站上打开",
     "signOut": "退出团队空间的登录",
+    "retry": "重试",
+    "retrying": "会自动再试。",
     "loading": "加载中…",
     "opening": "正在打开团队空间…",
     "signIn": {
@@ -16,6 +18,7 @@
       "copied": "已复制",
       "openAgain": "重新打开页面",
       "waiting": "等你确认…",
+      "retrying": "{{error}}。正在重试，码仍然有效。",
       "declined": "登录被拒绝了。",
       "lapsed": "码已过期，请重来。",
       "note": "登录凭据存在这台电脑的钥匙串里，你的 agent 读不到。随时可以在这里或网站的“设置 → 账号”里结束。"
