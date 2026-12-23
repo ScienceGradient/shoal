@@ -147,7 +147,7 @@ test('a turn’s end tells the site what the session used, once; numbers alone, 
   assert.equal(body.model, 'claude-opus-5-5')
   assert.deepEqual(body.cost.tokens, { input: 18, output: 147, cache_read: 1000, cache_write: 50 })
   assert.ok(!JSON.stringify(body).includes(pc.home), 'no path goes to the site')
-  assert.equal(pc.cost('c-1').owed, false)
+  assert.ok(await until(() => pc.cost('c-1').owed === false), 'written down as sent, once the site answered')
   // read again with nothing new (as the session ends: a turn's end waits a minute since the last read): nothing sent
   assert.equal((await pc.shoal(['meter', 'claude-code', 'c-1', log, 'end'])).code, 0)
   assert.equal(s.seen.length, 1)
