@@ -231,8 +231,8 @@ function Mine({
         </span>
       </div>
       <p className="mt-0.5 truncate text-[12px] text-fg-3">
-        @{s.agent} · {where}
-        {state && ` · ${t(`team.room.state.${state}`)}`}
+        {state && `${t(`team.room.state.${state}`)} · `}
+        {where} · @{s.agent}
       </p>
       {(terminal?.session || out) && <Used app={terminal?.app ?? out!.app} id={terminal?.session ?? out!.sessionId} />}
       {terminal?.asking && (
