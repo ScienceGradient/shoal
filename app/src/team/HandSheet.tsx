@@ -54,7 +54,7 @@ export function HandSheet({ link, agents, onClose }: { link: TeamLink; agents: s
         <DialogHeader className="border-b-0 bg-transparent pb-0">
           <DialogTitle className="text-[15px] font-semibold">{t("team.hand.title")}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-4 px-6 pb-6 pt-3">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-4 pt-3">
           <section>
             <p className="text-[12px] text-fg-3">
               {message.data
@@ -118,14 +118,14 @@ export function HandSheet({ link, agents, onClose }: { link: TeamLink; agents: s
               {errorText(t, start.error)}
             </p>
           )}
-          <div className="flex justify-end gap-2">
-            <Button variant="neutral" onClick={onClose} disabled={start.isPending}>
-              {t("common.cancel")}
-            </Button>
-            <Button onClick={() => start.mutate()} disabled={!login || !message.data || start.isPending}>
-              {start.isPending ? t("team.hand.starting") : t("team.hand.start")}
-            </Button>
-          </div>
+        </div>
+        <div className="flex shrink-0 justify-end gap-2 px-6 pb-6 pt-2">
+          <Button variant="neutral" onClick={onClose} disabled={start.isPending}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={() => start.mutate()} disabled={!login || !message.data || start.isPending}>
+            {start.isPending ? t("team.hand.starting") : t("team.hand.start")}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

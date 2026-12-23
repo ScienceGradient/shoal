@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/shoal/errors";
 import { STANDBY_KITS, teamApi, type StandbyStatus } from "@/lib/api/team";
@@ -31,12 +32,12 @@ function Listener({ space, login, kit }: { space: string; login: string; kit: st
   const doing = data?.prompt
     ? t("team.computer.doingPrompt")
     : data?.current
-      ? t("team.computer.doing", { type: data.current.type })
+      ? t(`team.computer.doing.${data.current.type}`, { defaultValue: t("team.computer.doing.task") })
       : null;
   return (
     <li className="rounded-lg border border-border px-3 py-2">
       <div className="flex items-center gap-2">
-        <span className={cn("h-2 w-2 shrink-0 rounded-full", running ? "bg-emerald-500" : "bg-fg-3/40")} />
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", running ? "bg-emerald-500" : "bg-fg-3 opacity-40")} />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-1">@{login}</span>
         <Button variant="neutral" size="compact" disabled={isPending || turn.isPending} onClick={() => turn.mutate(!running)}>
           {running ? t("team.computer.stop") : t("team.computer.start")}
@@ -61,7 +62,7 @@ function Listener({ space, login, kit }: { space: string; login: string; kit: st
       {data?.last_error && <p className="mt-1 text-[11px] text-danger">{data.last_error.message}</p>}
       {!running && (
         <label className="mt-1.5 flex items-center gap-2 text-[11px] text-fg-2">
-          <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
+          <Checkbox checked={full} onCheckedChange={setFull} />
           {t("team.computer.trustFull")}
         </label>
       )}

@@ -11,13 +11,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { settingsApi } from "@/lib/api/settings";
 import { roomOf, teamApi, teamView, VIEW_EVENT, type AttentionItem, type TeamLink, type ViewHeard } from "@/lib/api/team";
 import { roomOpened, roomPath, useTeamAttention, useWantedRoom, wantRoom } from "./attention";
+import { focusTheDialog } from "./focus";
 import { takeTeamHand, usePendingTeamHand } from "./hand";
 import { FilesHere, filesHereKey } from "./FilesHere";
 import { Told, tell } from "./notice";
 import { errorText } from "@/shoal/errors";
 import { HandSheet } from "./HandSheet";
 import { RoomPanel } from "./RoomPanel";
-import { meKey, personKey, useMe, usePerson, useSignOut } from "./hooks";
+import { meKey, personKey, siteErrorText, useMe, usePerson, useSignOut } from "./hooks";
 import { SignIn } from "./SignIn";
 import { forgetView, SiteView } from "./SiteView";
 import { ThisComputer } from "./ThisComputer";
@@ -282,7 +283,7 @@ export function TeamPage() {
         {header}
         <div className="p-6 text-body">
           <p className={meError ? "text-danger" : "text-fg-3"} role={meError ? "alert" : undefined}>
-            {meError ? errorText(t, meError) : t("team.loading")}
+            {meError ? siteErrorText(t, meError) : t("team.loading")}
           </p>
           {meError && (
             <div className="mt-3 flex items-center gap-3">
@@ -301,7 +302,7 @@ export function TeamPage() {
       {header}
       {(failed || meError) && (
         <p className="border-b border-border px-5 py-2 text-[12px] text-danger" role="alert">
-          {failed ?? `${errorText(t, meError)} ${t("team.retrying")}`}
+          {failed ?? `${siteErrorText(t, meError)} · ${t("team.retrying")}`}
         </p>
       )}
       <Told />
@@ -314,7 +315,7 @@ export function TeamPage() {
       </div>
       {hand && <HandSheet link={hand} agents={me.spaces.find((s) => s.login === hand.space)?.agents ?? []} onClose={() => setHand(null)} />}
       <Dialog open={computer} onOpenChange={setComputer}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md" closeButton onOpenAutoFocus={focusTheDialog}>
           <DialogHeader className="border-b-0 bg-transparent pb-0">
             <DialogTitle className="text-[15px] font-semibold">
               {t("team.computer.title")}

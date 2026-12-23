@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
-
 import { useTranslation } from "react-i18next";
 
 import { teamApi, teamView, type SignInAsked } from "@/lib/api/team";
@@ -10,6 +10,13 @@ export const personKey = ["team", "person"] as const;
 export const meKey = ["team", "me"] as const;
 /** How often a sign-in asks whether its person approved it */
 const POLL_MS = 3000;
+
+/** What went wrong, for a line that is shown while the site is asked again: that it cannot be reached, without how the request failed */
+export function siteErrorText(t: TFunction, error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const site = /^shoal\.errors\.unreachable \{.*"site":"([^"]+)"/.exec(text)?.[1];
+  return site ? t("team.offline", { site }) : errorText(t, error);
+}
 
 /** Who the app is signed in as on this computer's site */
 export function usePerson() {
@@ -67,7 +74,7 @@ export function useSignIn() {
         } else setState(a.state);
       } catch (e) {
         if (stop) return;
-        setError(errorText(say.current, e));
+        setError(siteErrorText(say.current, e));
         timer = window.setTimeout(tick, POLL_MS);
       }
     };

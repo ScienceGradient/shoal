@@ -149,7 +149,7 @@ export function RoomPanel({ space, group }: { space: string; group: number }) {
                 <ul className="space-y-1">
                   {others.map((s) => (
                     <li key={s.id} className="flex items-center gap-2 text-[12px] text-fg-2">
-                      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", s.online ? dot[s.state] : "bg-fg-3/40")} />
+                      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", s.online ? dot[s.state] : "bg-fg-3 opacity-40")} />
                       <span className="min-w-0 flex-1 truncate">{s.label || s.agent}</span>
                       <span className="shrink-0 text-fg-3">{s.owner ? `@${s.owner}` : `@${s.agent}`}</span>
                     </li>
@@ -225,7 +225,7 @@ function Mine({
   return (
     <li className="rounded-lg border border-border px-3 py-2">
       <div className="flex items-center gap-2">
-        <span className={cn("h-2 w-2 shrink-0 rounded-full", state ? dot[state] : "bg-fg-3/40")} />
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", state ? dot[state] : "bg-fg-3 opacity-40")} />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-1" title={s.label}>
           {s.label || s.agent}
         </span>

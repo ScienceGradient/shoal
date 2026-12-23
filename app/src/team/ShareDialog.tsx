@@ -121,7 +121,7 @@ export function ShareDialog({
         <DialogHeader className="border-b-0 bg-transparent pb-0">
           <DialogTitle className="text-[15px] font-semibold">{t("team.share.title")}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-4 px-6 pb-6 pt-3">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-4 pt-3">
           {!first && (
             <section>
               <label className="mb-1.5 block text-[12px] font-medium text-fg-2" htmlFor="team-share-session">
@@ -195,7 +195,7 @@ export function ShareDialog({
                   </p>
                 ) : made && made.total ? (
                   <>
-                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-subtle px-3 py-2 font-sans text-[12px] text-fg-1">
+                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-subtle px-3 py-2 font-sans text-[12px] text-fg-1">
                       {made.text}
                     </pre>
                     {made.record && <p className="mt-1 text-[12px] text-fg-3">{t("team.share.with", { name: made.record[0] })}</p>}
@@ -211,16 +211,16 @@ export function ShareDialog({
               {errorText(t, share.error)}
             </p>
           )}
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[12px] text-fg-3">{t("team.share.as")}</p>
-            <div className="flex gap-2">
-              <Button variant="neutral" onClick={onClose} disabled={share.isPending}>
-                {t("common.cancel")}
-              </Button>
-              <Button onClick={() => share.mutate()} disabled={!made?.total || share.isPending}>
-                {share.isPending ? t("team.share.sharing") : t("team.share.share")}
-              </Button>
-            </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-between gap-2 px-6 pb-6 pt-2">
+          <p className="text-[12px] text-fg-3">{t("team.share.as")}</p>
+          <div className="flex gap-2">
+            <Button variant="neutral" onClick={onClose} disabled={share.isPending}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => share.mutate()} disabled={!made?.total || share.isPending}>
+              {share.isPending ? t("team.share.sharing") : t("team.share.share")}
+            </Button>
           </div>
         </div>
       </DialogContent>

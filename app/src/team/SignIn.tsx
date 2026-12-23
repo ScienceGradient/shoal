@@ -21,7 +21,7 @@ export function SignIn({ site }: { site: string }) {
     <div id="main-content" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto mt-16 max-w-[460px] px-6">
         <h2 className="text-[20px] font-semibold text-fg-1">{t("team.signIn.title")}</h2>
-        <p className="mt-2 text-body leading-6 text-fg-2">{t("team.signIn.why", { site })}</p>
+        <p className="mt-2 text-body leading-6 text-fg-2">{t("team.signIn.why", { site: site.replace(/^https?:\/\//, "") })}</p>
         {asked ? (
           <div className="mt-6 rounded-xl border border-border bg-surface p-5">
             <p className="text-body text-fg-2">{t("team.signIn.approve")}</p>

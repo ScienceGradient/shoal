@@ -358,7 +358,7 @@ describe("the room beside its page", () => {
     await waitFor(() => expect(team.sent("shoal_terminal_answer")).toEqual([{ id: "t1", question: "q1", allow: true }]));
     const shown = vi.fn();
     window.addEventListener("shoal:show-terminal", shown);
-    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
     expect(shown).toHaveBeenCalledTimes(1);
     window.removeEventListener("shoal:show-terminal", shown);
     // the panel can be put away, and it stays away
@@ -379,7 +379,7 @@ describe("the room beside its page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Put in this room" }));
     expect(screen.queryByText("Elsewhere")).toBeNull();
     await waitFor(() => expect(team.sent("shoal_room_map")).toEqual([{ space: "lab", group: 4, session: 9, on: true }]));
-    fireEvent.click(await screen.findByRole("button", { name: "Take out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     await waitFor(() => expect(team.sent("shoal_room_map")).toContainEqual({ space: "lab", group: 4, session: 9, on: false }));
   });
 
