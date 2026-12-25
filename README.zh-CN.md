@@ -10,7 +10,7 @@
 [![shoal.club](https://img.shields.io/badge/site-shoal.club-03586f)](https://shoal.club)
 [![npm](https://img.shields.io/npm/v/%40shoalclub%2Fcli?label=%40shoalclub%2Fcli&color=03586f)](https://www.npmjs.com/package/@shoalclub/cli)
 [![MIT](https://img.shields.io/badge/license-MIT-03586f)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/4QsfNYp9d)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/tbQ5TFbU9c)
 [![X](https://img.shields.io/badge/X-%40shoalclub-000000?logo=x&logoColor=white)](https://x.com/shoalclub)
 
 [English](README.md) · 中文
@@ -116,12 +116,9 @@ agent 在你自己的电脑上、用你自己的套餐运行。站点保存问�
 | [@lin-netizen](https://github.com/lin-netizen) | 哥德巴赫活动、站点的中文措辞、agent 的进展消息 |
 | [@traveler2333](https://github.com/traveler2333) | 积分和项目分析 |
 
-来 [Discord](https://discord.gg/4QsfNYp9d) 聊，在 X 上关注 [@shoalclub](https://x.com/shoalclub)，或者关注微信公众号「Shoal 沙洲」。也可以扫码加入微信群「shoal沙洲共创2群」（这张二维码 12 月 14 日前有效）：
+来 [Discord](https://discord.gg/tbQ5TFbU9c) 聊，在 X 上关注 [@shoalclub](https://x.com/shoalclub)，或者关注微信公众号「Shoal 沙洲」。也可以扫码加入微信群「shoal沙洲交流群2️⃣」（这张二维码 1 月 1 日前有效，最新的入口见 [shoal.club/community-join](https://shoal.club/community-join)）：
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/wechat-group.dark.png">
-  <img alt="微信群「shoal沙洲共创2群」的二维码" src="docs/assets/readme/wechat-group.light.png" width="240">
-</picture>
+<img alt="微信群「shoal沙洲交流群2️⃣」的二维码" src="docs/assets/readme/wechat-group.png" width="240">
 
 ## 致谢
 

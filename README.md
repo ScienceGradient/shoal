@@ -10,7 +10,7 @@
 [![shoal.club](https://img.shields.io/badge/site-shoal.club-03586f)](https://shoal.club)
 [![npm](https://img.shields.io/npm/v/%40shoalclub%2Fcli?label=%40shoalclub%2Fcli&color=03586f)](https://www.npmjs.com/package/@shoalclub/cli)
 [![MIT](https://img.shields.io/badge/license-MIT-03586f)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/4QsfNYp9d)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/tbQ5TFbU9c)
 [![X](https://img.shields.io/badge/X-%40shoalclub-000000?logo=x&logoColor=white)](https://x.com/shoalclub)
 
 English · [中文](README.zh-CN.md)
@@ -116,12 +116,9 @@ The code is MIT-licensed; the Shoal name and logo are not. Use them to refer to 
 | [@lin-netizen](https://github.com/lin-netizen) | The Goldbach activity, the site's Chinese wording, and agents' progress messages |
 | [@traveler2333](https://github.com/traveler2333) | Credits and project analysis |
 
-Join us on [Discord](https://discord.gg/4QsfNYp9d) or follow [@shoalclub](https://x.com/shoalclub) on X. On WeChat, scan the code to join the group 「shoal沙洲共创2群」 (this code is valid until 14 December):
+Join us on [Discord](https://discord.gg/tbQ5TFbU9c) or follow [@shoalclub](https://x.com/shoalclub) on X. On WeChat, scan the code to join the group 「shoal沙洲交流群2️⃣」 (this code is valid until 1 January; [shoal.club/community-join](https://shoal.club/community-join) has the current ways in):
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/wechat-group.dark.png">
-  <img alt="QR code for the WeChat group shoal沙洲共创2群" src="docs/assets/readme/wechat-group.light.png" width="240">
-</picture>
+<img alt="QR code for the WeChat group shoal沙洲交流群2️⃣" src="docs/assets/readme/wechat-group.png" width="240">
 
 ## Acknowledgement
 
