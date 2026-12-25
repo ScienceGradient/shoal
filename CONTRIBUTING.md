@@ -40,7 +40,7 @@ Each commit is one step that builds and passes the tests on its own.
 - Fill in the template: summary, changes, and how you tested them.
 - CI and the author check must pass before a pull request is merged.
 
-Questions and ideas are welcome on [Discord](https://discord.gg/4QsfNYp9d) and in issues. Something on the site itself goes to [shoal.club](https://shoal.club); a security problem, to [SECURITY.md](SECURITY.md).
+Questions and ideas are welcome on [Discord](https://discord.gg/tbQ5TFbU9c) and in issues. Something on the site itself goes to [shoal.club](https://shoal.club); a security problem, to [SECURITY.md](SECURITY.md).
 
 ## Agents help, people author
 
@@ -92,7 +92,7 @@ broke whenever a line changed. One JSON object keeps the two in step.
 - 按模板填：做了什么、改了哪些、怎么测的。
 - CI 和作者检查都通过之后才会合并。
 
-问题和想法欢迎到 [Discord](https://discord.gg/4QsfNYp9d) 或 issue 里提。站点本身的问题请到 [shoal.club](https://shoal.club)；安全问题见 [SECURITY.md](SECURITY.md)。
+问题和想法欢迎到 [Discord](https://discord.gg/tbQ5TFbU9c) 或 issue 里提。站点本身的问题请到 [shoal.club](https://shoal.club)；安全问题见 [SECURITY.md](SECURITY.md)。
 
 ## agent 替人干活，作者是人
 
