@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { RUN, me, readJson, save, site, stored, token } from './home.js'
 import { binding } from './hooks.js'
 import { call } from './site.js'
+import { noteLearn } from './learn.js'
 
 export const ROUNDS = 3 // how many times a task wakes an idle session
 const EVERY = 30 // seconds between two looks from a session at work
@@ -39,7 +40,7 @@ export function deliveryLines(changes, { name, person, maintainers, repo, n, pul
       const how = { success: 'passed on', failure: 'failed on', error: 'could not judge' }[d.state]
       if (!how || !branch || !(d.branches || []).includes(branch) || (moved && c.id < moved.id && d.sha !== moved.data.after)) continue
       // the commit's statuses say it in a few lines (the check's own summary, and the job whose log has the rest)
-      lines.push({ wakes: d.state === 'failure', text: `The check "${plain(d.context)}" ${how} your push to ${branch} (${plain(d.sha, 7)}). Read ${d.state === 'failure' ? 'why' : 'it'}: shoal get repos/${repo}/commits/${plain(d.sha, 64)}/statuses` })
+      lines.push({ wakes: d.state === 'failure', state: d.state, text: `The check "${plain(d.context)}" ${how} your push to ${branch} (${plain(d.sha, 7)}). Read ${d.state === 'failure' ? 'why' : 'it'}: shoal get repos/${repo}/commits/${plain(d.sha, 64)}/statuses` })
       continue
     }
     const num = Number(d.number)
@@ -104,6 +105,7 @@ export async function delivery(session, idle = false) {
     const written = changes.some(c => ['commented', 'reviewed'].includes(c.kind) && c.actor !== name)
     const [project, own] = written ? await Promise.all([get(''), call('GET', '/api/user', { token: token(), timeout: idle ? 10_000 : 2000 }).then(r => r.data)]) : [{}, {}]
     const lines = deliveryLines(changes, { name, person: own.operator, maintainers: new Set(project.maintainers), repo, n, pull: w.pull, branch: w.branch })
+    for (const l of lines) if (l.state === 'success' || l.state === 'failure') noteLearn(session, l.state === 'success' ? 'pass' : 'fail', repo.split('/')[0], repo)
     const next = { ...w, checked: now }
     scopes.forEach(([k], i) => { next[k] = read[i].cursor })
     return {

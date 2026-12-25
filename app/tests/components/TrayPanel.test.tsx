@@ -32,6 +32,7 @@ vi.mock("@/tray-panel/api", async (importOriginal) => ({
 vi.mock("@/tray-panel/UsageTab", () => ({ UsageTab: () => <div>Usage</div> }));
 
 const state: TrayPanelState = {
+  teamUnread: 0,
   texts: {
     openMain: "Open main window",
     quit: "Quit",
@@ -429,6 +430,14 @@ describe("TrayPanel idle time", () => {
     await waitFor(() =>
       expect(trayPanelApi.action).toHaveBeenCalledWith("nav:page:idle"),
     );
+  });
+
+  it("says how many team messages wait for the person and opens the Team tab", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({ ...state, teamUnread: 2 });
+    renderPanel();
+    const row = await screen.findByRole("button", { name: /shoal\.tray\.team|2 team messages for you/ });
+    fireEvent.click(row);
+    await waitFor(() => expect(trayPanelApi.action).toHaveBeenCalledWith("nav:room"));
   });
 
   it("finds no spare time of its own: a window with much left that resets soon is not spare unless the rule says so", async () => {

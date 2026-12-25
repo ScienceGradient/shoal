@@ -6,6 +6,7 @@ import { deeplinkApi, type PendingDeepLink } from "@/lib/api/deeplink";
 import { toast } from "@/lib/toast";
 import { errorText } from "./errors";
 import { requestSend, rereadLink } from "./link";
+import { requestTeamHand } from "@/team/hand";
 
 /**
  * Takes the `shoal://` links the backend holds for the page: a task sent from its page on the site goes to the spare
@@ -40,6 +41,11 @@ export function DeepLinks() {
 
     const showPending = async (pending: PendingDeepLink): Promise<boolean> => {
       if (disposed) return false;
+      if (pending.kind === "team") {
+        // the Team tab opens and shows its sheet: who is signed in there is the person's own sign-in, read there
+        requestTeamHand(pending);
+        return true;
+      }
       if (pending.kind === "send") {
         const before = notices;
         await rereadLink(queryClient);

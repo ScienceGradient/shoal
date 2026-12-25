@@ -41,6 +41,7 @@ import { useSpareOnReturn } from "@/shoal/agents";
 import { SparePage } from "@/shoal/SparePage";
 import { ShiftCard } from "@/shoal/ShiftCard";
 import { ShiftPage } from "@/shoal/ShiftPage";
+import { TeamPage } from "@/team/TeamPage";
 import type { OrderStart } from "@/shoal/ShiftOrder";
 import { PlansPage } from "@/shoal/PlansPage";
 import { SourcesPage } from "@/shoal/SourcesPage";
@@ -52,6 +53,8 @@ import { SessionPage } from "@/shoal/SessionPage";
 import { NewSessionPage } from "@/shoal/NewSessionPage";
 import { NowPage } from "@/shoal/NowPage";
 import { DeepLinks } from "@/shoal/DeepLinks";
+import { useOpenRoomOnReturn, useTeamRoomRequests, wantRoom } from "@/team/attention";
+import { TeamAutoMap, useTeamHandRequests } from "@/team/hand";
 import { sessionKey, useSessionKeys } from "@/shoal/keys";
 import { enter, zoom } from "@/shoal/motion";
 import {
@@ -198,6 +201,10 @@ function App() {
 
   // A task sent from the site opens on the spare page, where its confirmation sheet waits
   useSendRequests(() => openPage("idle"));
+  // A message handed to an agent from its team room opens the Team tab, where its sheet waits
+  useTeamHandRequests(() => openPageRef.current("team"));
+  useTeamRoomRequests(() => openPageRef.current("team"));
+  useOpenRoomOnReturn();
   // A sign-in or a sign-out done in a terminal shows at once
   useLinkChanges();
 
@@ -209,6 +216,7 @@ function App() {
   useTrayNavigation((navigation) => {
     const navigate = () => {
       if (navigation.session) openSession(navigation.session);
+      else if (navigation.room) wantRoom(navigation.room.space, navigation.room.group);
       else if (navigation.agent) openAgent(navigation.agent);
       else if (navigation.page) openPage(navigation.page);
       else if (navigation.section) openSettings(navigation.section);
@@ -341,6 +349,8 @@ function App() {
             onOpenShift={() => openPage("shift")}
           />
         );
+      case "team":
+        return <TeamPage />;
       case "shift":
         return (
           <ShiftPage
@@ -468,6 +478,7 @@ function App() {
       />
 
       <DeepLinks />
+      <TeamAutoMap />
       <Welcome apps={storyApps} onInstall={() => openPage("new")} />
       <PairDialog />
       <StartMarks />

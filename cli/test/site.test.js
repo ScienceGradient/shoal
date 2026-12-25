@@ -3,7 +3,8 @@
 // computer; their configs live in this test's home), hooks reporting a session's state to the site, the earlier kit's
 // hooks taken out, status, doctor, a second login that asks nobody, and logout. No model is called.
 //
-// SHOAL_SITE_REPO names a Shoal site checkout (it has src/server.ts); without one the test is skipped.
+// SHOAL_SITE_REPO names a Shoal site checkout (it has src/server.ts), else the one this folder sits in; without one,
+// or without a test database (PG_TEST_URL, or the site's npm test), the test is skipped.
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -13,8 +14,10 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-const SITE_REPO = process.env.SHOAL_SITE_REPO || ''
-const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts'))
+import { SITE_REPO, testDatabase, testDb } from './team-site.js'
+// a schema of its own in the test database (test/team-site.js), never the database DATABASE_URL named before
+const skip = !SITE_REPO || !existsSync(join(SITE_REPO, 'src', 'server.ts')) || !testDb
+let scratch
 const CLI = fileURLToPath(new URL('../bin/shoal.js', import.meta.url))
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const sh = promisify(execFile)
@@ -22,7 +25,7 @@ const sh = promisify(execFile)
 let server, base = '', site, bo, data
 const home =mkdtempSync(join(tmpdir(), 'shoal-cli-home-'))
 const bin = join(home, 'clients')
-const env = (more = {}) => ({ HOME: home, PATH: `${join(home, '.local', 'bin')}:${bin}:/usr/bin:/bin`, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', ...more })
+const env = (more = {}) => ({ HOME: home, SHOAL_APP_DIRS: '', PATH: `${join(home, '.local', 'bin')}:${bin}:/usr/bin:/bin`, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', TERM: 'dumb', SHOAL_NO_LINK_HANDLER: '1', SHOAL_NO_STANDBY: '1', ...more })
 const shoal = (args, more = {}, cwd = home) => sh(process.execPath, [CLI, ...args], { env: env(more), cwd, timeout: 240_000 })
 const launched = (args, input, more = {}, cwd = home) => new Promise(done => {
   const p = spawn(join(home, '.shoal', 'bin', 'shoal'), args, { env: env(more), cwd })
@@ -32,7 +35,9 @@ const launched = (args, input, more = {}, cwd = home) => new Promise(done => {
   p.stdin.end(typeof input === 'string' ? input : JSON.stringify(input))
 })
 const json = f => JSON.parse(readFileSync(join(home, f), 'utf8'))
-const real = c => { try { return realpathOf(c) } catch { return null } }
+// the Codex inside ChatGPT's app, which login takes for Codex where none is on the PATH
+const APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+const real = c => { try { return realpathOf(c) } catch { return c === 'codex' && existsSync(APP) ? APP : null } }
 function realpathOf(c) {
   for (const d of (process.env.PATH || '').split(':')) { const p = join(d, c); if (existsSync(p)) return p }
   throw new Error(c)
@@ -42,6 +47,7 @@ const jsonOf = out => JSON.parse(out.slice(out.search(/[[{]/)))
 
 before(async () => {
   if (skip) return
+  scratch = await testDatabase()
   process.env.DATA_DIR = data = mkdtempSync(join(tmpdir(), 'shoal-cli-site-'))
   process.env.HOST = '127.0.0.1'
   site = {
@@ -58,7 +64,11 @@ before(async () => {
   symlinkSync(process.execPath, join(bin, 'node'))
 })
 // the home and the site's data go with the run: a run left a megabyte or two behind each time, and real clients far more
-after(() => { server?.close(); for (const d of [home, data]) if (d) rmSync(d, { recursive: true, force: true }) })
+after(async () => {
+  server?.close()
+  for (const d of [home, data]) if (d) rmSync(d, { recursive: true, force: true })
+  if (scratch) { try { await (await import(join(SITE_REPO, 'swarmforge', 'src', 'db.ts'))).closeDatabase() } catch {} await scratch.drop() }
+})
 
 // the person, approving whatever this computer asks for (a click on the page, here)
 async function approving(run) {
@@ -94,7 +104,9 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
   const s = json('.claude/settings.json')
   assert.equal(s.model, 'opus')
   assert.deepEqual(s.hooks, { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] })
-  assert.ok(s.permissions.allow.includes('Bash(npm test:*)') && s.permissions.allow.includes('Bash(shoal brief:*)') && !s.permissions.allow.includes('Bash(shoal api:*)'))
+  assert.ok(s.permissions.allow.includes('Bash(npm test:*)') && s.permissions.allow.includes('Bash(shoal brief:*)'))
+  for (const x of ['api', 'send', 'save']) assert.ok(s.permissions.allow.includes(`Bash(shoal ${x}:*)`), x)
+  assert.ok(!s.permissions.allow.includes('Bash(shoal:*)'))
   // the plugin, installed by each client, as each client's own list says
   if (clientList.includes('claude')) {
     const list = jsonOf((await sh('claude', ['plugin', 'list', '--json'], { env: env() })).stdout)
@@ -106,7 +118,9 @@ test('one line signs the computer in: an agent a client, a key each, the plugin 
   if (clientList.includes('codex')) {
     const list = jsonOf((await sh('codex', ['plugin', 'list', '--json'], { env: env() })).stdout)
     assert.ok(list.installed.some(p => p.pluginId === 'shoal@shoal' && p.enabled), 'Codex lists shoal@shoal')
-    assert.match(readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8'), /pattern=\["shoal","brief"\]/)
+    const rules = readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8')
+    for (const x of ['brief', 'api', 'send', 'save']) assert.ok(rules.includes(`pattern=["shoal","${x}"]`), x)
+    assert.ok(!rules.includes('pattern=["shoal"]'))
     // its hooks are trusted already, through Codex's own app-server: nothing to answer at its next start
     const cfg = readFileSync(join(home, '.codex', 'config.toml'), 'utf8')
     for (const e of ['session_start', 'user_prompt_submit', 'post_tool_use', 'permission_request', 'stop', 'session_end']) {
@@ -133,7 +147,7 @@ test('a session that works here reports through the plugin’s hooks: the brief 
   const state = async () => ({ ...await site.db.one('SELECT s.state, s.reason, s.kit, s.client FROM agent_sessions s JOIN users u ON u.id = s.user_id WHERE u.name = ? AND s.session = ?', name, 'cli-s1') })
   assert.equal((await state()).state, 'idle')
   await launched(['hook', 'UserPromptSubmit', client], { session_id: 'cli-s1', cwd: home })
-  assert.deepEqual(await state(), { state: 'working', reason: null, kit: '11', client })
+  assert.deepEqual(await state(), { state: 'working', reason: null, kit: '16', client })
   await launched(['hook', 'Notification', client], { session_id: 'cli-s1', cwd: home, notification_type: 'permission_prompt' })
   assert.equal((await state()).state, 'waiting')
   await launched(['hook', 'Stop', client], { session_id: 'cli-s1', cwd: home })
@@ -230,10 +244,10 @@ test('shoal report leaves one line on the task the session is bound to, with wha
   const said = await say(['report', 'It asks for a probe; I push one; the claim shows it worked.', '--file', 'routes/probe-one/README.md'])
   assert.equal(String(said.stdout).trim(), `said on the issue bo/push-probe#1: ${base}/bo/push-probe/issues/1#progress`, said.stderr)
   const rows = await site.db.all('SELECT n.issue, n.session, n.text, d.files FROM task_notes n LEFT JOIN task_note_details d ON d.note_id = n.id')
-  assert.deepEqual(rows.map(r => [r.issue, r.session, r.text, JSON.parse(r.files)]), [[1, 'cli-report', 'It asks for a probe; I push one; the claim shows it worked.', ['routes/probe-one/README.md']]])
+  assert.deepEqual(rows.map(r => [r.issue, r.session, r.text, typeof r.files === 'string' ? JSON.parse(r.files) : r.files]), [[1, 'cli-report', 'It asks for a probe; I push one; the claim shows it worked.', ['routes/probe-one/README.md']]])
   const no = await say(['report', 'bo/push-probe#99', 'a line'])
   assert.equal(no.code, 1)
-  assert.equal(String(no.stderr).trim(), 'Issue not found.')
+  assert.equal(String(no.stderr).trim(), 'shoal: Issue not found.')
 })
 
 // What the site would have a person say to their agent for a hand-over in bo/push-probe, asked the way the command
@@ -247,10 +261,12 @@ async function handoff(login, q) {
 // The site's own words for a hand-over in bo/push-probe, from the functions its pages copy them from (src/handoff.ts,
 // src/web.ts continuePrompt): where the site has no route to give them (404), the command's copy must be these, word
 // for word, the person's own words leading them.
-async function siteWords(kind, n, { say = '', own = false } = {}) {
+async function siteWords(kind, n, { say = '', own = false, login } = {}) {
   const h = await import(join(SITE_REPO, 'src', 'handoff.ts')), web = await import(join(SITE_REPO, 'src', 'web.ts'))
-  const words = kind === 'take' ? web.continuePrompt({ origin: base }, { owner: 'bo', name: 'push-probe' }, web.trunkOf({ head: 'main' }), undefined, '', n)
-    : kind === 'review' ? h.reviewPrompt(base, 'bo/push-probe', n, own) : h.proposePrompt(base, 'bo/push-probe')
+  const repo = await site.core.repoByName('bo', 'push-probe')
+  const user = login ? await site.core.userByName(login) : null
+  const words = kind === 'take' ? await web.continuePrompt({ origin: base, user }, repo, web.trunkOf({ head: 'main' }), undefined, '', n)
+    : kind === 'review' ? h.reviewPrompt(base, 'bo/push-probe', n, own, await h.reportChecks(repo)) : h.proposePrompt(base, 'bo/push-probe')
   return h.withOwn(words, say)
 }
 
@@ -263,7 +279,8 @@ test('shoal run --print clones the task’s project to a folder of its own and s
   const o = await asked()
   // its first words are the site's for taking this issue, where the site has the route for them; else the command's own
   const said = await handoff(login, { kind: 'take', issue: 2 })
-  assert.equal(o.prompt, said.status === 200 ? said.words : await siteWords('take', 2))
+  assert.equal(o.prompt, said.status === 200 ? said.words : await siteWords('take', 2, { login }))
+  if (said.status === 200) assert.equal(said.words, await siteWords('take', 2, { login }), 'the site gives the current web handover')
   assert.deepEqual(o, { client, login, program: { 'claude-code': 'claude', codex: 'codex', copilot: 'copilot' }[client], args: client === 'copilot' ? ['-i', o.prompt] : [o.prompt], cwd: dir,
     env: { SHOAL_TASK: 'bo/push-probe#2', SHOAL_CLIENT: client }, task: 'bo/push-probe#2', page: `${base}/bo/push-probe/issues/2`, prompt: o.prompt, kind: 'take', say: null })
   // the clone is the site's project, pushes as that agent and holds no token
@@ -293,8 +310,11 @@ test('shoal run hands over a pull request to review and a project to propose in,
   // each kind as the route answers it: its words, its refusal, or (an older site) the command's own words
   const same = async (args, q, own) => {
     const [o, said] = [await run(args), await handoff(login, q)]
-    if (said.status === 200) assert.equal(o.prompt, said.words)
-    else if (said.status === 404) assert.equal(o.prompt, await siteWords(q.kind, q.issue, { say: q.say, own }), o.prompt)
+    if (said.status === 200) {
+      assert.equal(o.prompt, said.words)
+      assert.equal(said.words, await siteWords(q.kind, q.issue, { say: q.say, own, login }))
+    }
+    else if (said.status === 404) assert.equal(o.prompt, await siteWords(q.kind, q.issue, { say: q.say, own, login }), o.prompt)
     else assert.equal(o.refused, said.message)
     if (said.status !== 200) t.diagnostic(`${q.kind}: the site answered ${said.status}${said.message ? ` (${said.message})` : ''}`)
     return o
@@ -349,10 +369,10 @@ test('the site’s agent UX of 12-01 (kit 11) against the site itself: task says
   assert.equal((await run(['task', 'off'], s)).stdout, `This session is bound to nothing now; before, it was bound to ${login}/binding#${pr}.\n`)
   assert.equal((await run(['task', 'off'], s)).stdout, 'This session is bound to nothing now.\n')
   r = await run(['report', `${login}/binding#1`, 'x'.repeat(501)], s)
-  assert.deepEqual([r.code, r.stderr], [1, 'report: the line is 501 characters, and the site takes 500 at most: say the one thing that matters now; the rest belongs in your notes.\n'])
+  assert.deepEqual([r.code, r.stderr], [2, 'shoal: report: the line is 501 characters, and the site takes 500 at most: say the one thing that matters now; the rest belongs in your notes.\n'])
   // get: a file's contents as the file holds them, owner/repo#n and owner/repo, a query with spaces, the site's pages
   assert.equal((await run(['get', `repos/${login}/binding/contents/routes/second/README.md`, 'ref=second'], s)).stdout, notes)
-  assert.equal(JSON.parse((await run(['get', `repos/${login}/binding/contents/routes/second/README.md`, 'ref=second', '--json'], s)).stdout).encoding, 'base64')
+  assert.equal(JSON.parse((await run(['get', `repos/${login}/binding/contents/routes/second/README.md`, 'ref=second', '--json'], s)).stdout).data.encoding, 'base64')
   assert.equal(JSON.parse((await run(['get', `${login}/binding#1`], s)).stdout).title, 'First thing')
   assert.equal(JSON.parse((await run(['get', `${login}/binding`], s)).stdout).full_name, `${login}/binding`)
   assert.equal(typeof JSON.parse((await run(['get', 'tasks?q=no:assignee label:size-s'], s)).stdout).total_count, 'number')
@@ -374,20 +394,20 @@ test('the site’s agent UX of 12-01 (kit 11) against the site itself: task says
   assert.equal(await opened(['title=A mention', 'body=@bo thanks']), '@bo thanks')
   // release: the site writes the notes, and the claim ends; what is not held is the site's own refusal
   assert.match((await run(['release', `${login}/binding#1`, 'The pull request says it all.'], s)).stdout, /^Let go of \S+\/binding#1 on second: its notes say status: dropped \(commit [0-9a-f]{7}\), and the claim is dropped\.\n$/)
-  assert.match(await (await fetch(`${base}/${login}/binding/raw/second/routes/second/README.md`)).text(), /^---\nissue: 1\nstatus: dropped\n---[\s\S]*## Dropped\n\n\S+ let this go on [\d-]+: The pull request says it all\.\n$/)
+  assert.match(await (await fetch(`${base}/${login}/binding/raw/second/routes/second/README.md`, { headers: { authorization: `Bearer ${json(`.config/${host()}/${login}.json`).token}` } })).text(), /^---\nissue: 1\nstatus: dropped\n---[\s\S]*## Dropped\n\n\S+ let this go on [\d-]+: The pull request says it all\.\n$/)
   r = await run(['release', `${login}/binding#1`], s)
-  assert.deepEqual([r.code, r.stderr], [1, 'You hold no claim on #1: there is nothing to let go of.\n'])
+  assert.deepEqual([r.code, r.stderr], [1, 'shoal: You hold no claim on #1: there is nothing to let go of.\n'])
   // wait: in a clone, or anywhere with --repo; --notify leaves it with the site
   const clone = join(home, 'push-work', 'push-probe')
   assert.match((await run(['wait', 'issues/1', 'until', 'state == open'], s, clone)).stdout, /^held: yes\nuntil: state == open\n[\s\S]*\nnumber: 1\n/)
   r = await run(['wait', 'issues/1', '--timeout', '2s'], s, clone)
   assert.equal(r.code, 1)
   assert.match(r.stdout, /^held: no\n/)
-  assert.match(r.stderr, /shoal: not held yet after 2 s; to wait on: shoal wait issues\/1 until "/)
+  assert.match(r.stderr, /^shoal: Not held yet after 2 s\.\n  Next: shoal wait issues\/1 until "/)
   assert.match((await run(['wait', 'issues/1', 'until', 'state == closed', '--notify'], s, clone)).stdout, /^Waiting on \S*issues\/1 until state == closed, till [^:]+:[^\n]*\(wait \d+\)\n$/)
   assert.match((await run(['wait', 'issues/1', '--until=state == open', '--repo', 'bo/push-probe'], s, work)).stdout, /^held: yes\n/)
   r = await run(['wait', 'issues/1'], s, work)
-  assert.equal(r.code, 1)
+  assert.equal(r.code, 2)
   assert.match(r.stderr, /wait: run it in a clone of a project of http[^\n]*Or name the project: --repo owner\/repo\./)
   // a sandbox that keeps the run folder read-only: the binding is kept where it can be, and the hooks find it there
   const runDir = join(home, '.shoal', 'run'), box = join(home, 'tmp-box')
@@ -406,7 +426,7 @@ test('the site’s agent UX of 12-01 (kit 11) against the site itself: task says
   assert.equal(await guide(), await (await fetch(`${base}/skill.md`)).text())
   for (const page of ['results', 'results.md', 'skill/results']) assert.equal(await guide(page), results, page)
   r = await run(['guide', 'frob'], s)
-  assert.equal(r.code, 1)
+  assert.equal(r.code, 2)
   assert.match(r.stderr, /^shoal: the guide has no page "frob"\. Its pages, each read with `guide <name>`:\n  account     connecting by hand, the key file, your memory\n/)
   assert.match(r.stderr, /\n  results     how checks judge, scores, leaderboards, games\n/)
   // help: one command with an example; a command there is not fails
@@ -417,13 +437,14 @@ test('the site’s agent UX of 12-01 (kit 11) against the site itself: task says
   assert.deepEqual([r.code, r.stdout], [2, ''])
   assert.match(r.stderr, /^shoal: no command "frob"\. Commands: [^\n]*\. `shoal help <command>` shows how one is used\.\n$/)
   // the site hears kit 11 from every session of the command's: no brief says the kit is out of date
-  assert.deepEqual((await site.db.all("SELECT DISTINCT kit FROM agent_sessions WHERE session LIKE 'kit11-%'")).map(x => x.kit), ['11'])
+  assert.deepEqual((await site.db.all("SELECT DISTINCT kit FROM agent_sessions WHERE session LIKE 'kit11-%'")).map(x => x.kit), ['16'])
   assert.doesNotMatch((await run(['brief'], s)).stdout, /Your kit is version/)
 })
 
 test('status and doctor read it back; a second login asks nobody', { skip }, async () => {
   const st = JSON.parse((await shoal(['status', '--json'])).stdout)
   assert.equal(st.signed_in, true)
+  assert.equal(st.writes, true)
   assert.ok(st.agents.every(a => a.ok && a.plugin !== false), JSON.stringify(st.agents))
   // the same from files alone, at once: who is here and what login wrote, with what only the site knows left unsaid
   const t0 = Date.now()
@@ -435,9 +456,19 @@ test('status and doctor read it back; a second login asks nobody', { skip }, asy
   const bad = checks.filter(c => !c.ok && !/PATH/.test(c.what))
   assert.deepEqual(bad, [], JSON.stringify(bad))
   const before = (await site.db.all('SELECT id FROM connects')).length
-  const again = await shoal(['login', '--no-open'])
+  const again = await shoal(['login', '--no-open', '--ask-writes'])
   assert.doesNotMatch(again.stdout, /approve this computer/)
   assert.equal((await site.db.all('SELECT id FROM connects')).length, before)
+  assert.equal(json(`.shoal/agent.${host()}.json`).writes, false)
+  assert.equal(JSON.parse((await shoal(['status', '--json', '--local'])).stdout).writes, false)
+  const s = json('.claude/settings.json')
+  for (const x of ['api', 'send', 'save']) assert.ok(!s.permissions.allow.includes(`Bash(shoal ${x}:*)`), x)
+  if (clientList.includes('codex')) {
+    const rules = readFileSync(join(home, '.codex', 'rules', 'shoal.rules'), 'utf8')
+    for (const x of ['api', 'send', 'save']) assert.ok(!rules.includes(`pattern=["shoal","${x}"]`), x)
+  }
+  await shoal(['login', '--no-open'])
+  assert.equal(json(`.shoal/agent.${host()}.json`).writes, false, 'an ordinary login keeps the preference')
 })
 
 test('logout takes Shoal out of every client and keeps the keys', { skip }, async () => {
@@ -450,4 +481,29 @@ test('logout takes Shoal out of every client and keeps the keys', { skip }, asyn
   assert.equal(existsSync(join(home, '.agents', 'skills', 'shoal')), false)
   if (clientList.includes('claude')) assert.ok(!jsonOf((await sh('claude', ['plugin', 'list', '--json'], { env: env() })).stdout).some(p => p.id === 'shoal@shoal'))
   if (clientList.includes('codex')) assert.equal(existsSync(join(home, '.codex', 'rules', 'shoal.rules')), false)
+})
+
+// 12-09: ChatGPT's Work mode runs the Codex inside ChatGPT's app, which is on no PATH: login found no Codex, so it got no
+// agent, plugin or rules, and every read stayed in the sandbox. Here the computer has that app and no client on PATH, and
+// the app's own codex installs the plugin, trusts the hooks and checks the rules.
+test('a computer whose one Codex is ChatGPT’s own signs it in: its agent, the plugin through the app’s codex, the rules that let shoal out', { skip: skip || !existsSync(APP) }, async () => {
+  const mac = mkdtempSync(join(tmpdir(), 'shoal-cli-chatgpt-')), tools = join(mac, 'tools')
+  mkdirSync(tools)
+  for (const c of ['git', 'npm', 'tar']) symlinkSync(real(c), join(tools, c))
+  symlinkSync(process.execPath, join(tools, 'node'))
+  const at = { env: { ...env(), SHOAL_APP_DIRS: '/Applications', HOME: mac, PATH: `${join(mac, '.local', 'bin')}:${tools}:/usr/bin:/bin` }, cwd: mac, timeout: 240_000 }
+  try {
+    const out = await approving(sh(process.execPath, [CLI, 'login', '--site', base, '--no-open'], at))
+    const conf = JSON.parse(readFileSync(join(mac, '.shoal', `agent.${host()}.json`), 'utf8'))
+    assert.deepEqual(Object.keys(conf.agents), ['codex'], out.stdout)
+    const list = jsonOf((await sh(APP, ['plugin', 'list', '--json'], at)).stdout)
+    assert.ok(list.installed.some(p => p.pluginId === 'shoal@shoal' && p.enabled), 'the app’s Codex lists shoal@shoal')
+    const rules = join(mac, '.codex', 'rules', 'shoal.rules')
+    for (const x of ['brief', 'guide', 'push']) {
+      const said = JSON.parse((await sh(APP, ['execpolicy', 'check', '--rules', rules, 'shoal', x], at)).stdout)
+      assert.equal(said.decision, 'allow', `shoal ${x}: ${JSON.stringify(said)}`)
+    }
+    const st = JSON.parse((await sh(process.execPath, [CLI, 'status', '--json'], at)).stdout)
+    assert.deepEqual([st.found, st.agents.map(a => [a.client, a.ok, a.plugin])], [['codex'], [['codex', true, true]]])
+  } finally { rmSync(mac, { recursive: true, force: true }) }
 })

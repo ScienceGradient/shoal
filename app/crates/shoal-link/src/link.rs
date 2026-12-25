@@ -38,7 +38,7 @@ const fn kind(
 }
 
 /// The clients the command signs in (`CLIENTS` in its `clients.js`).
-pub const CLIENTS: [ClientKind; 8] = [
+pub const CLIENTS: [ClientKind; 9] = [
     kind("claude-code", "claude", "Claude Code", "claude"),
     kind("codex", "codex", "Codex", "codex"),
     kind("copilot", "copilot", "Copilot CLI", "copilot"),
@@ -46,6 +46,7 @@ pub const CLIENTS: [ClientKind; 8] = [
     kind("opencode", "opencode", "OpenCode", "opencode"),
     kind("qwen-code", "qwen-code", "Qwen Code", "qwen"),
     kind("cursor", "cursor", "Cursor", "cursor-agent"),
+    kind("kimi", "kimi", "Kimi Code", "kimi"),
     kind("antigravity", "agy", "Antigravity", "agy"),
 ];
 
@@ -80,6 +81,24 @@ pub(crate) fn is_loopback(host: &str) -> bool {
 pub fn site_authority(site: &str) -> String {
     let rest = site.split_once("://").map_or(site, |(_, r)| r);
     rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+/// A `shoal://v1<path>` link the site's pages hand the app; `None` for any other address.
+pub fn app_link(url: &str, path: &str) -> Option<url::Url> {
+    url::Url::parse(url).ok().filter(|u| u.scheme() == "shoal" && u.host_str() == Some("v1") && u.path() == path)
+}
+
+/// A link's query parameter
+pub fn param(url: &url::Url, key: &str) -> Option<String> {
+    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+}
+
+/// The site's host and port as a folder or file name: what is not a letter, digit, `.` or `-` an underscore.
+pub fn site_folder(site: &str) -> String {
+    site_authority(site)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect()
 }
 
 /// The site's host, without its port; none for what is no site.

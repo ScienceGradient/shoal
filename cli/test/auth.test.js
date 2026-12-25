@@ -16,7 +16,7 @@ function terminal(t) {
   const bin = join(root, 'client bins & tools')
   mkdirSync(bin)
   const home = join(root, 'shoal-home')
-  const env = { ...process.env, HOME: root, USERPROFILE: root, PATH: bin, PATHEXT: '.EXE;.CMD;.BAT', SHOAL_HOME: home }
+  const env = { ...process.env, HOME: root, USERPROFILE: root, PATH: bin, PATHEXT: '.EXE;.CMD;.BAT', SHOAL_HOME: home, SHOAL_APP_DIRS: '' }
   const stub = (name, status = 0) => {
     const contents = windows
       ? `@echo off\r\necho client:${name} %*\r\n>&2 echo native cwd:"%CD%"\r\nexit /b ${status}\r\n`
@@ -34,7 +34,7 @@ test('shoal auth starts each registered client’s own model sign-in, or says wh
   // null: the client signs in within a session or its app, and shoal auth says how rather than start one
   const commands = {
     'claude-code': 'auth login', codex: 'login', copilot: 'login', 'gemini-cli': null,
-    opencode: 'auth login', 'qwen-code': null, cursor: 'login', antigravity: null,
+    opencode: 'auth login', 'qwen-code': null, cursor: 'login', kimi: null, antigravity: null,
   }
   assert.deepEqual(Object.keys(commands).sort(), CLIENTS.map(c => c.id).sort())
   for (const { id, bin, name } of CLIENTS) {
@@ -64,12 +64,13 @@ test('shoal auth reports usage, missing clients, and native exit status', t => {
     assert.match(invalid.stderr, /shoal auth <client>\n/)
     assert.equal(invalid.stdout, '')
   }
-  const missing = run('codex')
+  // Claude Code, not Codex: a Mac with ChatGPT's app has a Codex off the PATH (its own), which auth would start
+  const missing = run('claude-code')
   assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /Codex was not found on PATH/)
+  assert.match(missing.stderr, /Claude Code was not found on PATH/)
   env.PATH = ['', '.', env.PATH].join(delimiter)
-  writeFileSync(join(project, windows ? 'codex.cmd' : 'codex'), windows ? '@echo unsafe\r\n' : '#!/bin/sh\necho unsafe\n', { mode: 0o755 })
-  assert.match(run('codex').stderr, /Codex was not found on PATH/)
+  writeFileSync(join(project, windows ? 'claude.cmd' : 'claude'), windows ? '@echo unsafe\r\n' : '#!/bin/sh\necho unsafe\n', { mode: 0o755 })
+  assert.match(run('claude-code').stderr, /Claude Code was not found on PATH/)
   stub('codex', 7)
   assert.equal(run('codex').status, 7)
 })

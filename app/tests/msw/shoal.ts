@@ -170,6 +170,9 @@ export function fakeShoal(start: KitStatus = NOBODY) {
       asking: { clients: ask, link: APPROVE, code: CODE },
     };
   };
+  // the person the app is signed in as is the team stand-in's (tests/msw/team.ts); without it, the app cannot say,
+  // and the agents are approved in the browser
+  server.use(http.post(`${TAURI}/shoal_person`, () => new HttpResponse("no person here", { status: 500 })));
   server.use(
     http.post(`${TAURI}/shoal_kit_status`, async ({ request }) => {
       shoal.reads += 1;

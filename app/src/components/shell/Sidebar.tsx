@@ -18,6 +18,7 @@ import {
   Settings,
   SlidersHorizontal,
   Users,
+  UsersRound,
 } from "lucide-react";
 import { settingsApi } from "@/lib/api";
 import type { VisibleApps } from "@/types";
@@ -442,6 +443,14 @@ function MainDirectory({
               : undefined
           }
           onClick={() => onSelectPage("shift")}
+        />
+
+        <NavItem
+          collapsed={collapsed}
+          selected={view === "team"}
+          icon={UsersRound}
+          label={t("team.title")}
+          onClick={() => onSelectPage("team")}
         />
 
         <span aria-hidden="true" className="min-h-3 flex-1" />

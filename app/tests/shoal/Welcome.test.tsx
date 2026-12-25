@@ -134,6 +134,7 @@ describe("Welcome", () => {
     // and in place of the pitch says whom it continues, as the Connect dialog does
     expect(screen.getByText("shoal.pair.carry")).toBeInTheDocument();
     expect(screen.queryByText("shoal.welcome.intro")).toBeNull();
+    expect(screen.queryByText("shoal.welcome.gainTeam")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "shoal.pair.open" }),
     ).toBeNull();
@@ -158,6 +159,10 @@ describe("Welcome", () => {
     ).toBeNull();
     expect(screen.queryByText("shoal.pair.carry")).toBeNull();
     expect(screen.getByText("shoal.welcome.intro")).toBeInTheDocument();
+    // and what connecting brings, the team space first
+    for (const gain of ["gainTeam", "gainHand", "gainQuota"]) {
+      expect(screen.getByText(`shoal.welcome.${gain}`)).toBeInTheDocument();
+    }
   });
 
   it("counts every client a sign-in would find, not Claude Code and Codex alone", async () => {

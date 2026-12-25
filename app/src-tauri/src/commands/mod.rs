@@ -24,5 +24,7 @@ pub mod setup;
 // mod: mas
 pub mod mas;
 pub mod shift;
+// the person signed in through the app, and their team spaces
+pub mod team;
 // mod: tray
 pub mod tray;

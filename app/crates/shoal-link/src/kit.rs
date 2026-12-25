@@ -301,6 +301,9 @@ fn plan_of(out: &str) -> Option<RunPlan> {
     })
 }
 
+/// The clients the command answers a team with (`STANDBY_KINDS` in its `drivers.js`).
+const STANDBY_CLIENTS: [&str; 7] = ["codex", "claude-code", "gemini-cli", "qwen-code", "opencode", "copilot", "kimi"];
+
 /// What a login from the app may name. Each is checked before it becomes a word of the command.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -406,6 +409,60 @@ pub fn find(env: &[(String, String)], program: &str) -> Option<PathBuf> {
     terminal::find_program(program, Some(std::ffi::OsStr::new(&path.1)))
 }
 
+/// Where a client that came inside a desktop app sits, on no PATH, as the command looks for it (`inApp` in
+/// `cli/src/clients.js`): Codex inside ChatGPT's app for macOS, newest layout first.
+const IN_APPS: &[(&str, &[&str])] = &[
+    (
+        "codex",
+        &[
+            "ChatGPT.app",
+            "Contents",
+            "Resources",
+            "codex-cli",
+            "bin",
+            "codex",
+        ],
+    ),
+    (
+        "codex",
+        &[
+            "ChatGPT.app",
+            "Contents",
+            "Resources",
+            "codex-cli",
+            "CodexCLI.app",
+            "Contents",
+            "MacOS",
+            "codex",
+        ],
+    ),
+    ("codex", &["Codex.app", "Contents", "Resources", "codex"]),
+];
+
+/// A client inside a desktop app in one of these folders (`/Applications`, `~/Applications`), or none.
+pub fn in_app(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .flat_map(|d| {
+            IN_APPS
+                .iter()
+                .filter(|(bin, _)| *bin == program)
+                .map(move |(_, parts)| parts.iter().fold(d.clone(), |p, part| p.join(part)))
+        })
+        .find(|p| p.is_file())
+}
+
+/// The version of a copy of the command, its package's folder (`cli/`): `0.5.0`.
+pub fn copy_version(copy: &Path) -> Option<String> {
+    let text = std::fs::read(copy.join("package.json")).ok()?;
+    let package: Value = serde_json::from_slice(&text).ok()?;
+    package["version"].as_str().map(str::to_string)
+}
+
+/// Whether the command here (`cli`, its version) is older than the app's own copy of it (`newest`).
+pub fn stale(cli: Option<&str>, newest: Option<&str>) -> bool {
+    matches!((cli, newest), (Some(cli), Some(newest)) if older(cli, newest))
+}
+
 /// Where a Node.js the app fetched for the command is kept, a folder for each version: `~/.shoal/node/22.23.5/`.
 pub fn node_home(home: &Path) -> PathBuf {
     home.join(".shoal").join("node")
@@ -481,6 +538,17 @@ fn last_line(said: &str) -> Option<&str> {
     said.lines().rev().map(str::trim).find(|l| !l.is_empty())
 }
 
+/// Why a program failed, as the person can read it: the site's own words where it printed the site's answer (`The
+/// site answered 422: {"message": …}`, its object over several lines), else its last line.
+fn why_of(said: &str) -> Option<String> {
+    let site = (|| {
+        let (from, to) = (said.find('{')?, said.rfind('}')?);
+        let answer: Value = serde_json::from_str(said.get(from..=to)?).ok()?;
+        answer["message"].as_str().map(str::to_string)
+    })();
+    site.or_else(|| last_line(said).map(str::to_string))
+}
+
 /// What a program printed, and whether it ended well.
 struct Ran {
     ok: bool,
@@ -489,12 +557,11 @@ struct Ran {
 }
 
 impl Ran {
-    /// Its last line, of stderr before stdout: a failure's reason.
+    /// A failure's reason: the site's words, else the last line, of stderr before stdout.
     fn last_line(&self) -> String {
-        last_line(&self.err)
-            .or_else(|| last_line(&self.out))
-            .unwrap_or("it printed nothing")
-            .to_string()
+        why_of(&self.err)
+            .or_else(|| last_line(&self.out).map(str::to_string))
+            .unwrap_or_else(|| "it printed nothing".to_string())
     }
 }
 
@@ -550,6 +617,22 @@ fn done(ran: Result<Ran, String>) -> Result<Ran, String> {
 static ADDING: Mutex<Option<(String, Child)>> = Mutex::new(None);
 /// The last line of stderr of the last of those logins, when it ended badly. A new login clears it.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// The code of the request the last of those logins printed. The status reads the request from a file in `~/.shoal`,
+/// which the agents on this computer may write; the person's session approves only the request the app's own login
+/// asked for.
+static PRINTED: Mutex<Option<String>> = Mutex::new(None);
+
+/// The code the app's own login printed for its request, if it printed one
+pub fn printed_code() -> Option<String> {
+    PRINTED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The request's code in a line a login prints (`… at https://shoal.club/connect/G8NM-VPD5 (code G8NM-VPD5) …`)
+fn code_in(line: &str) -> Option<String> {
+    let rest = &line[line.find("/connect/")? + "/connect/".len()..];
+    let code: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    (!code.is_empty()).then_some(code)
+}
 
 /// What the login that still waits asks for. One that has ended is reaped and forgotten; one that ended badly leaves
 /// its last line (declined, lapsed, or the site refused), which the status then says.
@@ -562,11 +645,8 @@ fn waiting(adding: &mut Option<(String, Child)>) -> Option<String> {
                 if let Some(mut err) = child.stderr.take() {
                     let _ = err.read_to_string(&mut said);
                 }
-                let why = last_line(&said).map(str::to_string);
-                log::warn!(
-                    "the login for {asks} ended: {}",
-                    why.as_deref().unwrap_or_default()
-                );
+                let why = why_of(&said);
+                log::warn!("the login for {asks} ended: {}", said.trim());
                 *last_error() = why;
             }
             _ => {}
@@ -606,13 +686,25 @@ fn start_login(mut command: Command, asks: String, script: Option<&str>) -> Resu
     };
     command
         .stdin(stdin)
-        .stdout(Stdio::null())
+        // read as it goes, for the code of its request (`printed_code`)
+        .stdout(Stdio::piped())
         // a few lines at most, read when it has ended (`waiting`)
         .stderr(Stdio::piped());
     // the installer ends in a login two programs down: stopping it stops them all
     #[cfg(not(target_os = "windows"))]
     isolate_child_process_group(&mut command);
+    *PRINTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let mut child = command.spawn().map_err(|e| failed(&e))?;
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if let Some(code) = code_in(&line) {
+                    *PRINTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(code);
+                }
+            }
+        });
+    }
     if let (Some(mut stdin), Some(script)) = (child.stdin.take(), script) {
         let script = script.to_string();
         std::thread::spawn(move || {
@@ -694,6 +786,26 @@ impl Kit {
 
     fn find(&self, program: &str) -> Option<PathBuf> {
         find(&self.env, program)
+    }
+
+    /// A client as the command finds it: on the PATH, else inside its desktop app (macOS), in the folders
+    /// `SHOAL_APP_DIRS` names (empty: none), else `/Applications` and `~/Applications`.
+    fn client(&self, program: &str) -> Option<PathBuf> {
+        self.find(program).or_else(|| {
+            if !cfg!(target_os = "macos") {
+                return None;
+            }
+            let dirs: Vec<PathBuf> = match self.env.iter().find(|(k, _)| k == "SHOAL_APP_DIRS") {
+                Some((_, v)) => std::env::split_paths(v)
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .collect(),
+                None => vec![
+                    PathBuf::from("/Applications"),
+                    self.home.join("Applications"),
+                ],
+            };
+            in_app(program, &dirs)
+        })
     }
 
     /// The command: its launcher, else `shoal` as the person's shell finds it. The site's earlier kit left a
@@ -829,6 +941,33 @@ impl Kit {
         })
     }
 
+    /// The clients here as a first sign-in would ask for them, found as the command finds them.
+    fn clients_here(&self) -> Vec<String> {
+        link::CLIENTS
+            .iter()
+            .filter(|c| self.client(c.bin).is_some())
+            .map(|c| c.id.to_string())
+            .collect()
+    }
+
+    /// `status`, where `newest` is the version of the app's own copy of the command. A command older than it (one
+    /// the person installed long ago, on the PATH) does not know every client the app does, such as the Codex inside
+    /// ChatGPT's app: the clients it found are joined by those the app finds, in the app's order. A sign-in then runs
+    /// the app's copy (`login_with`), which puts itself in the older one's place.
+    pub fn status_against(&self, checked: bool, newest: Option<&str>) -> KitStatus {
+        let status = self.status(checked);
+        if !status.installed || !stale(status.cli.as_deref(), newest) {
+            return status;
+        }
+        let here = self.clients_here();
+        let found = link::CLIENTS
+            .iter()
+            .map(|c| c.id.to_string())
+            .filter(|id| status.found.contains(id) || here.contains(id))
+            .collect();
+        KitStatus { found, ..status }
+    }
+
     /// What the command says of this computer. `checked` asks the site about each agent's key and each client about
     /// its plugin, which takes seconds; without it the command reads its files alone.
     pub fn status(&self, checked: bool) -> KitStatus {
@@ -843,12 +982,9 @@ impl Kit {
                 adding,
                 last_error,
                 earlier,
-                // what a first sign-in would ask for: the clients on the PATH, found as the command finds them
-                found: link::CLIENTS
-                    .iter()
-                    .filter(|c| self.find(c.bin).is_some())
-                    .map(|c| c.id.to_string())
-                    .collect(),
+                // what a first sign-in would ask for: the clients here, found as the command finds them (Codex inside ChatGPT's
+                // app too)
+                found: self.clients_here(),
                 ..KitStatus::default()
             };
         };
@@ -1042,6 +1178,36 @@ impl Kit {
         doctor_of(&ran.out).ok_or_else(|| failed(&ran.last_line()))
     }
 
+    /// `shoal standby <space> status|on|off --client <client> [--trust read-only|full] --json`: the listener that
+    /// answers the team from this computer, as the command keeps it (on macOS, a login service). `status` reads it;
+    /// `on` installs and starts it, read-only unless the person chose full trust; `off` takes it away. The command's
+    /// envelope's `data`, or its own words of what went wrong.
+    pub fn standby(&self, space: &str, action: &str, client: &str, trust: Option<&str>) -> Result<serde_json::Value, String> {
+        if !crate::room::valid_space(space)
+            || !["status", "on", "off"].contains(&action)
+            || !STANDBY_CLIENTS.contains(&client)
+            || trust.is_some_and(|t| !["read-only", "full"].contains(&t))
+        {
+            return Err(failed(&"not a standby this app asks for"));
+        }
+        let mut shoal = self.shoal()?;
+        shoal.args(["standby", space, action, "--client", client]);
+        if let (Some(t), "on") = (trust, action) {
+            shoal.args(["--trust", t]);
+        }
+        shoal.arg("--json");
+        let ran = run(shoal, None, STATUS_TIMEOUT).map_err(|why| failed(&why))?;
+        let said: serde_json::Value = serde_json::from_str(ran.out.trim())
+            .or_else(|_| serde_json::from_str(ran.err.trim()))
+            .map_err(|_| failed(&ran.last_line()))?;
+        if said["ok"].as_bool() == Some(true) {
+            Ok(said["data"].clone())
+        } else {
+            let why = said["error"]["message"].as_str().or(said["message"].as_str()).unwrap_or("standby failed");
+            Err(failed(&why))
+        }
+    }
+
     /// What a `shoal://` link asks for, as the command reads it: nothing is opened or started. A link this computer
     /// does not take is an error in the command's own words.
     pub fn open_url(&self, link: &str) -> Result<Opened, String> {
@@ -1091,6 +1257,35 @@ impl Kit {
         if echoed("kind").as_deref().unwrap_or("take") != hand
             || (words.is_some() && echoed("say").is_none())
         {
+            return Err(say("kitOld", &[]));
+        }
+        plan_of(&ran.out).ok_or_else(|| failed(&"it did not say what to start"))
+    }
+
+    /// `shoal run team:<space>/<group>#<message> --print`: what the command would start on a message of a team group
+    /// handed to an agent (the person's own words leading what it is told), and the folder it made for it. Nothing
+    /// is started: the app starts it in a terminal of its own.
+    pub fn run_team_print(
+        &self,
+        space: &str,
+        group: u64,
+        message: u64,
+        client: &str,
+        words: Option<&str>,
+    ) -> Result<RunPlan, String> {
+        let client = known(client)?;
+        if !crate::room::valid_space(space) || group == 0 || message == 0 {
+            return Err(say("badTask", &[]));
+        }
+        let task = format!("team:{space}/{group}#{message}");
+        let mut shoal = self.shoal()?;
+        shoal.args(["run", &task, "--client", client, "--print"]);
+        if let Some(words) = words {
+            shoal.args(["--say", words]);
+        }
+        let ran = done(run(shoal, None, RUN_TIMEOUT))?;
+        // a command from before messages could be handed over does not know the task: it says why, or not this
+        if last_object(&ran.out).and_then(|said| text(&said, "kind")).as_deref() != Some("team") {
             return Err(say("kitOld", &[]));
         }
         plan_of(&ran.out).ok_or_else(|| failed(&"it did not say what to start"))
@@ -1145,7 +1340,10 @@ esac
     pub fn stand_in(home: &Path, site: &str) -> Kit {
         let kit = Kit {
             home: home.to_path_buf(),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
             site: site.into(),
             chinese: false,
         };
@@ -1173,6 +1371,80 @@ esac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_older_than_the_apps_own_finds_the_clients_the_app_finds() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, apps) = (dir.path().join("home"), dir.path().join("apps"));
+        std::fs::create_dir_all(&home).unwrap();
+        let codex = apps.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+        std::fs::write(&codex, "").unwrap();
+        let kit = testing::stand_in(&home, "https://shoal.example/");
+        let kit = Kit {
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), apps.to_string_lossy().into_owned()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+            ..kit
+        };
+        // an old command that found Claude Code alone
+        let old = LOCAL.replace(r#""found": ["codex"]"#, r#""found": ["claude-code"]"#);
+        std::fs::write(home.join("local.json"), old).unwrap();
+        assert_eq!(kit.status(false).found, ["claude-code"]);
+        let newer = kit.status_against(false, Some("0.5.0"));
+        assert_eq!(newer.found, ["claude-code", "codex"]);
+        // the same version as the app's, or no copy in the app: as the command says
+        assert_eq!(kit.status_against(false, Some("0.1.0")).found, ["claude-code"]);
+        assert_eq!(kit.status_against(false, None).found, ["claude-code"]);
+        assert!(stale(Some("0.3.0"), Some("0.5.0")));
+        assert!(!stale(Some("0.5.0"), Some("0.5.0")) && !stale(None, Some("0.5.0")));
+        let copy = dir.path().join("cli");
+        std::fs::create_dir_all(&copy).unwrap();
+        let package = r#"{"name": "@shoalclub/cli", "version": "0.5.0"}"#;
+        std::fs::write(copy.join("package.json"), package).unwrap();
+        assert_eq!(copy_version(&copy).as_deref(), Some("0.5.0"));
+    }
+
+    #[test]
+    fn a_failed_login_says_the_sites_words_not_the_last_brace() {
+        let said = "shoal: The site answered 422: {\n  \"message\": \"No person named \\\"SmileMini\\\" here.\",\n  \"code\": \"INVALID\"\n}\n";
+        assert_eq!(why_of(said).as_deref(), Some("No person named \"SmileMini\" here."));
+        assert_eq!(why_of("one\nshoal: no network\n").as_deref(), Some("shoal: no network"));
+        assert_eq!(why_of("a { that is not json }").as_deref(), Some("a { that is not json }"));
+        assert_eq!(why_of(""), None);
+    }
+
+    #[test]
+    fn codex_inside_chatgpts_app_is_found_on_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().to_path_buf();
+        assert_eq!(in_app("codex", std::slice::from_ref(&apps)), None);
+        let inner =
+            apps.join("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex");
+        std::fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        std::fs::write(&inner, "").unwrap();
+        assert_eq!(in_app("codex", std::slice::from_ref(&apps)), Some(inner));
+        // the newer layout's shim comes first
+        let shim = apps.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(in_app("codex", std::slice::from_ref(&apps)), Some(shim));
+        assert_eq!(
+            in_app("claude", &[apps]),
+            None,
+            "only the clients known to come in an app"
+        );
+    }
+
+    #[test]
+    fn the_code_a_login_prints_is_read_from_its_line() {
+        let line = "Tell your human, in your own message: approve this computer at https://shoal.club/connect/G8NM-VPD5 (code G8NM-VPD5).";
+        assert_eq!(code_in(line).as_deref(), Some("G8NM-VPD5"));
+        assert_eq!(code_in("    https://dev.weagentchat.com/connect/AB12-CD34?invite=x   code AB12-CD34").as_deref(), Some("AB12-CD34"));
+        assert_eq!(code_in("Found here: Claude Code · Codex"), None);
+        assert_eq!(code_in("https://shoal.club/connect/"), None);
+    }
     use serde_json::json;
     use std::time::Instant;
 
@@ -1381,11 +1653,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_kit_s_eight_clients_are_asked_for() {
+    fn only_the_kit_s_nine_clients_are_asked_for() {
         for kind in &link::CLIENTS {
             assert_eq!(known(kind.id), Ok(kind.id));
         }
-        assert_eq!(link::CLIENTS.len(), 8);
+        assert_eq!(link::CLIENTS.len(), 9);
         for other in ["x; rm -rf ~", "--client", "", "Codex", "claude", "codex "] {
             assert_eq!(
                 known(other).unwrap_err(),
@@ -1568,7 +1840,10 @@ mod tests {
         let kit = Kit {
             home: home.path().to_path_buf(),
             // a PATH with nothing of the person's on it
-            env: vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ],
             site: "https://shoal.club".into(),
             chinese: false,
         };
@@ -1656,7 +1931,10 @@ mod tests {
         let kit = Kit {
             home: home.to_path_buf(),
             // nothing of the system's: its `node`, if it has one, is not this test's
-            env: vec![("PATH".into(), bin.to_string_lossy().into_owned())],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), bin.to_string_lossy().into_owned()),
+            ],
             site: "https://shoal.club".into(),
             chinese: false,
         };
@@ -1748,7 +2026,10 @@ mod tests {
         let home = home.path();
         let kit = Kit {
             home: home.to_path_buf(),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
             site: "https://shoal.club".into(),
             chinese: false,
         };
@@ -2001,7 +2282,10 @@ printf '#!/bin/sh\nn="%s"\nexec "$n" "%s" "$@"\n' "$0" "$1" > "$HOME/.shoal/bin/
         let bin = home.join("bin");
         let at = |site: &str| Kit {
             home: home.to_path_buf(),
-            env: vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))],
+            env: vec![
+                ("SHOAL_APP_DIRS".into(), String::new()),
+                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            ],
             site: site.into(),
             chinese: false,
         };

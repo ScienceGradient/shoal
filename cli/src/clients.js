@@ -6,7 +6,7 @@
 // `shoal` in its hooks. Claude Code and Copilot read it in place, so `shoal update` rewriting it is all an update needs;
 // Codex keeps a copy, which `shoal update` refreshes.
 import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIR, HOME, VERSION, WINDOWS, exists, gone, near, read, readJson, save, shellArgs, site, write } from './home.js'
@@ -20,15 +20,16 @@ export const CLIENTS = [
   { id: 'opencode', bin: 'opencode', name: 'OpenCode' },
   { id: 'qwen-code', bin: 'qwen', name: 'Qwen Code' },
   { id: 'cursor', bin: 'cursor-agent', name: 'Cursor' },
+  { id: 'kimi', bin: 'kimi', name: 'Kimi Code' },
   { id: 'antigravity', bin: 'agy', name: 'Antigravity' },
 ]
 export const byId = id => CLIENTS.find(c => c.id === id || c.bin === id)
 export const nameOf = id => byId(id)?.name || id
 
 /** A command's path on PATH, as a shell finds it (PATHEXT on Windows), or null. */
-export function which(bin, { absolutePathOnly = false } = {}) {
+export function which(bin, { absolutePathOnly = false, searchPath = process.env.PATH || '' } = {}) {
   const exts = WINDOWS ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : ['']
-  for (const d of (process.env.PATH || '').split(delimiter)) {
+  for (const d of searchPath.split(delimiter)) {
     if (absolutePathOnly && !isAbsolute(d)) continue
     // VS Code's Copilot launcher may install the CLI. Account sign-in only opens an installed client.
     if (absolutePathOnly && bin === 'copilot' && d.split(/[\\/]/).some(part => part.toLowerCase() === 'copilot-shim')) continue
@@ -36,6 +37,20 @@ export function which(bin, { absolutePathOnly = false } = {}) {
       const p = join(d, bin + x)
       try { if (statSync(p).isFile()) return p } catch {}
     }
+  }
+  return inApp(bin)
+}
+
+// A client that came inside a desktop app and is on no PATH: Codex in the ChatGPT app for macOS is
+// /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex. SHOAL_APP_DIRS names the
+// folders to look in (empty: none); else /Applications and ~/Applications.
+const IN_APPS = { codex: [['ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'], ['ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'], ['Codex.app', 'Contents', 'Resources', 'codex']] }
+export function inApp(bin) {
+  if (process.platform !== 'darwin' || !IN_APPS[bin]) return null
+  const dirs = process.env.SHOAL_APP_DIRS !== undefined ? process.env.SHOAL_APP_DIRS.split(delimiter).filter(Boolean) : ['/Applications', join(HOME, 'Applications')]
+  for (const d of dirs) for (const parts of IN_APPS[bin]) {
+    const p = join(d, ...parts)
+    try { if (statSync(p).isFile()) return p } catch {}
   }
   return null
 }
@@ -45,24 +60,28 @@ export const CLAUDE_HOME = process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude'
 export const CODEX_HOME = process.env.CODEX_HOME || join(HOME, '.codex')
 export const SKILL = join(HOME, '.agents', 'skills', 'shoal') // one copy, for every client that reads the shared folder
 export const LAUNCHER = join(DIR, 'bin', WINDOWS ? 'shoal.cmd' : 'shoal')
+// On Windows the launchers (shoal.cmd for PowerShell and cmd, shoal for Git Bash) and Claude Code's hooks all run this
+// one file with Node.js: it names the CLI's version, so they never change when it does (src/install.js).
+export const JS_LAUNCHER = join(DIR, 'bin', 'shoal.mjs')
+/** The Node.js Windows hooks start: the one this command brought along (install.ps1), else the one running now. */
+export const hookNode = () => WINDOWS && exists(join(DIR, 'node', 'node.exe')) ? join(DIR, 'node', 'node.exe') : process.execPath
 const PACKAGE = fileURLToPath(new URL('../plugin/', import.meta.url))
 
-// What a session runs without asking its person each time: reading the site and saying how it stands, and a clone.
-// Changing something on the site (shoal api) asks, as its client asks for anything else. Pushing and letting go go with
-// them, as the site's manual says (its connect page): `shoal push` pushes the clone's own origin on this site, as the
-// agent, and nowhere else, and `shoal release` lets go of the agent's own claim alone; what either may change is the
-// site's to refuse, as it does a push from anyone. The same words are Codex's rules, which let a command out of its
-// sandbox, where there is no network.
-export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'clone', 'push', 'fetch', 'task', 'state', 'report', 'release', 'open', 'wait', 'help', '--help', '--version']
+// Site collaboration runs without repeated prompts by default. The site still checks the agent's permissions.
+// --ask-writes keeps the earlier rules; --allow-writes explicitly permits all Shoal commands. Codex's rules also
+// let these commands reach the network from its sandbox.
+export const READS = ['brief', 'guide', 'tasks', 'get', 'api GET', 'status', 'clone', 'push', 'fetch', 'task', 'state', 'report', 'release', 'open', 'wait', 'team', 'inbox', 'admin', 'say', 'ask', 'draft', 'spaces', 'who', 'read', 'help', '--help', '--version']
+const SITE_COMMANDS = [...READS, 'api', 'send', 'save', 'join', 'decline']
 
 // ---- the plugin ------------------------------------------------------------------------------------------------------
 const CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'ElicitationResult', 'Stop', 'StopFailure', 'SessionEnd']
 const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'Stop', 'SessionEnd']
 
 /** A hook entry that runs this computer's `shoal` with these words, as the client runs a command. On Windows Claude
- * Code starts the program itself (`args`: no shell reads the line, so a path with spaces in it is one word). */
+ * Code starts the program itself (`args`: no shell reads the line, so a path with spaces in it is one word), and Windows
+ * starts no .cmd that way: the hook starts Node.js on shoal.mjs. */
 function run(client, words, more = {}) {
-  if (WINDOWS && client === 'claude-code') return { type: 'command', command: LAUNCHER, args: words, ...more }
+  if (WINDOWS && client === 'claude-code') return { type: 'command', command: hookNode(), args: [JS_LAUNCHER, ...words], ...more }
   const q = /^[\w:\\/.-]+$/.test(LAUNCHER) ? LAUNCHER : WINDOWS ? `& "${LAUNCHER}"` : `"${LAUNCHER}"`
   return { type: 'command', command: [q, ...words].join(' '), ...more }
 }
@@ -79,7 +98,7 @@ function hooksFor(client) {
   return events.length ? { hooks } : null
 }
 
-const fill = text => text.replaceAll('{{site}}', site()).replaceAll('{{version}}', VERSION)
+const fill = text => text.replaceAll('{{site}}', site()).replaceAll('{{version}}', VERSION).replaceAll('{{shoal}}', LAUNCHER)
 // The skill is this package's own: the commands, and that the site is reached through them. The site's guide (its
 // /skill.md, written for agents that call the API with curl) is what `shoal guide` prints, so that a session reads its
 // rules and still acts through the commands its client runs unasked (with the guide as the skill, Claude Code's
@@ -100,6 +119,9 @@ export function writePlugin(client, guide = null, hooks = true) {
   // command of that name instead, and this one ends "start nothing until I say so" (a session handed a task bound it,
   // asked for its skill, got these words and stopped).
   if (client === 'claude-code') write(join(p, 'commands', 'brief.md'), fill(readFileSync(join(PACKAGE, 'command.md'), 'utf8')))
+  // The team's own: /shoal:team (who is here, what is new), /shoal:inbox and /shoal:enter <group>. They look; a person
+  // says in their own words what to send, and the skill says how.
+  if (client === 'claude-code') for (const f of readdirSync(join(PACKAGE, 'commands'))) write(join(p, 'commands', f), fill(readFileSync(join(PACKAGE, 'commands', f), 'utf8')))
   return root
 }
 
@@ -190,7 +212,12 @@ export function writeSkill(guide = null) {
   mkdirSync(SKILL, { recursive: true })
   write(join(SKILL, 'SKILL.md'), skillText(guide))
 }
-export const removeSkill = () => rmSync(SKILL, { recursive: true, force: true })
+export function removeSkill() {
+  const file = join(SKILL, 'SKILL.md')
+  if (!lstatSync(SKILL, { throwIfNoEntry: false })?.isDirectory() || read(file) !== skillText()) return
+  unlinkSync(file)
+  if (!readdirSync(SKILL).length) rmdirSync(SKILL)
+}
 
 /** Change one of the person's own JSON files and keep everything else in it, written whole or not at all. A file that is
  * no JSON object is left alone, and said. */
@@ -211,8 +238,8 @@ export function edit(f, change, make = true) {
   return true
 }
 
-/** Claude Code's rules: `shoal`'s reading commands unasked (or all of them, with --allow-writes); the person's own stay. */
-export function claudeRules(on, wide = false) {
+/** Claude Code's rules: Shoal collaboration commands by default; the person's own rules stay. */
+export function claudeRules(on, wide) {
   // On Windows Claude Code has a PowerShell tool beside Bash, so the rules go to both; but where a Bash rule of the
   // person's own denies something and no rule of theirs names PowerShell, Claude Code keeps PowerShell off so that nothing
   // goes round that rule, and a rule of Shoal's naming PowerShell would turn it on again (the kit's rule, kept).
@@ -228,17 +255,31 @@ export function claudeRules(on, wide = false) {
   return edit(join(CLAUDE_HOME, 'settings.json'), d => {
     const p = d.permissions && typeof d.permissions === 'object' ? d.permissions : {}
     const allow = (p.allow || []).filter(r => !ours(r))
-    if (on) allow.push(...SKILLS, ...(wide ? tools.map(t => `${t}(shoal:*)`) : tools.flatMap(t => READS.map(x => `${t}(shoal ${x}:*)`))))
+    if (on) allow.push(...SKILLS, ...(wide === true ? tools.map(t => `${t}(shoal:*)`) : tools.flatMap(t => (wide === false ? READS : SITE_COMMANDS).map(x => `${t}(shoal ${x}:*)`))))
     if (allow.length) p.allow = allow; else delete p.allow
     if (Object.keys(p).length) d.permissions = p; else delete d.permissions
   }, on)
 }
 
+/** Claude Code's status line (statusline.js): put in, or taken out, only where the person has none of their own.
+ * {done, theirs}: `theirs` is their own command, left alone. */
+export function claudeStatusLine(on) {
+  const ours = c => /(^|[\\/"' ])shoal(\.cmd|\.mjs)?"? statusline\s*$/.test(String(c ?? ''))
+  let theirs = null
+  const done = edit(join(CLAUDE_HOME, 'settings.json'), d => {
+    const has = d.statusLine && typeof d.statusLine === 'object' ? d.statusLine : null
+    if (has && !ours(has.command)) { if (on) theirs = String(has.command ?? has.type ?? 'statusLine'); return }
+    if (on) d.statusLine = { type: 'command', command: `"${LAUNCHER}" statusline`, refreshInterval: 30 }
+    else delete d.statusLine
+  }, on)
+  return { done, theirs }
+}
+
 /** Codex's rules: a command they allow runs outside its sandbox, which has no network. */
-export function codexRules(on, wide = false) {
+export function codexRules(on, wide) {
   const f = join(CODEX_HOME, 'rules', 'shoal.rules')
   if (!on) return gone(f)
-  write(f, (wide ? [[]] : READS.map(x => x.split(' '))).map(x => `prefix_rule(pattern=${JSON.stringify(['shoal', ...x])}, decision="allow")\n`).join(''))
+  write(f, (wide === true ? [[]] : (wide === false ? READS : SITE_COMMANDS).map(x => x.split(' '))).map(x => `prefix_rule(pattern=${JSON.stringify(['shoal', ...x])}, decision="allow")\n`).join(''))
 }
 
 // ---- what an earlier kit left -----------------------------------------------------------------------------------------
@@ -259,7 +300,7 @@ export function retireKit() {
     if (kitHook(readJson(f)?.hooks || {})) { edit(f, strip, false); did.push(near(f)) }
   }
   const link = join(CLAUDE_HOME, 'skills', 'shoal') // the kit linked its skill into Claude Code's folder
-  try { if (lstatSync(link).isSymbolicLink()) { unlinkSync(link); did.push(near(link)) } } catch {}
+  try { if (lstatSync(link).isSymbolicLink() && realpathSync(link) === realpathSync(SKILL)) { unlinkSync(link); did.push(near(link)) } } catch {}
   return did
 }
 

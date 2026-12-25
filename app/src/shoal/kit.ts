@@ -81,5 +81,6 @@ export const kitApp = (client: string): AppId | undefined => KIT_APP[client];
 /** A client of the command as people read it; an id nobody listed here is shown as it is. */
 export function kitClientName(client: string): string {
   const app = KIT_APP[client];
-  return app ? APP_DISPLAY_NAME[app] : client;
+  if (app) return APP_DISPLAY_NAME[app];
+  return client === "kimi" ? "Kimi Code" : client; // a client of the command alone: the app has no page of its own for it
 }

@@ -27,7 +27,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "5.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process", "io-util", "fs"] }
 # As the old app had it: the system's TLS and trust store by default (a company's own root certificate keeps working)
-reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks"] }
+reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks", "multipart"] }
 rusqlite = { version = "0.31", features = ["bundled", "backup", "hooks"] }
 toml = "0.8"
 toml_edit = "0.22"
@@ -48,6 +48,8 @@ rust_decimal = "1.33"
 tempfile = "3"
 serial_test = "3"
 libc = "0.2"
+# The person's session for the site, kept where the app alone reads it (crates/shoal-link/src/person.rs)
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 
 # Debug information and the incremental cache are most of a debug build's size; without them the build folder stays
 # small. Set `debug` back to 1 or 2 locally to step through the code in a debugger.

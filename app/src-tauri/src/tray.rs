@@ -1120,8 +1120,31 @@ fn dot_change(dot: &mut bool, waiting: usize) -> Option<bool> {
     (std::mem::replace(dot, wanted) != wanted).then_some(wanted)
 }
 
-/// The number of sessions that wait for the person changed (`commands::terminals::on_waiting_changed`): the icon
-/// carries its dot while any does; the panel and the menu say which. (The Dock's badge is the terminals'.)
+/// Sessions that wait for the person, and the team's messages for them not yet read (`team_attention`): the icon
+/// carries its dot while either is more than none.
+static WAITING_SESSIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TEAM_UNREAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of sessions that wait for the person changed (`commands::terminals::on_waiting_changed`).
+fn sessions_waiting(app: &AppHandle, count: usize) {
+    WAITING_SESSIONS.store(count, Ordering::SeqCst);
+    set_waiting(app, count + TEAM_UNREAD.load(Ordering::SeqCst));
+}
+
+/// The team's unread messages for the person changed in number (`team_attention`); the panel says how many.
+pub fn set_team_unread(app: &AppHandle, count: usize) {
+    TEAM_UNREAD.store(count, Ordering::SeqCst);
+    set_waiting(app, count + WAITING_SESSIONS.load(Ordering::SeqCst));
+    crate::tray_panel::notify_changed(app);
+}
+
+/// The team's unread messages for the person, as the panel says them.
+pub fn team_unread() -> usize {
+    TEAM_UNREAD.load(Ordering::SeqCst)
+}
+
+/// What waits for the person changed: the icon carries its dot while anything does; the panel and the menu say
+/// which. (The Dock's badge is the terminals'.)
 fn set_waiting(app: &AppHandle, count: usize) {
     // not built yet: the count is read again once it is
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
@@ -1202,10 +1225,20 @@ pub struct TrayNavigation {
     /// A session running in the app (`nav:session:<id>`): the tray's rows of Now
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// A team room (`nav:room`): the room of the newest message in the team for the person
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<TeamRoom>,
+}
+
+/// A room of a team space, as the Team tab opens it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TeamRoom {
+    pub space: String,
+    pub group: u64,
 }
 
 /// The pages the tray opens directly.
-const TRAY_PAGES: &[&str] = &["agents", "idle"];
+const TRAY_PAGES: &[&str] = &["agents", "idle", "team"];
 
 impl TrayNavigation {
     fn is_empty(&self) -> bool {
@@ -1213,6 +1246,7 @@ impl TrayNavigation {
             && self.page.is_none()
             && self.agent.is_none()
             && self.session.is_none()
+            && self.room.is_none()
     }
 }
 
@@ -1220,7 +1254,7 @@ impl TrayNavigation {
 static PENDING_NAVIGATION: Mutex<Option<TrayNavigation>> = Mutex::new(None);
 
 /// Reads a `nav:…` id: `nav:main`, `nav:settings:<section>`, `nav:page:<page>`, `nav:agent:<login>`,
-/// `nav:session:<id>`.
+/// `nav:session:<id>`, `nav:room` (the room of the newest of the team's messages for the person, else the Team tab).
 fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     let rest = id.strip_prefix("nav:")?;
     let mut parts = rest.splitn(2, ':');
@@ -1244,8 +1278,20 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
             session: Some(target.filter(|id| !id.is_empty())?.to_string()),
             ..Default::default()
         },
+        "room" => newest_room(&crate::team_attention::unread()),
         _ => return None,
     })
+}
+
+/// Where a click on the tray's line of the team's messages goes: the room of the newest, else the Team tab.
+fn newest_room(unread: &[crate::team_attention::Item]) -> TrayNavigation {
+    match unread.iter().max_by_key(|item| item.id) {
+        Some(item) => TrayNavigation {
+            room: Some(TeamRoom { space: item.space.clone(), group: item.group }),
+            ..Default::default()
+        },
+        None => TrayNavigation { page: Some("team".to_string()), ..Default::default() },
+    }
 }
 
 /// The main window takes the navigation the tray left (once: it is gone after).
@@ -1365,8 +1411,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
 
-    crate::commands::terminals::on_waiting_changed(set_waiting);
-    set_waiting(app, crate::commands::terminals::waiting_count(app));
+    crate::commands::terminals::on_waiting_changed(sessions_waiting);
+    sessions_waiting(app, crate::commands::terminals::waiting_count(app));
     let handle = app.clone();
     app.listen_any("usage-cache-updated", move |_| {
         schedule_tray_refresh(&handle)
@@ -2024,6 +2070,21 @@ mod tests {
             })
         );
         assert_eq!(parse_nav_id("nav:page:settings"), None);
+        // the tray's line of the team's messages: the room of the newest, else the Team tab
+        let item = |id: u64, space: &str, group: u64| crate::team_attention::Item {
+            id,
+            space: space.into(),
+            group,
+            room: "Ops".into(),
+            by: "bo".into(),
+            text: "@ada look".into(),
+            why: "mention".into(),
+        };
+        assert_eq!(
+            newest_room(&[item(7, "lab", 4), item(9, "lab", 2), item(8, "sea", 1)]).room,
+            Some(TeamRoom { space: "lab".into(), group: 2 })
+        );
+        assert_eq!(newest_room(&[]).page.as_deref(), Some("team"));
         assert_eq!(
             parse_nav_id("nav:agent:bo-claude"),
             Some(TrayNavigation {

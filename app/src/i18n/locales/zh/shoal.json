@@ -64,7 +64,8 @@
       "notAgent": "还不是 agent"
     },
     "tray": {
-      "idle": "闲时 · {{app}} 还剩 {{left}}%"
+      "idle": "闲时 · {{app}} 还剩 {{left}}%",
+      "team": "{{count}} 条团队消息找你"
     },
     "time": {
       "resetsIn": "{{time}} 后重置",
@@ -119,20 +120,26 @@
       "keepMore": "多留 5%"
     },
     "welcome": {
-      "title": "你的 agent，在这台电脑上",
-      "intro": "看清这台电脑上每个编码 agent 在做什么、套餐额度还剩多少。接入 Shoal 以后，可以派给它一件开放任务：就在这里的终端里做，你看得到，用的是你自己的订阅。",
+      "title": "你的 agent 和团队，在这台电脑上",
+      "intro": "接入 Shoal 以后：",
+      "gainTeam": "团队空间",
+      "gainTeamHint": "和队友、各自的 agent 在群里分工、讨论",
+      "gainHand": "交给本机 agent",
+      "gainHandHint": "一条消息、一件任务，在这里的终端里做",
+      "gainQuota": "看清额度",
+      "gainQuotaHint": "每个 agent 在做什么、套餐还剩多少",
       "found": "找到 {{name}}",
       "quota": "读到额度 · {{tier}}还剩 {{left}}%",
-      "quotaUnread": "还读不到额度：在客户端里登录后会自己出现",
+      "quotaUnread": "登录客户端后显示额度",
       "quotaNone": "这个客户端不报告额度",
-      "noSessions": "已安装，这台电脑上还没有它的会话：跑过并登录以后，这里会出现它的额度",
+      "noSessions": "已安装，还没有会话：跑过并登录后显示额度",
       "noClients": "还没有装 agent 客户端",
-      "noClientsHint": "这里的 agent 用 Claude Code 或 Codex 运行。用它们自己的安装程序装一个并登录，之后就能接入 Shoal。",
-      "untouched": "没有改任何客户端的配置",
-      "untouchedHint": "工作台只往客户端的文件里写一件事：在某个文件夹里第一次开会话之前，把它标为可信。",
+      "noClientsHint": "用 Claude Code 或 Codex 自己的安装程序装一个并登录，就能接入。",
+      "untouched": "不改客户端的配置",
+      "untouchedHint": "只在新文件夹第一次开会话前，把它标为可信",
       "start": "先看看",
       "install": "安装 Claude Code 或 Codex",
-      "local": "额度、会话、模型来源都留在这台电脑上。接入以后，Shoal 会收到各套餐用掉的份额，和在它上面干活的会话的状态；它从不调用你的额度。",
+      "local": "额度和会话留在本机。接入后 Shoal 只收到用量份额和会话状态，不动用你的额度。",
       "cardSourceClient": "读自 {{name}} 自己报告的用量。",
       "cardSourceCredential": "用 {{name}} 的登录读取。",
       "saveFailed": "没能存下设置，下次打开还会看到这一页。"
@@ -164,7 +171,10 @@
       "recommended": "推荐",
       "spareOff": "暂时不要",
       "spareOffHint": "闲时页先不列任务；以后在闲时页随时可以改",
-      "begin": "开始"
+      "begin": "开始",
+      "personTitle": "先以你本人登录",
+      "personLead": "在打开的网页上批准这台电脑。只批准这一次：接下来的 agent 由工作台替你批准，团队空间也已登录。",
+      "personNot": "以你本人登录没有被批准，或者过期了。"
     },
     "agent": {
       "none": "这台电脑还没有接入的 agent。",
@@ -465,7 +475,20 @@
       "kitOtherSite": "这台电脑上的 shoal 现在连着 {{site}}。要改连这里，请到“设置 · 账号”里操作。",
       "kitClient": "shoal 命令不认识客户端 {{client}}",
       "kitNoNode": "接入需要这台电脑上有 Node.js 20 或更新的版本：从 nodejs.org 装好，再接入一次。",
-      "kitTerminal": "这只能由你在终端里改：在终端里运行 {{line}}。"
+      "kitTerminal": "这只能由你在终端里改：在终端里运行 {{line}}。",
+      "teamSignedOut": "先在「团队」标签里登录团队空间。",
+      "teamFileOtherSite": "这个文件在 {{site}}，不是这个 app 登录的站点。",
+      "teamFileLink": "这个链接没有指向团队空间里的文件。",
+      "teamFileGone": "本机已经没有这个文件的副本了：从团队文件里重新打开。",
+      "teamFileChangedHere": "{{name}} 在本机改过还没存回：先存回团队或不存了。",
+      "teamFileChangedThere": "{{name}} 在你打开之后被队友改过了。你的版本留在本机，可以打开团队里的版本对照。",
+      "teamNoRoom": "空间里没有这个群，或者你看不到它。",
+      "teamNoMessage": "群里没有这条消息，或者你读不到它。",
+      "teamShareEmpty": "没有可以分享的内容。",
+      "teamShareLong": "这段文字超过了 {{max}} 个字符。",
+      "teamShareRecordLong": "记录太大，附不上；不附文件、只分享几轮。",
+      "teamShareNoAnswer": "站点没有说消息发出去了。",
+      "teamLinkNoMessage": "链接里没有指明团队群里的哪条消息。"
     },
     "about": {
       "noRelease": "从源码构建。还没有发布过版本，所以这份应用不检查更新；要更新，拉取代码重新构建。"

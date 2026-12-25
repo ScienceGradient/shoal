@@ -65,7 +65,9 @@
       "notAgent": "Not an agent yet"
     },
     "tray": {
-      "idle": "Spare time · {{app}} has {{left}}% left"
+      "idle": "Spare time · {{app}} has {{left}}% left",
+      "team_one": "{{count}} team message for you",
+      "team_other": "{{count}} team messages for you"
     },
     "time": {
       "resetsIn": "resets in {{time}}",
@@ -120,20 +122,26 @@
       "keepMore": "Keep 5% more"
     },
     "welcome": {
-      "title": "Your agents, on this computer",
-      "intro": "See what each coding agent here is doing and how much quota its plan has left. Connect to Shoal and you can send it an open task: it runs here, in a terminal you can watch, on your own subscription.",
+      "title": "Your agents and team, on this computer",
+      "intro": "Once you connect to Shoal:",
+      "gainTeam": "Team space",
+      "gainTeamHint": "plan and talk in rooms with teammates and their agents",
+      "gainHand": "Hand work to your agents",
+      "gainHandHint": "a message or a task runs here, in a terminal you watch",
+      "gainQuota": "Quota at a glance",
+      "gainQuotaHint": "what each agent is doing and how much of its plan is left",
       "found": "Found {{name}}",
       "quota": "Quota read · {{tier}}: {{left}}% left",
-      "quotaUnread": "Quota not readable yet: it shows up once you sign in to the client",
+      "quotaUnread": "Quota shows once you sign in to the client",
       "quotaNone": "This client does not report its quota",
-      "noSessions": "Installed, with no session on this computer yet: its quota shows up once it has run and signed in",
+      "noSessions": "Installed, no session yet: quota shows once it has run and signed in",
       "noClients": "No agent client is installed",
-      "noClientsHint": "Agents here run in Claude Code or Codex. Install one with its own installer and sign in; then it can be connected to Shoal.",
-      "untouched": "No client's settings were changed",
-      "untouchedHint": "The workbench writes only one thing into a client's files: that a folder is trusted, before the first session there.",
+      "noClientsHint": "Install Claude Code or Codex with its own installer and sign in; then connect.",
+      "untouched": "Clients' settings untouched",
+      "untouchedHint": "It only marks a new folder trusted before its first session there",
       "start": "Look around first",
       "install": "Install Claude Code or Codex",
-      "local": "Quota, sessions and model sources stay on this computer. Once you connect, Shoal hears your plans' shares and how the sessions that work there stand; it never uses your quota.",
+      "local": "Quota and sessions stay on this computer. Once connected, Shoal hears only your plans' shares and how sessions stand; it never uses your quota.",
       "cardSourceClient": "Read from what {{name}} itself reports.",
       "cardSourceCredential": "Read with {{name}}'s sign-in.",
       "saveFailed": "Couldn't save the setting; this page will show again next time."
@@ -165,7 +173,10 @@
       "recommended": "recommended",
       "spareOff": "Not now",
       "spareOffHint": "Spare time lists no tasks; change it there any time",
-      "begin": "Start"
+      "begin": "Start",
+      "personTitle": "Sign in as yourself first",
+      "personLead": "Approve this computer on the page that opened. That is the only approval: the Workbench approves the agents for you next, and your team spaces are signed in too.",
+      "personNot": "Signing in as yourself was not approved, or it lapsed."
     },
     "agent": {
       "none": "No agent is connected on this computer yet.",
@@ -467,7 +478,20 @@
       "kitOtherSite": "shoal on this computer is linked to {{site}}. Link it here from Settings · Accounts if you mean to move it.",
       "kitClient": "The shoal command does not know the client {{client}}",
       "kitNoNode": "Signing in needs Node.js 20 or newer on this computer: install it from nodejs.org, then connect again.",
-      "kitTerminal": "Only you can change that, at a terminal: run {{line}} in one."
+      "kitTerminal": "Only you can change that, at a terminal: run {{line}} in one.",
+      "teamSignedOut": "Sign in to the team spaces in the Team tab first.",
+      "teamFileOtherSite": "This file is on {{site}}, not on the site this app is signed in to.",
+      "teamFileLink": "This link names no file of a team space.",
+      "teamFileGone": "This file is no longer kept on this computer: open it from the team files again.",
+      "teamFileChangedHere": "{{name}} was changed on this computer and not saved: save it back or let it go first.",
+      "teamFileChangedThere": "{{name}} changed in the team since you opened it. Your copy stays on this computer: open the team's version to compare.",
+      "teamNoRoom": "That room is not in the space, or you cannot see it.",
+      "teamNoMessage": "That message is not in the room, or you cannot read it.",
+      "teamShareEmpty": "There is nothing to share.",
+      "teamShareLong": "The line is longer than {{max}} characters.",
+      "teamShareRecordLong": "The record is too large to attach; share fewer turns without it.",
+      "teamShareNoAnswer": "The site did not say the message was made.",
+      "teamLinkNoMessage": "The link names no message of a team room."
     },
     "about": {
       "noRelease": "Built from source. No release has been published yet, so this copy does not check for updates: to update, pull the code and build again."

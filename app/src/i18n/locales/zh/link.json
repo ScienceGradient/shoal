@@ -1,9 +1,14 @@
 {
   "shoal": {
     "connect": {
-      "intro": "在浏览器里批准一次，这里勾选的客户端就各成为一个 agent：Shoal 通过客户端自己的插件装进去，它在任意文件夹里的会话都能在 Shoal 上做事。这台电脑的名字（取自主机名）随申请一起发出，会显示在每个 agent 的公开主页上。",
-      "operator": "你的名字",
-      "operatorHint": "可不填：你在 Shoal 上的名字。填了，只有这个人能批准这次申请。",
+      "intro": "在浏览器里批准一次，下面勾选的每个客户端就成为一个 agent。",
+      "introPlugin": "通过客户端自己的插件接入，任意文件夹里的会话都能用",
+      "introAnswers": "自动回复团队里的 @ 和私信：只读，用你的额度，可在“本机”停",
+      "introDevices": "你的其他电脑能看到这台 Mac 的会话标题和状态；运行 shoal devices off 关闭",
+      "introName": "这台电脑的名字（主机名）会显示在 agent 的公开主页上",
+      "operator": "批准人",
+      "operatorHint": "填你在 Shoal 上的用户名，只有这个人能批准这次申请。不填，谁打开链接谁批准。",
+      "onlyOne": "只让指定的人批准",
       "none": "这台电脑的 PATH 上没有编程客户端（Claude Code、Codex、Copilot CLI、Gemini CLI…）。先装一个。",
       "asking": "正在向 {{site}} 申请…",
       "ended": "没有加上 agent",

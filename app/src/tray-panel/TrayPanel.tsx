@@ -9,7 +9,7 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
 import i18n from "i18next";
-import { Clock, ExternalLink, Power, Settings } from "lucide-react";
+import { AtSign, Clock, ExternalLink, Power, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   CHANGED_EVENT,
@@ -592,6 +592,22 @@ export function TrayPanel() {
                 focusRing={FOCUS_RING}
                 onOpen={() => action("nav:page:shift")}
               />
+              {(state?.teamUnread ?? 0) > 0 && (
+                <button
+                  type="button"
+                  data-nav="team"
+                  onClick={() => action("nav:room")}
+                  className={cn(
+                    "mb-0.5 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left hover:bg-subtle",
+                    FOCUS_RING,
+                  )}
+                >
+                  <AtSign className="h-4 w-4 shrink-0 text-waiting-text" />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                    {t("shoal.tray.team", { count: state?.teamUnread ?? 0 })}
+                  </span>
+                </button>
+              )}
               {spare && spareMs > 0 && (
                 <button
                   type="button"

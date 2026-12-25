@@ -41,6 +41,8 @@ describe("parseTrayNavigation", () => {
   });
 
   it("drops unknown targets", () => {
+    expect(parseTrayNavigation({ room: { space: "lab", group: 4 } })).toEqual({ room: { space: "lab", group: 4 } });
+    expect(parseTrayNavigation({ room: { space: "lab", group: 0 } })).toBeNull();
     expect(parseTrayNavigation(null)).toBeNull();
     expect(parseTrayNavigation({ section: "nope" })).toBeNull();
     expect(parseTrayNavigation({ section: "routing" })).toBeNull();

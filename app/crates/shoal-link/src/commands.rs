@@ -188,8 +188,9 @@ pub fn shoal_open_workspace(login: &str) -> Result<PathBuf, String> {
 /// `shoal_kit_status`: what the `shoal` command says of this computer. Not installed and no Node.js are fields of
 /// it, not errors. `checked` asks the site and the clients ("Check again"), which takes seconds; without it the
 /// answer is from this computer's files, at once.
-pub fn shoal_kit_status(checked: bool) -> KitStatus {
-    computer_kit().status(checked)
+pub fn shoal_kit_status(checked: bool, own: Option<PathBuf>) -> KitStatus {
+    let newest = own.as_deref().and_then(kit::copy_version);
+    computer_kit().status_against(checked, newest.as_deref())
 }
 
 /// Signs this computer in, or asks for agents for more clients: `shoal login` in the background, which returns at
@@ -200,10 +201,18 @@ pub async fn shoal_kit_login(login: Login, own: Option<PathBuf>) -> Result<(), S
     login_with(blocking(computer_kit).await?, login, own).await
 }
 
-/// The command where it is here; else the app's own copy, since today's sites do not all hand the command out; else
-/// the site's install line.
+/// The command where it is here and no older than the app's own copy; else the app's own copy, since today's sites
+/// do not all hand the command out (an older command is replaced by it: it writes its launcher in the older one's
+/// place); else the site's install line.
 async fn login_with(kit: Kit, login: Login, own: Option<PathBuf>) -> Result<(), String> {
-    if kit.program().is_some() {
+    let newest = own.as_deref().and_then(kit::copy_version);
+    let (kit, current) = blocking(move || {
+        let current = kit.program().is_some()
+            && !kit::stale(kit.status(false).cli.as_deref(), newest.as_deref());
+        (kit, current)
+    })
+    .await?;
+    if current || (own.is_none() && kit.program().is_some()) {
         return blocking(move || kit.login(&login)).await?;
     }
     if let Some(own) = own {
@@ -292,6 +301,179 @@ pub async fn shoal_spaces() -> Result<Vec<Space>, String> {
     }
     let person = link.operator.clone().unwrap_or_default();
     jobs::spaces(&client, &person).await
+}
+
+// ---- the person, signed in through the app (person.rs)
+
+fn person_store() -> crate::person::Store {
+    crate::person::Store::system(&home())
+}
+
+/// The site and the session the app is signed in with there, for the app's own view of the site's pages: they
+/// open signed in as the person, as a browser that signed in would. `None` while the app is not signed in.
+pub fn shoal_person_session() -> Option<(String, String)> {
+    let link = current();
+    let kept = person_store().read(&link.site)?;
+    Some((link.site, kept.session.expose().to_string()))
+}
+
+/// `shoal_person`: who the app is signed in as on this computer's site, if anyone.
+pub fn shoal_person() -> crate::person::Person {
+    crate::person::person(&current().site, &person_store())
+}
+
+/// `shoal_person_sign_in`: asks the site for a code the person approves in their browser. `app` is the app's name and
+/// version, shown on the approval page.
+pub async fn shoal_person_sign_in(app: String) -> Result<crate::person::Asked, String> {
+    let link = current();
+    let device = if link.device.is_empty() { device_name() } else { link.device.clone() };
+    crate::person::ask(&person_client(), &device, &app).await
+}
+
+/// `shoal_person_sign_in_poll`: whether the person answered; approved, the session is kept.
+pub async fn shoal_person_sign_in_poll() -> Result<crate::person::Answer, String> {
+    crate::person::poll(&person_client(), &person_store()).await
+}
+
+/// `shoal_person_sign_out`: the site ends the app's session, and it is forgotten here.
+pub async fn shoal_person_sign_out() {
+    crate::person::sign_out(&person_client(), &person_store()).await
+}
+
+/// `shoal_person_me`: who the person is on the site, their team spaces and each space's agents; `None` once the site
+/// ended the session.
+pub async fn shoal_person_me() -> Result<Option<serde_json::Value>, String> {
+    crate::person::me(&person_client(), &person_store()).await
+}
+
+/// `shoal_person_approve_agents`: the person the app is signed in as approves the agents this computer's `shoal
+/// login` asked for, by the request's code; `None` while the app is not signed in on this site.
+pub async fn shoal_person_approve_agents(code: String) -> Result<Option<Vec<String>>, String> {
+    // only the request this app's own login asked for: another is approved on the site, where the person sees it
+    if crate::kit::printed_code().as_deref() != Some(code.as_str()) {
+        log::warn!("person: not approving {code}, which this app's login did not ask for");
+        return Ok(None);
+    }
+    crate::person::approve_agents(&person_client(), &person_store(), &code).await
+}
+
+// ---- team files opened on this computer (team_files.rs)
+
+fn team_files_kept() -> crate::team_files::Files {
+    crate::team_files::Files::new(&data())
+}
+
+/// A team file opened here, and whether it is a document to open in its program (else it is shown in Finder).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedHere {
+    pub path: std::path::PathBuf,
+    pub document: bool,
+}
+
+/// A team file the pages link (`shoal://v1/team-file?…`), read from the site as the person and written here. `None`
+/// for a link of another kind.
+pub async fn shoal_team_file_open(url: &str) -> Option<Result<OpenedHere, String>> {
+    let link = match crate::team_files::file_link(url)? {
+        Ok(link) => link,
+        Err(e) => return Some(Err(e)),
+    };
+    Some(async {
+        let client = person_client();
+        if link.site != client.site() {
+            return Err(say("teamFileOtherSite", &[("site", &link.site)]));
+        }
+        let store = person_store();
+        let me = crate::room::as_person(&client, &store)?;
+        let (bytes, base) = crate::team_files::fetch(&me, &link.space, &link.name)
+            .await
+            .map_err(|e| crate::room::ended(&client, &store, e))?;
+        let opened = team_files_kept().keep(&link.site, &link.space, &link.name, &base, &bytes)?;
+        Ok(OpenedHere { document: crate::team_files::is_document(&link.name), path: opened.path })
+    }
+    .await)
+}
+
+/// `shoal_team_files`: the team files opened here, of the site the app is signed in to, and which changed here.
+pub fn shoal_team_files() -> Vec<crate::team_files::Shown> {
+    team_files_kept().shown(&current().site)
+}
+
+/// `shoal_team_file_save`: the copy here saved back to the team on the version it was read at; refused when the
+/// file changed in the team since, the copy staying here.
+pub async fn shoal_team_file_save(id: String) -> Result<(), String> {
+    let kept = team_files_kept();
+    let opened = kept.get(&id).ok_or_else(|| say("teamFileGone", &[]))?;
+    let bytes = std::fs::read(&opened.path).map_err(|e| e.to_string())?;
+    let client = person_client();
+    let store = person_store();
+    let me = crate::room::as_person(&client, &store)?;
+    match crate::team_files::save(&me, &opened, &bytes).await {
+        Ok(sha) => kept.saved(&id, &sha, &bytes),
+        Err(e) if e.status() == Some(409) => Err(say("teamFileChangedThere", &[("name", &opened.name)])),
+        Err(e) => Err(crate::room::ended(&client, &store, e)),
+    }
+}
+
+/// `shoal_team_file_forget`: the copy here is not to be saved, and goes.
+pub fn shoal_team_file_forget(id: String) -> Result<(), String> {
+    team_files_kept().forget(&id)
+}
+
+fn person_client() -> Client {
+    let link = current();
+    Client::new(http(&link.site), &link.site, None)
+}
+
+/// `shoal_room_sessions`: a room's sessions as the site lists them to the person, with the hash of the own id of each
+/// of theirs, and their sessions in no room yet.
+pub async fn shoal_room_sessions(space: String, group: u64) -> Result<serde_json::Value, String> {
+    crate::room::sessions(&person_client(), &person_store(), &space, group).await
+}
+
+/// `shoal_room_map`: puts one of the person's sessions in a room (`on`), or takes it out.
+pub async fn shoal_room_map(space: String, group: u64, session: u64, on: bool) -> Result<(), String> {
+    crate::room::map(&person_client(), &person_store(), &space, group, session, on).await
+}
+
+/// `shoal_room_message`: one message of a room, read as the person, to hand it to an agent.
+pub async fn shoal_room_message(space: String, group: u64, message: u64) -> Result<crate::room::Message, String> {
+    crate::room::message(&person_client(), &person_store(), &space, group, message).await
+}
+
+/// `shoal_room_share`: says a line in a room as the person, with a session's record as a Markdown file.
+pub async fn shoal_room_share(space: String, group: u64, text: String, record: Option<(String, String)>) -> Result<u64, String> {
+    crate::room::share(&person_client(), &person_store(), &space, group, &text, record).await
+}
+
+/// A message of a team group sent from its room on the site (`shoal://v1/team?…`): none for a link of another kind,
+/// else the message or what is wrong with the link.
+pub fn team_link(url: &str) -> Option<Result<crate::room::TeamLink, String>> {
+    crate::room::team_link(url)
+}
+
+/// The launch of an agent on a message of a team group its person handed it: the command prepares the folder and
+/// what the agent is told first (`shoal run team:… --print`), as that agent. It runs the command: off the main thread.
+pub fn shoal_team_launch(login: &str, space: &str, group: u64, message: u64, words: Option<&str>) -> Result<Launch, String> {
+    let link = current();
+    let agent = agent_of(&link, login)?;
+    let words = jobs::own_words(words)?;
+    let plan = computer_kit().run_team_print(space, group, message, &agent.kit, words.as_deref())?;
+    jobs::team_launch(&plan, agent)
+}
+
+/// `shoal_standby`: the listener of one of this computer's agents in a team space: read, turned on or off.
+pub fn shoal_standby(space: String, action: String, client: String, trust: Option<String>) -> Result<serde_json::Value, String> {
+    computer_kit().standby(&space, &action, &client, trust.as_deref())
+}
+
+/// This computer's name as the command gives it, where it has not signed in yet: the hostname's first part.
+fn device_name() -> String {
+    let host = std::process::Command::new("hostname").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let name: String = host.trim().split('.').next().unwrap_or_default().to_ascii_lowercase()
+        .chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let name = name.trim_matches('-').chars().take(39).collect::<String>();
+    if name.is_empty() { "computer".into() } else { name }
 }
 
 /// `shoal_task`: one task by its issue, which a link from the site's task page opens here; for a review, the pull
@@ -476,8 +658,43 @@ pub async fn shoal_report_now(
     usage: &(dyn Fn(&Session) -> Option<Usage> + Sync),
 ) -> Vec<ReportEntry> {
     let link = current();
-    report::report_once(&http(&link.site), &home(), &data(), &link, sessions, usage).await;
+    let team = if crate::team_prefs::read(&data()).usage { team_spaces(&link).await } else { report::TeamSpaces::new() };
+    report::report_once(&http(&link.site), &home(), &data(), &link, &team, sessions, usage).await;
     report::recent()
+}
+
+/// Each of this computer's agents' team spaces, as the person's own account says them; none while the person has
+/// not signed in here (no room's session is then reported).
+async fn team_spaces(link: &crate::link::Link) -> report::TeamSpaces {
+    let mut team = report::TeamSpaces::new();
+    let Ok(Some(me)) = crate::person::me(&Client::new(http(&link.site), &link.site, None), &person_store()).await else {
+        return team;
+    };
+    let ours: Vec<&str> = link.agents.iter().map(|a| a.login.as_str()).collect();
+    for space in me.get("spaces").and_then(|s| s.as_array()).into_iter().flatten() {
+        let Some(name) = space.get("login").and_then(|l| l.as_str()) else { continue };
+        for agent in space.get("agents").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|a| a.as_str()) {
+            if ours.contains(&agent) {
+                team.entry(agent.to_string()).or_default().push(name.to_string());
+            }
+        }
+    }
+    team
+}
+
+/// What in the person's team spaces is for them since `after` (`room::attention`); none while not signed in.
+pub async fn shoal_team_attention(after: Option<u64>) -> Result<Option<serde_json::Value>, String> {
+    crate::room::attention(&person_client(), &person_store(), after).await
+}
+
+/// `shoal_team_prefs`: the person's switches for the team (`team_prefs`).
+pub fn shoal_team_prefs() -> crate::team_prefs::TeamPrefs {
+    crate::team_prefs::read(&data())
+}
+
+/// `shoal_set_team_prefs`: turn them on or off.
+pub fn shoal_set_team_prefs(prefs: crate::team_prefs::TeamPrefs) -> Result<crate::team_prefs::TeamPrefs, String> {
+    crate::team_prefs::write(&data(), prefs)
 }
 
 /// A round of reports every 10 minutes for as long as the app runs; while nobody is signed in, it does nothing.

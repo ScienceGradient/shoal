@@ -51,6 +51,8 @@ export interface PanelSpare {
 
 export interface TrayPanelState {
   texts: PanelTexts;
+  /** The team's messages for the person not yet read */
+  teamUnread: number;
   apps: PanelApp[];
   spare: PanelSpare | null;
 }

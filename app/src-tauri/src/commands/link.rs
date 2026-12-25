@@ -34,14 +34,21 @@ pub fn setup(app: &AppHandle) {
     tauri::async_runtime::spawn(shoal::report_run(sessions, usage_of(app.clone())));
 }
 
-/// The rule for task links (`shoal://v1/send?…`, `shoal://v1/run?…`): what is handed over, for the confirmation
-/// sheet, `{"kind": "send", "site", "repository", "number", "client", "url", "hand", "say"}`, or what is wrong with
-/// the link, in the page's words. `hand` is which of the three it is (`take`, `review`, `propose`; a propose has no
+/// The rule for task links (`shoal://v1/send?…`, `shoal://v1/run?…`): what is handed over, for the confirmation sheet,
+/// `{"kind": "send", "site", "repository", "number", "client", "url", "hand", "say"}`, or what is wrong with the link,
+/// in the page's words. A team room's message (`shoal://v1/team?…`) is handed over as
+/// `{"kind": "team", "site", "space", "group", "message", "client", "say", "url"}`. `hand` is which of the three it is (`take`, `review`, `propose`; a propose has no
 /// `number`) and `say` the person's own words from the box beside it on the site. Its parts are checked as the
 /// `shoal` command checks them (`send_link`), from the link alone, since it is answered on the thread the link came
 /// on. Whether it is this computer's site the page says, as before; the command's own answer for it (who would take
 /// it, where) is `shoal_open_url`, for the sheet.
 fn task_link(url: &str) -> Result<serde_json::Value, String> {
+    if let Some(team) = shoal::team_link(url) {
+        let mut link = serde_json::to_value(team?).map_err(|e| e.to_string())?;
+        link["kind"] = "team".into();
+        link["url"] = url.into();
+        return Ok(link);
+    }
     let sent = shoal::send_link(url).unwrap_or_else(|| Err(say("badTask", &[])))?;
     let mut link = serde_json::to_value(sent).map_err(|e| e.to_string())?;
     link["kind"] = "send".into();
@@ -264,8 +271,9 @@ pub async fn shoal_report_now(app: AppHandle) -> Result<Vec<ReportEntry>, String
 /// What the `shoal` command says of this computer: from its files at once, or `checked` with the site and the
 /// clients ("Check again"), which takes seconds.
 #[tauri::command]
-pub async fn shoal_kit_status(checked: Option<bool>) -> Result<KitStatus, String> {
-    blocking(move || shoal::shoal_kit_status(checked.unwrap_or(false))).await
+pub async fn shoal_kit_status(app: AppHandle, checked: Option<bool>) -> Result<KitStatus, String> {
+    let own = own_copy(&app);
+    blocking(move || shoal::shoal_kit_status(checked.unwrap_or(false), own)).await
 }
 
 /// Signs this computer in (or asks for agents for more clients), in the background; where the command is not here
