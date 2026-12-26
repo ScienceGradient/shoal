@@ -10,8 +10,9 @@ export const TEMPORARY_PROJECT_DIR_KEY = "__temporary_project_dirs__";
  * Scratch folders: many one-off sessions, kept out of the project list. Only the system temp roots count (macOS
  * /var/folders, /tmp, /var/tmp; Windows %TEMP% and Windows\Temp), not any folder that happens to be called temp.
  */
-const TEMPORARY_DIR =
-  /^(?:\/private)?\/(?:var\/folders|tmp|var\/tmp)\/|^[a-z]:\\(?:users\\[^\\]+\\appdata\\local\\temp|windows\\temp)\\/i;
+const POSIX_TEMPORARY_DIR = /^(?:\/private)?\/(?:var\/folders|tmp|var\/tmp)\//i;
+const WINDOWS_TEMPORARY_DIR =
+  /^[a-z]:\\(?:users\\[^\\]+\\appdata\\local\\temp|windows\\temp)(?:\\|$)/;
 
 /** 会话来源：10 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
@@ -203,8 +204,11 @@ export const getSessionLastText = (session: SessionMeta) => {
 const getProjectDirKey = (projectDir: string) => {
   const isWindowsPath = /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(projectDir);
   if (!isWindowsPath) return projectDir.replace(/(.)\/+$/, "$1");
+  // Strip the verbatim prefix only for drive and UNC paths.
   return projectDir
     .replace(/\//g, "\\")
+    .replace(/^\\\\\?\\(?=[a-z]:\\)/i, "")
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
     .replace(/(.)\\+$/, "$1")
     .toLowerCase();
 };
@@ -224,13 +228,15 @@ export const groupSessionsByProject = (
 
   sessions.forEach((session) => {
     const projectDir = session.projectDir?.trim() || null;
-    const temporary = projectDir !== null && TEMPORARY_DIR.test(projectDir);
-    if (temporary) temporaryDirs.add(getProjectDirKey(projectDir));
-    const key = temporary
-      ? TEMPORARY_PROJECT_DIR_KEY
-      : projectDir
-        ? getProjectDirKey(projectDir)
-        : UNKNOWN_PROJECT_DIR_KEY;
+    const dirKey = projectDir
+      ? getProjectDirKey(projectDir)
+      : UNKNOWN_PROJECT_DIR_KEY;
+    const temporary =
+      projectDir !== null &&
+      (POSIX_TEMPORARY_DIR.test(projectDir) ||
+        WINDOWS_TEMPORARY_DIR.test(dirKey));
+    if (temporary) temporaryDirs.add(dirKey);
+    const key = temporary ? TEMPORARY_PROJECT_DIR_KEY : dirKey;
     let group = groups.get(key);
     if (!group) {
       group = {
