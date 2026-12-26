@@ -384,7 +384,10 @@ mod tests {
         let backup_dir = crate::config::get_app_config_dir().join("backups");
         let temporary_files = files_in(&backup_dir)?
             .into_iter()
-            .filter(|name| name.to_string_lossy().starts_with(".shoal-workbench-backup-"))
+            .filter(|name| {
+                name.to_string_lossy()
+                    .starts_with(".shoal-workbench-backup-")
+            })
             .count();
         assert_eq!(
             temporary_files, 0,
@@ -405,7 +408,10 @@ mod tests {
 
         assert_ne!(first, second);
         assert!(!first.exists(), "only one backup is kept");
-        assert!(second.exists(), "the newest backup is never the one removed");
+        assert!(
+            second.exists(),
+            "the newest backup is never the one removed"
+        );
         Ok(())
     }
 

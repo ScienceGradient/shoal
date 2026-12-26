@@ -1718,13 +1718,13 @@ mod tests {
         #[cfg(windows)]
         let linked = std::os::windows::fs::symlink_dir(&enc, sub.join("cycle"));
         if let Err(err) = linked {
-            // Windows cannot make a symlink on \\wsl.localhost (Incorrect function), so the fixture cannot be
-            // built there
+            // Windows makes a symbolic link only in Developer Mode or for an administrator (error 1314 otherwise),
+            // and none on \\wsl.localhost (Incorrect function), so the fixture cannot be built there
             assert!(
-                shoal_base::config::is_wsl_path(temp.path()),
+                err.raw_os_error() == Some(1314) || shoal_base::config::is_wsl_path(temp.path()),
                 "symlink: {err}"
             );
-            eprintln!("cannot create symlinks on WSL share ({err}); skipping");
+            eprintln!("skipped: no symbolic link can be made here ({err})");
             return;
         }
 

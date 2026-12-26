@@ -229,7 +229,9 @@ mod tests {
             assert_eq!(app.program(), program);
         }
         assert_eq!(
-            AppType::all().filter(|app| app.shoal_id().is_some()).count(),
+            AppType::all()
+                .filter(|app| app.shoal_id().is_some())
+                .count(),
             known.len()
         );
         assert_eq!(AppType::Hermes.shoal_id(), None);
